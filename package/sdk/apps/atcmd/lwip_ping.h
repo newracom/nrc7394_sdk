@@ -54,6 +54,7 @@ typedef enum
 typedef struct
 {
 	_lwip_ping_status_t status;
+	bool background;
 
 	ip_addr_t remote_ip;
 	uint16_t data_size;
@@ -104,6 +105,7 @@ typedef struct
 	bool ipv6;
 #endif
 	int socket;
+	bool background;
 
 	_lwip_ping_params_t params;
 	_lwip_ping_request_t request;
@@ -114,8 +116,8 @@ typedef struct
 } _lwip_ping_info_t;
 
 
-extern int _lwip_ping_start (_lwip_ping_params_t *params);
-/* extern void _lwip_ping_stop (_lwip_ping_info_t *info); */
+extern int _lwip_ping_start (_lwip_ping_params_t *params, bool background);
+extern void _lwip_ping_stop (void);
 
 extern int _lwip_ping_params_init (_lwip_ping_params_t *params, bool ipv6);
 

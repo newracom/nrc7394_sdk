@@ -17,13 +17,11 @@
 
 #if defined(MBEDTLS_THREADING_C)
 
-#include "mbedtls/threading.h"
+#include "threading_internal.h"
 
 #if defined(MBEDTLS_HAVE_TIME_DATE) && !defined(MBEDTLS_PLATFORM_GMTIME_R_ALT)
 
-#if !defined(_WIN32) && (defined(unix) || \
-    defined(__unix) || defined(__unix__) || (defined(__APPLE__) && \
-    defined(__MACH__)))
+#if defined(MBEDTLS_PLATFORM_IS_UNIXLIKE)
 #include <unistd.h>
 #endif /* !_WIN32 && (unix || __unix || __unix__ ||
         * (__APPLE__ && __MACH__)) */
@@ -61,7 +59,7 @@ static void threading_mutex_init_pthread(mbedtls_threading_mutex_t *mutex)
      * this here in a thread safe manner without a significant performance
      * hit, so state transitions are checked in tests only via the state
      * variable. Please make sure any new mutex that gets added is exercised in
-     * tests; see tests/src/threading_helpers.c for more details. */
+     * tests; see framework/tests/src/threading_helpers.c for more details. */
     (void) pthread_mutex_init(&mutex->mutex, NULL);
 }
 
@@ -121,18 +119,22 @@ static void threading_mutex_init_freertos(mbedtls_threading_mutex_t *mutex)
     mutex->mutex = xSemaphoreCreateMutex();
 }
 
+/* Like the pthread version, freeing a mutex that was never initialized
+ * (all-bits-zero) or is already freed does nothing: vSemaphoreDelete(NULL)
+ * trips configASSERT and halts the system. */
 static void threading_mutex_free_freertos(mbedtls_threading_mutex_t *mutex)
 {
-    if (mutex == NULL) {
+    if (mutex == NULL || mutex->mutex == NULL) {
         return;
     }
 
-    (void) vSemaphoreDelete(mutex->mutex);
+    vSemaphoreDelete(mutex->mutex);
+    mutex->mutex = NULL;
 }
 
 static int threading_mutex_lock_freertos(mbedtls_threading_mutex_t *mutex)
 {
-    if (mutex == NULL) {
+    if (mutex == NULL || mutex->mutex == NULL) {
         return MBEDTLS_ERR_THREADING_BAD_INPUT_DATA;
     }
 
@@ -145,7 +147,7 @@ static int threading_mutex_lock_freertos(mbedtls_threading_mutex_t *mutex)
 
 static int threading_mutex_unlock_freertos(mbedtls_threading_mutex_t *mutex)
 {
-    if (mutex == NULL) {
+    if (mutex == NULL || mutex->mutex == NULL) {
         return MBEDTLS_ERR_THREADING_BAD_INPUT_DATA;
     }
 

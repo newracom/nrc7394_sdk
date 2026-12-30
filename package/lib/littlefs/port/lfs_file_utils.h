@@ -214,6 +214,24 @@ int lfs_file_update(lfs_t *lfs,
 int lfs_file_print_data(lfs_t *lfs, const char *filename,
                         uint32_t print_flags, uint32_t offset, uint32_t size);
 
+/*
+ * Plain files (no CRC header), e.g. logs. LittleFS commits each call as a
+ * whole, so a power cut leaves the file as it was before the call.
+ */
+
+/* Appends length bytes, creating the file if needed. 0 or LFS_ERR_xx; on an
+ * error the file is left as it was (a power cut may leave a new file empty). */
+int lfs_file_append(lfs_t *lfs, const char *filename,
+                    const void *data, uint32_t length);
+
+/* Reads up to n bytes at offset: bytes read (short at end of file) or LFS_ERR_xx. */
+lfs_ssize_t lfs_file_read_at(lfs_t *lfs, const char *filename,
+                             uint32_t offset, void *buf, uint32_t n);
+
+/* Blocks in use (files and metadata) and in the filesystem; either may be
+ * NULL. Walks the whole filesystem, so not for a hot path. 0 or LFS_ERR_xx. */
+int lfs_file_fs_usage(lfs_t *lfs, uint32_t *used_blocks, uint32_t *total_blocks);
+
 #ifdef __cplusplus
 }
 #endif

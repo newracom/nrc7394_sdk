@@ -5,8 +5,11 @@
 #include "lwip/dns.h"
 #include "lwip/mem.h"
 #include "lwip/etharp.h"
+#include "lwip/ip.h"
+#include "netif/ethernet.h"
 #include "lwip/apps/sntp.h"
 #include "netif/wlif.h"
+#include <string.h>
 #if LWIP_IPV6
 #include "lwip/nd6.h"
 #endif
@@ -18,6 +21,7 @@
 #include "captdns.h"
 #endif
 #include "drv_rtc.h"
+#include "lmac_stats.h"
 #include "nrc_eth_if.h"
 
 #include "standalone.h"
@@ -36,7 +40,8 @@ struct netif br_netif;
 bridgeif_initdata_t bridge_data;
 #endif /* LWIP_BRIDGE */
 struct netif* nrc_netif[MAX_IF];
-char* hostname;
+static char g_lwip_hostname[NRC_LWIP_HOSTNAME_MAX_LEN] = "lwip";
+char* hostname = g_lwip_hostname;
 bool default_hostname;
 static bool dhcpc_start_flag[END_INTERFACE] = {0, };
 struct ip_info ipinfo[END_INTERFACE];
@@ -106,6 +111,35 @@ struct netif* nrc_netif_get_by_name(const char* ifname)
 	return (idx >= 0) ? nrc_netif_get_by_idx(idx) : NULL;
 }
 
+bool nrc_lwip_set_hostname(const char *name)
+{
+	size_t len;
+
+	if (!name || name[0] == '\0')
+		return false;
+
+	len = strlen(name);
+	if (len >= sizeof(g_lwip_hostname))
+		return false;
+
+	memcpy(g_lwip_hostname, name, len + 1u);
+	hostname = g_lwip_hostname;
+
+#if LWIP_NETIF_HOSTNAME
+	netif_set_hostname(nrc_netif[0], g_lwip_hostname);
+	netif_set_hostname(nrc_netif[1], g_lwip_hostname);
+#if LWIP_BRIDGE
+	netif_set_hostname(&br_netif, g_lwip_hostname);
+#endif
+#endif
+	return true;
+}
+
+const char *nrc_lwip_get_hostname(void)
+{
+	return g_lwip_hostname;
+}
+
 int nrc_is_local_mac(uint8_t *addr)
 {
 	int i = 0;
@@ -118,10 +152,14 @@ int nrc_is_local_mac(uint8_t *addr)
 	return -1;
 }
 
+static SemaphoreHandle_t ip_update_mutex = NULL;
+static StaticSemaphore_t ip_update_mutex_buf;
+
 int netif_ip_update(struct netif *netif)
 {
 	ip_recovery_t *config = system_recovery_wifi_ip_get();
 	int config_size = sizeof(ip_recovery_t);
+	int ret;
 
 #if defined(INCLUDE_FAST_CONNECT)
 	if (!system_modem_api_get_fc()) {
@@ -139,9 +177,21 @@ int netif_ip_update(struct netif *netif)
 		return -1;
 	}
 
+	if (!ip_update_mutex) {
+		/* static: cannot fail under heap pressure; created once even if two
+		 * callers race here */
+		taskENTER_CRITICAL();
+		if (!ip_update_mutex)
+			ip_update_mutex = xSemaphoreCreateMutexStatic(&ip_update_mutex_buf);
+		taskEXIT_CRITICAL();
+	}
+	xSemaphoreTake(ip_update_mutex, portMAX_DELAY);
+
 	/* Sorry, multi netif is not supported */
-	if (config->valid && netif->num != config->net_id)
-		return -1;
+	if (config->valid && netif->num != config->net_id) {
+		ret = -1;
+		goto out;
+	}
 
 	if (ip_addr_isany(netif_ip_addr4(netif)) ||
 		ip_addr_isany(netif_ip_netmask4(netif)) ||
@@ -149,36 +199,61 @@ int netif_ip_update(struct netif *netif)
 #if defined(INCLUDE_FAST_CONNECT)
 		if (!system_modem_api_write_fc_ip(true)) {
 			I(TT_NET, "%s%d Failed to clear IP\n", module_name(), netif->num);
-			return -1;
+			ret = -1;
+			goto out;
 		}
 #endif
-		return 0;
+		ret = 0;
+		goto out;
 	}
 
 	/* Fill IP config */
-	config->ip_addr = ip_addr_get_ip4_u32(netif_ip_addr4(netif));
-	config->netmask = ip_addr_get_ip4_u32(netif_ip_netmask4(netif));
-	config->gw = ip_addr_get_ip4_u32(netif_ip_gw4(netif));
+	{
+		uint32_t new_ip = ip_addr_get_ip4_u32(netif_ip_addr4(netif));
+		uint32_t new_netmask = ip_addr_get_ip4_u32(netif_ip_netmask4(netif));
+		uint32_t new_gw = ip_addr_get_ip4_u32(netif_ip_gw4(netif));
+		uint8_t new_dhcps = (dhcps_get_interface() == netif);
+		uint32_t new_lease_time = new_dhcps ? wifi_softap_get_dhcps_lease_time() : config->lease_time;
 
-	config->dhcps = !!dhcps_get_interface();
-	if (config->dhcps) {
-		config->lease_time = wifi_softap_get_dhcps_lease_time();
+		/* A DHCP lease renewal that keeps the same address hits this on
+		 * every renewal for as long as the device is up - skip the flash
+		 * rewrite when nothing actually changed from what's already there. */
+		bool unchanged = config->valid && config->net_id == netif->num &&
+			config->ip_addr == new_ip && config->netmask == new_netmask &&
+			config->gw == new_gw && config->dhcps == new_dhcps &&
+			config->lease_time == new_lease_time;
+
+		config->ip_addr = new_ip;
+		config->netmask = new_netmask;
+		config->gw = new_gw;
+		config->dhcps = new_dhcps;
+		config->lease_time = new_lease_time;
+		config->net_id = netif->num;
+		config->valid = 1;
+
+		if (unchanged) {
+			ret = config_size;
+			goto out;
+		}
 	}
-
-	config->net_id = netif->num;
-	config->valid = 1;
 
 #if defined(INCLUDE_FAST_CONNECT)
 	if (!system_modem_api_write_fc_ip(false)) {
 		I(TT_NET, "%s%d Failed to flash IP\n", module_name(), netif->num);
-		return -1;
+		/* Write failed - invalidate so the next call retries instead of matching this stale RAM copy. */
+		config->valid = 0;
+		ret = -1;
+		goto out;
 	}
 #endif
 
 	I(TT_NET, "%s%d %sIP(%s) retention updated(%dB)\n", module_name(), netif->num,
 		config->dhcps ? "DHCP server " : "",
 		ipaddr_ntoa(netif_ip_addr4(netif)), config_size);
-	return config_size;
+	ret = config_size;
+out:
+	xSemaphoreGive(ip_update_mutex);
+	return ret;
 }
 
 int netif_ip_recovery(struct netif *netif)
@@ -210,26 +285,32 @@ int netif_ip_recovery(struct netif *netif)
 		netif_set_addr(netif, ip_2_ip4(&ipinfo.ip),
 			ip_2_ip4(&ipinfo.netmask), ip_2_ip4(&ipinfo.gw));
 #if LWIP_DNS
-		captdnsInit();
+		captdnsInit(netif);
 #endif
 		dhcps_start(&ipinfo, netif);
 		if(config->lease_time > 0)
 			wifi_softap_set_dhcps_lease_time(config->lease_time);
 
+		/* dhcps_add_client() takes coarse-timer ticks, not minutes. */
+		u32_t lease_timer = (wifi_softap_get_dhcps_lease_time() * 60) /
+				DHCPS_COARSE_TIMER_SECS;
+
 		for (int i = 0; i < MAX_RECOVERY_STA; i++) {
 			recovery_peer_config_t *peer = system_recovery_wifi_ip_get_peer(i);
-			ip_addr_t ipaddr;
+			ip4_addr_t ipaddr;
 			if (peer == NULL || peer->ipaddr == 0 || peer->ipaddr == UINT32_MAX)
 				continue;
-			ip_addr_set_ip4_u32(&ipaddr, peer->ipaddr);
+			ip4_addr_set_u32(&ipaddr, peer->ipaddr);
 
-			if (!dhcps_add_client(peer->ipaddr, peer->mac,
-					wifi_softap_get_dhcps_lease_time())) {
+			int locked = sys_core_lock();	/* the server runs already */
+			list_node *client = dhcps_add_client(peer->ipaddr, peer->mac, lease_timer);
+			sys_core_unlock(locked);
+			if (!client) {
 				E(TT_NET, "Failed to add DHCP client["MACSTR"] IP(%s)\n",
-					MAC2STR(peer->mac), ip4addr_ntoa((const ip4_addr_t*)ip_2_ip4(&ipaddr)));
+					MAC2STR(peer->mac), ip4addr_ntoa(&ipaddr));
 			} else {
 				I(TT_NET, "Client["MACSTR"] IP(%s) recorvered\n",
-					MAC2STR(peer->mac), ip4addr_ntoa((const ip4_addr_t*)ip_2_ip4(&ipaddr)));
+					MAC2STR(peer->mac), ip4addr_ntoa(&ipaddr));
 			}
 		}
 #endif
@@ -289,6 +370,36 @@ int static_run(int vif)
 	return 0;
 }
 
+#if LWIP_IPV4
+/*
+ * JIRA#IS-1140: the address each netif last held, requested again (option 50
+ * in DHCPDISCOVER, see LWIP_HOOK_DHCP_APPEND_OPTIONS) so a node that rejoins
+ * after its server rebooted keeps it instead of taking one from the start of
+ * the pool that a node in a not yet reconnected branch still uses.
+ */
+static ip4_addr_t s_dhcp_last_ip[8];
+
+static void nrc_dhcp_remember_ip(struct netif *netif)
+{
+	if (netif && !ip4_addr_isany_val(*netif_ip4_addr(netif)))
+		ip4_addr_copy(s_dhcp_last_ip[netif->num & 7], *netif_ip4_addr(netif));
+}
+
+/* The address turned out to be taken (e.g. an ARP conflict): do not ask for it again */
+void nrc_dhcp_forget_last_ip(struct netif *netif)
+{
+	if (netif)
+		ip4_addr_set_zero(&s_dhcp_last_ip[netif->num & 7]);
+}
+
+uint32_t nrc_dhcp_requested_ip(struct netif *netif, uint8_t msg_type)
+{
+	if (!netif || msg_type != DHCPDISCOVER)
+		return 0;
+	return ip4_addr_get_u32(&s_dhcp_last_ip[netif->num & 7]);
+}
+#endif /* LWIP_IPV4 */
+
 #if LWIP_IPV4 && LWIP_DHCP
 int dhcp_run(int vif)
 {
@@ -315,6 +426,7 @@ static int _wifi_dhcpc_start(int vif, dhcp_event_handler_t event_handler)
 	struct netif *target_if;
 	char if_name[6];
 	err_t result;
+	int locked;
 
 	switch (vif) {
 #ifdef SUPPORT_ETHERNET_ACCESSPOINT
@@ -341,6 +453,9 @@ static int _wifi_dhcpc_start(int vif, dhcp_event_handler_t event_handler)
 			return -EINVAL;
 	}
 
+	/* DHCP runs in the tcpip thread too: change it only under the core lock */
+	locked = sys_core_lock();
+	nrc_dhcp_remember_ip(target_if);
 	if(wifi_dhcpc_status(vif)){
 		dhcp_stop(target_if);
 		dhcp_cleanup(target_if);
@@ -350,7 +465,9 @@ static int _wifi_dhcpc_start(int vif, dhcp_event_handler_t event_handler)
 		ip_addr_set_zero(&target_if->netmask);
 		ip_addr_set_zero(&target_if->gw);
 
-		netif_ip_update(target_if);
+		sys_core_unlock(locked);
+		netif_ip_update(target_if);	/* may write flash */
+		locked = sys_core_lock();
 	}
 
 	result = dhcp_start(target_if);
@@ -361,6 +478,7 @@ static int _wifi_dhcpc_start(int vif, dhcp_event_handler_t event_handler)
 #endif
 
 	dhcpc_start_flag[vif] = !result;
+	sys_core_unlock(locked);
 
 	if (vif == BRIDGE_INTERFACE)
 		snprintf(if_name, sizeof(if_name), "br");
@@ -386,6 +504,7 @@ int wifi_dhcpc_stop(int vif)
 {
 	struct netif *target_if;
 	char if_name[6];
+	int locked;
 
 	switch (vif) {
 #ifdef SUPPORT_ETHERNET_ACCESSPOINT
@@ -412,12 +531,15 @@ int wifi_dhcpc_stop(int vif)
 			return -EINVAL;
 	}
 
+	locked = sys_core_lock();
 #if defined(LWIP_DHCP_EVENT) && (LWIP_DHCP_EVENT == 1)
 	dhcp_event_disable(target_if);
 #endif
+	nrc_dhcp_remember_ip(target_if);
 	dhcp_stop(target_if);
 	dhcp_cleanup(target_if);
 	dhcpc_start_flag[vif] = false;
+	sys_core_unlock(locked);
 
 	netif_ip_update(target_if);
 
@@ -513,10 +635,13 @@ int wifi_bridge_dhcpc_status(void)
 void reset_ip_address(int vif)
 {
 	int i;
+	int locked;
 	struct netif *netif = nrc_netif_get_by_idx(vif);
 	I(TT_NET, "%s%d reset_ip_address after disassociation\n",
 		module_name(), vif);
+	locked = sys_core_lock();
 #if LWIP_IPV4
+	nrc_dhcp_remember_ip(netif);
 	dhcp_stop(netif);
 	dhcp_cleanup(netif);
 	dhcpc_start_flag[vif] = false;
@@ -535,6 +660,7 @@ void reset_ip_address(int vif)
 #endif /* LWIP_IPV6_ADDRESS_LIFETIMES */
 	}
 #endif
+	sys_core_unlock(locked);
 
 	netif_ip_update(netif);
 }
@@ -600,13 +726,169 @@ void ifconfig_help_display(void)
 	CPA("   ifconfig <interface> <address> [-n <netmask>] [-g <gateway>] [-m <mtu>] [-d <dns1 dns2>]\n");
 }
 
+typedef enum {
+	IFCONFIG_WIFI_INACTIVE,
+	IFCONFIG_WIFI_STATION,
+	IFCONFIG_WIFI_SOFTAP,
+} ifconfig_wifi_role_t;
+
+static ifconfig_wifi_role_t ifconfig_wifi_role(int vif_id,
+		struct nrc_wpa_if **wpa_if)
+{
+	struct nrc_wpa_if *intf = wpa_driver_get_interface(vif_id);
+
+	if (wpa_if)
+		*wpa_if = intf;
+	if (intf && intf->is_ap)
+		return IFCONFIG_WIFI_SOFTAP;
+	if (intf && intf->associated)
+		return IFCONFIG_WIFI_STATION;
+	if (system_modem_api_is_ap(vif_id))
+		return IFCONFIG_WIFI_SOFTAP;
+	if (system_modem_api_is_sta(vif_id))
+		return IFCONFIG_WIFI_STATION;
+	return IFCONFIG_WIFI_INACTIVE;
+}
+
+static const char *ifconfig_wifi_security_name(uint32_t key_mgmt)
+{
+	switch (key_mgmt) {
+	case WPA_KEY_MGMT_NONE:
+		return "OPEN";
+	case WPA_KEY_MGMT_PSK:
+		return "WPA2";
+	case WPA_KEY_MGMT_OWE:
+		return "WPA3-OWE";
+	case WPA_KEY_MGMT_SAE:
+		return "WPA3-SAE";
+	case WPA_KEY_MGMT_DPP:
+		return "DPP";
+	default:
+		return "unknown";
+	}
+}
+
+static uint8_t ifconfig_wifi_bandwidth(void)
+{
+	switch (system_modem_api_get_channel_width()) {
+	case BW_1M:
+		return 1;
+	case BW_2M:
+		return 2;
+	case BW_4M:
+		return 4;
+	default:
+		return 0;
+	}
+}
+
+static bool ifconfig_wifi_signal(int vif_id, int8_t *rssi, uint8_t *snr)
+{
+	struct lmac_stats *lmac_stats;
+	unsigned long flags;
+	uint32_t snr_count;
+	uint32_t snr_total;
+	int8_t rssi_avg;
+	int8_t rssi_last;
+
+	if (!rssi || !snr ||
+			!system_api_get_rssi(vif_id, &rssi_avg, &rssi_last))
+		return false;
+
+	lmac_stats = stats();
+	flags = system_irq_save();
+	snr_count = lmac_stats->m_rx_cnt;
+	snr_total = lmac_stats->m_rx_avg_snr;
+	system_irq_restore(flags);
+	if (snr_count == 0 || snr_total / snr_count > 255)
+		return false;
+
+	*rssi = rssi_last;
+	*snr = (uint8_t)(snr_total / snr_count);
+	return true;
+}
+
+static void ifconfig_display_wifi_details(int vif_id, bool link_up)
+{
+	struct nrc_wpa_if *intf = NULL;
+	ifconfig_wifi_role_t role = ifconfig_wifi_role(vif_id, &intf);
+
+	if (role == IFCONFIG_WIFI_INACTIVE) {
+		CPA("\twifi role:Inactive\n");
+		return;
+	}
+
+	if (role == IFCONFIG_WIFI_STATION) {
+		char ssid[sizeof(intf->bss.ssid) + 1] = {0};
+		size_t ssid_len;
+		int8_t rssi;
+		uint8_t snr;
+
+		CPA("\twifi role:Station");
+		if (!link_up || !intf || !intf->associated) {
+			CPA(" associated:no\n");
+			return;
+		}
+
+		ssid_len = MIN((size_t)intf->bss.ssid_len, sizeof(ssid) - 1);
+		memcpy(ssid, intf->bss.ssid, ssid_len);
+		ssid[ssid_len] = '\0';
+		CPA(" ssid:\"%s\" security:%s\n", ssid,
+			ifconfig_wifi_security_name(intf->key_mgmt));
+		CPA("\t     bssid:" MACSTR " channel:%u freq:%u.%uMHz bw:%uMHz",
+			MAC2STR(intf->bss.bssid),
+			system_modem_api_get_current_channel_number(),
+			lmac_get_frequency(vif_id) / 10,
+			lmac_get_frequency(vif_id) % 10,
+			ifconfig_wifi_bandwidth());
+		if (ifconfig_wifi_signal(vif_id, &rssi, &snr))
+			CPA(" rssi:%ddBm snr:%udB", rssi, snr);
+		CPA(" mcs:tx%u/rx%u", system_modem_api_get_tx_mcs(vif_id),
+			system_modem_api_get_rx_mcs(vif_id));
+		CPA("\n");
+	} else {
+		CPA("\twifi role:SoftAP");
+		if (intf && intf->bss.ssid_len > 0) {
+			char ssid[sizeof(intf->bss.ssid) + 1] = {0};
+			size_t ssid_len = MIN((size_t)intf->bss.ssid_len,
+				sizeof(ssid) - 1);
+
+			memcpy(ssid, intf->bss.ssid, ssid_len);
+			ssid[ssid_len] = '\0';
+			CPA(" ssid:\"%s\" security:%s", ssid,
+				ifconfig_wifi_security_name(intf->key_mgmt));
+		}
+		CPA("\n\t     freq:%u.%uMHz bw:%uMHz stations:%u\n",
+			lmac_get_frequency(vif_id) / 10,
+			lmac_get_frequency(vif_id) % 10,
+			ifconfig_wifi_bandwidth(),
+			system_modem_api_ap_get_num_sta(vif_id));
+	}
+}
+
 bool ifconfig_display(WIFI_INTERFACE if_index)
 {
 	struct netif *netif = nrc_netif_get_by_idx(if_index);
+	const char *dhcpc_state = "off";
+	bool link_up;
 
 	if(netif == NULL){
 		CPA("[%s] invlid if_index:%d\n", __func__, if_index);
 		return false;
+	}
+
+	if (if_index < END_INTERFACE && dhcpc_start_flag[if_index]) {
+		dhcpc_state = dhcp_supplied_address(netif) ? "bound" : "requesting";
+	}
+
+	link_up = netif_is_link_up(netif);
+	if (if_index == WLAN0_INTERFACE || if_index == WLAN1_INTERFACE) {
+		struct nrc_wpa_if *intf = NULL;
+		ifconfig_wifi_role_t role = ifconfig_wifi_role(if_index, &intf);
+
+		/* The lwIP link flag is set during WLAN netif initialization. */
+		link_up = role == IFCONFIG_WIFI_SOFTAP ||
+			(role == IFCONFIG_WIFI_STATION && intf && intf->associated);
 	}
 
 	if(if_index == WLAN0_INTERFACE || if_index == WLAN1_INTERFACE){
@@ -623,7 +905,11 @@ bool ifconfig_display(WIFI_INTERFACE if_index)
 
 	CPA("HWaddr ");
 	CPA(MAC_STR,MAC_VALUE(netif->hwaddr) );
-	CPA("   MTU:%d\n", netif->mtu);
+	CPA("   MTU:%d   state:%s   link:%s   dhcpc:%s\n", netif->mtu,
+		netif_is_up(netif) ? "UP" : "DOWN",
+		link_up ? "UP" : "DOWN", dhcpc_state);
+	if (if_index == WLAN0_INTERFACE || if_index == WLAN1_INTERFACE)
+		ifconfig_display_wifi_details(if_index, link_up);
 #if LWIP_IPV4
 	CPA("\tinet:");
 	ip_addr_debug_print_val(LWIP_DBG_ON, (netif->ip_addr));
@@ -631,22 +917,28 @@ bool ifconfig_display(WIFI_INTERFACE if_index)
 	ip_addr_debug_print_val(LWIP_DBG_ON, (netif->netmask));
 	CPA("\tgateway:");
 	ip_addr_debug_print_val(LWIP_DBG_ON, (netif->gw));
+	CPA("\n");
 #if !defined(NRC7292)
 	{
 		ip_addr_t *dnsserver1, *dnsserver2;
+		bool dns_available = false;
+
 		dnsserver1 = (ip_addr_t *)dns_getserver(0);
 		if (!ip_addr_isany(dnsserver1)) {
 			CPA("\tdns1:");
 			ip_addr_debug_print_val(LWIP_DBG_ON, (*dnsserver1));
+			dns_available = true;
 		}
 		dnsserver2 = (ip_addr_t *)dns_getserver(1);
 		if (!ip_addr_isany(dnsserver2)) {
 			CPA("\tdns2:");
 			ip_addr_debug_print_val(LWIP_DBG_ON, (*dnsserver2));
+			dns_available = true;
 		}
+		if (dns_available)
+			CPA("\n");
 	}
 #endif
-	CPA("\n");
 #endif /* LWIP_IPV4 */
 #if LWIP_IPV6
 	for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++) {
@@ -901,8 +1193,10 @@ bool wifi_set_dns_server(ip_addr_t *pri_dns, ip_addr_t *sec_dns)
 	ip_addr_t dnsserver1;
 	ip_addr_t dnsserver2;
 
-	if (pri_dns == NULL || ip_addr_isany(pri_dns) ||
-			sec_dns == NULL || ip_addr_isany(sec_dns)) {
+	/* The defaults only when no server is given at all. A primary without
+	 * a secondary is set as it is (secondary 0.0.0.0). */
+	if (pri_dns == NULL || (ip_addr_isany(pri_dns) &&
+			(sec_dns == NULL || ip_addr_isany(sec_dns)))) {
 		inet_pton(AF_INET, WIFI_PRIMARY_DNS_SERVER, &dnsserver1);
 		dns_setserver(0, &dnsserver1);
 		inet_pton(AF_INET, WIFI_SECONDARY_DNS_SERVER, &dnsserver2);
@@ -988,7 +1282,7 @@ int setup_wifi_ap_mode(struct netif *net_if, int updated_lease_time)
 #endif /* LWIP_DHCPS && LWIP_IPV4 */
 
 #if LWIP_IPV4 && LWIP_DNS
-	captdnsInit();
+	captdnsInit(net_if);
 #endif
 
 #if LWIP_DHCPS
@@ -1035,7 +1329,7 @@ int start_dhcps_on_if(struct netif *net_if, int updated_lease_time)
 	CPA("netmask:%s\n", ip4addr_ntoa((const ip4_addr_t*)ip_2_ip4(&net_if->netmask)));
 
 #if LWIP_DNS && LWIP_DHCPS
-	captdnsInit();
+	captdnsInit(net_if);
 #endif
 
 #if LWIP_DHCPS
@@ -1089,40 +1383,23 @@ status_callback(struct netif *state_netif)
 			CPA("%s IP is ready : ", module_name());
 			ip_addr_debug_print_val(LWIP_DBG_ON, (state_netif->ip_addr));
 #endif /* INCLUDE_TRACE_WAKEUP */
-			if (state_netif == &br_netif && netif_ip_update(state_netif) >= 0)
+			/* JIRA#IS-1179: bridge IP belongs to the IP record only, never to STA retention. */
+			if (state_netif == &br_netif) {
+				netif_ip_update(state_netif);
 				return;
+			}
 			set_standalone_ipaddr(state_netif->num,
 				ip4_addr_get_u32(ip_2_ip4(&state_netif->ip_addr)),
 				ip4_addr_get_u32(ip_2_ip4(&state_netif->netmask)),
 				ip4_addr_get_u32(ip_2_ip4(&state_netif->gw)));
 
-			{
-				ip_addr_t *dns1, *dns2;
-				dns1 = (ip_addr_t *)dns_getserver(0);
-				if(ip_addr_isany(dns1)){
-					ip_addr_t tmp_dns1;
-					inet_pton(AF_INET, WIFI_PRIMARY_DNS_SERVER, &tmp_dns1);
-					dns_setserver(0, &tmp_dns1);
-					dns1 = (ip_addr_t *)dns_getserver(0);
-				}
-
-				dns2 = (ip_addr_t *)dns_getserver(1);
-				if(ip_addr_isany(dns2)){
-					ip_addr_t tmp_dns2;
-					inet_pton(AF_INET, WIFI_SECONDARY_DNS_SERVER, &tmp_dns2);
-					dns_setserver(1, &tmp_dns2);
-					dns2 = (ip_addr_t *)dns_getserver(1);
-				}
-
-				if(dns1 && dns2)
-					wifi_set_dns_server(dns1, dns2);
-
 #if !defined(NRC7292)
-				set_standalone_dns_ipaddr(0,
-					ip4_addr_get_u32(ip_2_ip4(dns1)),
-					ip4_addr_get_u32(ip_2_ip4(dns2)));
+			/* The DNS servers stay as they are set (AT+WDNS, DHCP, the
+			 * defaults at start): 0.0.0.0 is not replaced here. */
+			set_standalone_dns_ipaddr(0,
+				ip4_addr_get_u32(ip_2_ip4(dns_getserver(0))),
+				ip4_addr_get_u32(ip_2_ip4(dns_getserver(1))));
 #endif
-			}
   		}
 #endif /* LWIP_IPV4 */
 	} else {
@@ -1178,6 +1455,49 @@ static void set_default_dns_server(void)
 #endif
 }
 
+#if LWIP_TCPIP_CORE_LOCKING && !LWIP_TCPIP_CORE_LOCKING_INPUT
+/* WLAN RX input: processed in the calling task when the core lock is free
+ * and no WLAN frame is waiting in the tcpip mailbox (keeps the order),
+ * otherwise posted to the tcpip thread as tcpip_input() does. */
+static volatile u32_t wlan_input_queued;
+
+static err_t wlan_input_direct(struct pbuf *p, struct netif *inp)
+{
+#if LWIP_ETHERNET
+	if (inp->flags & (NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET))
+		return ethernet_input(p, inp);
+#endif
+	return ip_input(p, inp);
+}
+
+static err_t wlan_input_from_mbox(struct pbuf *p, struct netif *inp)
+{
+	__atomic_sub_fetch(&wlan_input_queued, 1, __ATOMIC_SEQ_CST);
+	return wlan_input_direct(p, inp);
+}
+
+static err_t wlan_tcpip_input(struct pbuf *p, struct netif *inp)
+{
+	err_t ret;
+
+	if (__atomic_load_n(&wlan_input_queued, __ATOMIC_SEQ_CST) == 0 &&
+	    sys_mutex_trylock(&lock_tcpip_core)) {
+		ret = wlan_input_direct(p, inp);
+		UNLOCK_TCPIP_CORE();
+		return ret;
+	}
+
+	__atomic_add_fetch(&wlan_input_queued, 1, __ATOMIC_SEQ_CST);
+	ret = tcpip_inpkt(p, inp, wlan_input_from_mbox);
+	if (ret != ERR_OK)
+		__atomic_sub_fetch(&wlan_input_queued, 1, __ATOMIC_SEQ_CST);
+	return ret;
+}
+#define WLAN_NETIF_INPUT	wlan_tcpip_input
+#else
+#define WLAN_NETIF_INPUT	tcpip_input
+#endif
+
 bool wifi_setup_interface(WIFI_INTERFACE i)
 {
 	switch (i)
@@ -1204,12 +1524,12 @@ bool wifi_setup_interface(WIFI_INTERFACE i)
 	memset(&ipaddr, 0, sizeof(ipaddr));
 	memset(&netmask, 0, sizeof(netmask));
 	memset(&gw, 0, sizeof(gw));
-	netif_add(nrc_netif[i], &ipaddr, &netmask, &gw, NULL, wlif_init, tcpip_input);
+	netif_add(nrc_netif[i], &ipaddr, &netmask, &gw, NULL, wlif_init, WLAN_NETIF_INPUT);
 #endif
 
 #if LWIP_IPV6
 #if !LWIP_IPV4
-	netif_add(nrc_netif[i], NULL, wlif_init, tcpip_input);
+	netif_add(nrc_netif[i], NULL, wlif_init, WLAN_NETIF_INPUT);
 #endif
 	netif_create_ip6_linklocal_address(nrc_netif[i], 1);
 #if LWIP_IPV6_AUTOCONFIG
@@ -1398,15 +1718,16 @@ bool setup_wifi_bridge_interface(void)
     ip4_addr_set_zero(&ipaddr);
     ip4_addr_set_zero(&netmask);
 
-	memcpy(bridge_data.ethaddr.addr, nrc_netif[0]->hwaddr, 6);
-	if (bridge_data.ethaddr.addr[3] < 0xff) {
-		bridge_data.ethaddr.addr[3]++;
-		if (memcmp(bridge_data.ethaddr.addr, nrc_netif[1]->hwaddr, 6) == 0) {
-			bridge_data.ethaddr.addr[3]++;
-		}
-	} else {
-		bridge_data.ethaddr.addr[3] = 0;
+	/* Samples may create the bridge before adding the WLAN1 network. */
+	if (!wifi_setup_interface(WLAN1_INTERFACE)) {
+		return false;
 	}
+
+	/* Share the uplink STA MAC so bridge traffic uses its radio identity. */
+	memcpy(bridge_data.ethaddr.addr, nrc_netif[WLAN1_INTERFACE]->hwaddr, 6);
+	CPA("[%s] bridge mac = WLAN1 mac %02X:%02X:%02X:%02X:%02X:%02X\n", __func__,
+		bridge_data.ethaddr.addr[0], bridge_data.ethaddr.addr[1], bridge_data.ethaddr.addr[2],
+		bridge_data.ethaddr.addr[3], bridge_data.ethaddr.addr[4], bridge_data.ethaddr.addr[5]);
 	bridge_data.max_ports = 2;
 	bridge_data.max_fdb_dynamic_entries = 128;
 	bridge_data.max_fdb_static_entries = 16;

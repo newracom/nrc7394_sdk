@@ -32,11 +32,38 @@
 #include "nrc_eth_if.h"
 #endif
 
+#if defined(SUPPORT_LWIP)
 #include "nrc_lwip.h"
+#endif
 
 #if LWIP_BRIDGE
 #include "netif/bridgeif.h"
 extern struct netif br_netif;
+
+static bool wifi_try_add_bridge_port(int vif)
+{
+	err_t ret;
+
+	if (!br_netif.state) {
+		nrc_usr_print("[%s] Bridge is not initialized; using nrc_netif[%d] directly.\n",
+			__func__, vif);
+		return false;
+	}
+
+	if (!nrc_netif[vif]) {
+		nrc_usr_print("[%s] nrc_netif[%d] is not initialized.\n", __func__, vif);
+		return false;
+	}
+
+	ret = bridgeif_add_port(&br_netif, nrc_netif[vif]);
+	if (ret != ERR_OK) {
+		nrc_usr_print("[%s] Failed to add nrc_netif[%d] to bridge: %d.\n",
+			__func__, vif, ret);
+		return false;
+	}
+
+	return true;
+}
 #endif /* LWIP_BRIDGE */
 
 #ifdef CONFIG_IPV6
@@ -69,6 +96,7 @@ static void wifi_event_handler(int vif, tWIFI_EVENT_ID event, int data_len, void
 			nrc_usr_print("[%s] Receive Connection Success Event for Interface %d\n", __func__, vif);
 #endif
 
+#if defined(SUPPORT_LWIP)
 			if (!netif_is_link_up(nrc_netif[vif])) {
 				netif_set_link_up(nrc_netif[vif]);
 			}
@@ -76,11 +104,12 @@ static void wifi_event_handler(int vif, tWIFI_EVENT_ID event, int data_len, void
 #if LWIP_BRIDGE
 			if (wifi_config->network_mode == WIFI_NETWORK_MODE_BRIDGE) {
 				nrc_usr_print("[%s] Adding nrc_netif[%d] to bridge...\n", __func__, vif);
-				bridgeif_add_port(&br_netif, nrc_netif[vif]);
-				if (wifi_config->ip_mode !=  WIFI_STATIC_IP) {
-					wifi_bridge_dhcpc_start();
+				if (wifi_try_add_bridge_port(vif)) {
+					if (wifi_config->ip_mode != WIFI_STATIC_IP) {
+						wifi_bridge_dhcpc_start();
+					}
+					break;
 				}
-				break;
 			}
 #endif /* LWIP_BRIDGE */
 
@@ -123,15 +152,23 @@ static void wifi_event_handler(int vif, tWIFI_EVENT_ID event, int data_len, void
 				netif_ip6_addr_set_state(nrc_netif[vif], index, IP6_ADDR_PREFERRED);
 			}
 #endif
+#endif /* SUPPORT_LWIP */
 			break;
 		case WIFI_EVT_DISCONNECT:
 #if !defined(INCLUDE_MEASURE_AIRTIME)
 			nrc_usr_print("[%s] Receive Disconnection Event\n", __func__);
 #endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
+#if defined(SUPPORT_LWIP)
 #if defined(INCLUDE_FAST_CONNECT)
-			reset_ip_address(vif);
+			/* fast connect in use (wanted at the boot, turned on since, or
+			 * armed now): the address goes, so its IP record is cleared and
+			 * the next join does a fresh DHCP. Compiled in but not in use:
+			 * as an image without fast connect - the address is kept. */
+			if (system_modem_api_fc_in_use())
+				reset_ip_address(vif);
 #endif
 			nrc_wifi_stop_dhcp_client(vif);
+#endif /* SUPPORT_LWIP */
 			break;
 		case WIFI_EVT_SCAN_DONE:
 #if defined(INCLUDE_TRACE_WAKEUP)
@@ -145,12 +182,13 @@ static void wifi_event_handler(int vif, tWIFI_EVENT_ID event, int data_len, void
 
 #if LWIP_BRIDGE
 			if (wifi_config->network_mode == WIFI_NETWORK_MODE_BRIDGE) {
-				bridgeif_add_port(&br_netif, nrc_netif[vif]);
+				wifi_try_add_bridge_port(vif);
 			}
 #endif /* LWIP_BRIDGE */
 
 			break;
 		case WIFI_EVT_AP_STA_CONNECTED:
+#if !defined(INCLUDE_AP_MANY_STA)	/* a many-station SoftAP has up to MAX_STA of these at once */
 			{
 				STA_INFO sta;
 				memset(&sta, 0, sizeof(STA_INFO));
@@ -166,8 +204,11 @@ static void wifi_event_handler(int vif, tWIFI_EVENT_ID event, int data_len, void
 				}
 				break;
 			}
+#else
+			break;
+#endif /* !INCLUDE_AP_MANY_STA */
 		case WIFI_EVT_AP_STA_DISCONNECTED:
-#if !defined(INCLUDE_MEASURE_AIRTIME)
+#if !defined(INCLUDE_MEASURE_AIRTIME) && !defined(INCLUDE_AP_MANY_STA)
 			nrc_usr_print("[%s] Receive STA DISCONNECT Event ("MACSTR")\n",
 				__func__, MAC2STR((uint8_t *)data));
 #endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
@@ -189,6 +230,29 @@ static void wifi_event_handler(int vif, tWIFI_EVENT_ID event, int data_len, void
 	}
 }
 
+tWIFI_STATUS wifi_apply_tx_power(int vif, const WIFI_CONFIG *param)
+{
+	/* Turning TPC off can restore AUTO. Set the requested power afterwards. */
+	if (!param->tpc && nrc_wifi_set_tpc(vif, false) != WIFI_SUCCESS) {
+		nrc_usr_print("[%s] Failed to disable TPC on vif %d\n", __func__, vif);
+		return WIFI_FAIL;
+	}
+
+	if (nrc_wifi_set_tx_power(vif, param->tx_power, param->tx_power_type) != WIFI_SUCCESS) {
+		nrc_usr_print("[%s] Failed to set TX power on vif %d (%u dBm, type %u)\n",
+			__func__, vif, param->tx_power, param->tx_power_type);
+		return WIFI_FAIL;
+	}
+
+	/* Let explicitly enabled TPC manage the configured power. */
+	if (param->tpc && nrc_wifi_set_tpc(vif, true) != WIFI_SUCCESS) {
+		nrc_usr_print("[%s] Failed to enable TPC on vif %d\n", __func__, vif);
+		return WIFI_FAIL;
+	}
+
+	return WIFI_SUCCESS;
+}
+
 static bool init_flag[NRC_WPA_NUM_INTERFACES] = {false, false};
 tWIFI_STATUS wifi_init_with_vif(int vif, WIFI_CONFIG *param)
 {
@@ -196,9 +260,45 @@ tWIFI_STATUS wifi_init_with_vif(int vif, WIFI_CONFIG *param)
 		return WIFI_SUCCESS;
 	}
 
+	/* before the "already connected" return: a Fast Connect boot rejoins later too */
+	/* Register Wi-Fi Event Handler */
+	if (nrc_wifi_register_event_handler(vif, wifi_event_handler) != WIFI_SUCCESS) {
+		return WIFI_FAIL;
+	}
+
+#if defined(SUPPORT_LWIP)
+	/* Set IP mode config (Dynamic IP(DHCP client) or STATIC IP) */
+	if (nrc_wifi_set_ip_mode(vif, (bool)param->ip_mode, (char *)param->static_ip)<0) {
+		nrc_usr_print("[%s] Fail to set static IP \n", __func__);
+		return WIFI_FAIL_SET_IP;
+	}
+
+	static_ip4 = (char *) param->static_ip;
+	static_netmask = (char *) param->netmask;
+	static_gateway = (char *) param->gateway;
+#endif /* SUPPORT_LWIP */
+
+#ifdef CONFIG_IPV6
+	ip_addr_t addr;
+	static_ip6 = (char *) param->static_ip6;
+	if (ipaddr_aton(static_ip6, &addr)) {
+		int8_t index = 0;
+		/* Set static ipv6 address to available slot in netif */
+		if (netif_add_ip6_address(nrc_netif[vif], &addr.u_addr.ip6, &index) != ERR_OK) {
+			nrc_usr_print("[%s] adding %s failed\n", __func__, param->static_ip6);
+			return WIFI_FAIL;
+		}
+		netif_ip6_addr_set_state(nrc_netif[vif], index, IP6_ADDR_PREFERRED);
+	}
+#endif
+
 	if (nrc_wifi_get_state(vif) == WIFI_STATE_CONNECTED ||
 		nrc_wifi_get_state(vif) >= WIFI_STATE_SOFTAP_START) {
 		A("[%s] Wi-Fi already connected\n", __func__);
+		/* Fast Connect restored its own settings before the app read NVS. */
+		if (nrc_wifi_get_recovered_by_fast_connect(vif) &&
+			wifi_apply_tx_power(vif, param) != WIFI_SUCCESS)
+			return WIFI_FAIL;
 		init_flag[vif] = true;
 		return WIFI_SUCCESS;
 	}
@@ -266,11 +366,6 @@ tWIFI_STATUS wifi_init_with_vif(int vif, WIFI_CONFIG *param)
 		return WIFI_FAIL;
 	}
 
-	/* Register Wi-Fi Event Handler */
-	if (nrc_wifi_register_event_handler(vif, wifi_event_handler) != WIFI_SUCCESS) {
-		return WIFI_FAIL;
-	}
-
 	if (!init_flag[0] && !init_flag[1]) {
 		/* Set default mcs */
 		if(nrc_wifi_set_mcs (param->mcs) != WIFI_SUCCESS) {
@@ -285,35 +380,8 @@ tWIFI_STATUS wifi_init_with_vif(int vif, WIFI_CONFIG *param)
 		}
 	}
 
-	/* Set TX Power and types */
-	if(nrc_wifi_set_tx_power(vif, param->tx_power,param->tx_power_type) != WIFI_SUCCESS) {
-		nrc_usr_print("[%s] Fail set TX Power\n", __func__);
+	if (wifi_apply_tx_power(vif, param) != WIFI_SUCCESS)
 		return WIFI_FAIL;
-	}
-
-	/* Set IP mode config (Dynamic IP(DHCP client) or STATIC IP) */
-	if (nrc_wifi_set_ip_mode(vif, (bool)param->ip_mode, (char *)param->static_ip)<0) {
-		nrc_usr_print("[%s] Fail to set static IP \n", __func__);
-		return WIFI_FAIL_SET_IP;
-	}
-
-	static_ip4 = (char *) param->static_ip;
-	static_netmask = (char *) param->netmask;
-	static_gateway = (char *) param->gateway;
-
-#ifdef CONFIG_IPV6
-	ip_addr_t addr;
-	static_ip6 = (char *) param->static_ip6;
-	if (ipaddr_aton(static_ip6, &addr)) {
-		int8_t index = 0;
-		/* Set static ipv6 address to available slot in netif */
-		if (netif_add_ip6_address(nrc_netif[vif], &addr.u_addr.ip6, &index) != ERR_OK) {
-			nrc_usr_print("[%s] adding %s failed\n", __func__, param->static_ip6);
-			return WIFI_FAIL;
-		}
-		netif_ip6_addr_set_state(nrc_netif[vif], index, IP6_ADDR_PREFERRED);
-	}
-#endif
 
 	init_flag[vif] = true;
 
@@ -431,6 +499,11 @@ tWIFI_STATUS wifi_connect_with_vif(int vif, WIFI_CONFIG *param)
 			nrc_usr_print("[%s] Fail to set sae_pwe %d\n", __func__, status);
 			return WIFI_FAIL;
 		}
+		status = nrc_wifi_set_sae_groups(vif, (char *)param->sae_groups);
+		if (status != WIFI_SUCCESS) {
+			nrc_usr_print("[%s] Fail to set sae_groups %d\n", __func__, status);
+			return WIFI_FAIL;
+		}
 	}
 
 	if (param->listen_interval > 0) {
@@ -474,9 +547,10 @@ tWIFI_STATUS wifi_connect_with_vif(int vif, WIFI_CONFIG *param)
 
 	if (param->fast_connect == WIFI_ENABLE_FAST_CONNECT) {
 		status = nrc_wifi_set_fast_connect(true);
-		if(status != WIFI_SUCCESS) {
-			nrc_usr_print("[%s] Fail to set fast connect %d\n", __func__, status);
-			return WIFI_FAIL;
+		if (status != WIFI_SUCCESS) {
+			nrc_usr_print("[%s] Fast connect unsupported (status %d). Proceeding without fast connect.\n",
+					__func__, status);
+			param->fast_connect = WIFI_DISABLE_FAST_CONNECT;
 		} else {
 			nrc_usr_print("[%s] Set fast connect\n", __func__);
 		}
@@ -519,7 +593,24 @@ tWIFI_STATUS wifi_start_softap_with_vif(int vif, WIFI_CONFIG *param)
 		return WIFI_SUCCESS;
 	}
 
-	if (param->ap_optimal_channel_enable && param->channel == 0) {
+	/* FW channel manager provides the boot channel (its own ACS
+	 * sweep) and keeps running to switch on interference. It arms here;
+	 * the ARMED->RUNNING transition follows the beacon-enable event. */
+	if (param->ap_chmgr) {
+		uint16_t pick_ch = 0;
+		uint8_t pick_bw = 0;
+		if (nrc_wifi_softap_start_chmgr(param->cm_profile, (const char *)param->country,
+		              (int)param->cm_prefer_bw, (int)param->cm_dwell, &pick_ch, &pick_bw) == WIFI_SUCCESS) {
+			param->channel = pick_ch;
+			param->bw = pick_bw;
+			nrc_usr_print("[%s] CHMGR on: pick S1G_CH=%d BW=%d\n",
+			              __func__, (int)param->channel, (int)param->bw);
+		} else {
+			nrc_usr_print("[%s] CHMGR arm failed (FW w/o channel manager?); "
+			              "fixed channel required (ch=%d)\n",
+			              __func__, (int)param->channel);
+		}
+	} else if (param->ap_optimal_channel_enable && param->channel == 0) {
 		int pref_bw = (int)param->bw; // bandwidth (0:all or 1/2/4MHz)
 		int dwell_time = 100; //dwell time per ch (in ms)
 		int ch_count = TOP_SCAN_AP_CH_NUM; //get best ch info
@@ -527,7 +618,7 @@ tWIFI_STATUS wifi_start_softap_with_vif(int vif, WIFI_CONFIG *param)
 		uint8_t scan_freq_num =  param->scan_freq_num;
 		OPT_CH_RESULTS opt_ch_info[TOP_SCAN_AP_CH_NUM];
 
-		nrc_usr_print("[%s] Start optimal channel scan: dwell=%dms, Top CH=%d, bw=",
+		nrc_usr_print("[%s] Start ACS scan: dwell=%dms, Top CH=%d, bw=",
 					__func__, dwell_time, ch_count);
 		if (pref_bw == 0)
 			nrc_usr_print("ALL\n");
@@ -603,8 +694,18 @@ tWIFI_STATUS wifi_start_softap_with_vif(int vif, WIFI_CONFIG *param)
 			nrc_usr_print("[%s] Fail to set auth. control\n", __func__);
 			return WIFI_FAIL;
 		}
+#if defined(NRC_WIFI_AUTH_CONTROL_SLOT)
+		/* the application's (wifi_user_config.h), e.g. for a long beacon interval */
+		nrc_wifi_set_auth_control_param(NRC_WIFI_AUTH_CONTROL_SLOT, NRC_WIFI_AUTH_CONTROL_TI_MIN,
+						NRC_WIFI_AUTH_CONTROL_TI_MAX);
+		nrc_wifi_set_auth_control_scale(NRC_WIFI_AUTH_CONTROL_SCALE);
+		nrc_usr_print("[%s] auth control: slot %u TU, TI %u..%u BI, scale %u\n", __func__,
+			      (unsigned)NRC_WIFI_AUTH_CONTROL_SLOT, (unsigned)NRC_WIFI_AUTH_CONTROL_TI_MIN,
+			      (unsigned)NRC_WIFI_AUTH_CONTROL_TI_MAX, (unsigned)NRC_WIFI_AUTH_CONTROL_SCALE);
+#else
 		nrc_wifi_set_auth_control_param(100, 8, 16); //slot:100, ti_min:8 bi, ti_max:16 bi
 		nrc_wifi_set_auth_control_scale(10); // bi* 10
+#endif
 	}
 
 	if (param->fast_connect == WIFI_ENABLE_FAST_CONNECT) {
@@ -625,6 +726,9 @@ tWIFI_STATUS wifi_start_softap_with_vif(int vif, WIFI_CONFIG *param)
 			nrc_usr_print("[%s] Set location of 1m primary ch %d\n", __func__, param->loc_1m_prim_ch);
 		}
 	}
+
+	if (wifi_apply_tx_power(vif, param) != WIFI_SUCCESS)
+		return WIFI_FAIL;
 
 	if (param->bw_4m_2m_prim_loc > -1) {
 		if (param->bw != WIFI_4M ||
@@ -676,6 +780,7 @@ tWIFI_STATUS wifi_start_softap(WIFI_CONFIG *param)
 	return wifi_start_softap_with_vif(0, param);
 }
 
+#if defined(SUPPORT_LWIP)
 nrc_err_t nrc_wait_for_ip(int vif, uint32_t timeout)
 {
 	int ip_retry_check = 0;
@@ -707,3 +812,4 @@ nrc_err_t nrc_wait_for_ip(int vif, uint32_t timeout)
 
 	return NRC_SUCCESS;
 }
+#endif /* SUPPORT_LWIP */

@@ -83,7 +83,7 @@ static inline uint8_t get_max_device (void)
 uint32_t get_softap_ip();
 device_info_t* get_device_list();
 int get_device_count();
-void print_device_list();
+void print_device_list(int idx);
 #define print_device_list_all()	print_device_list(-1)
 void init_device_list (system_role_t role);
 void child_status_check_task(void *pvParameters);

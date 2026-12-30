@@ -32,6 +32,23 @@ struct option {
 	int val;
 };
 
+/*
+ * A module's command (a top-level one, no sub-commands): defined with
+ * CMD_DYN() and registered by the module when it starts
+ * (util_cmd_register()), not put into a .nrc_cmd* section the linker keeps -
+ * an image whose application never starts the module links none of it. The
+ * console finds it after the linked table (help lists it in name order).
+ */
+#define CMD_DYN(var, cmd, fn, d, u)	\
+	static const cmd_tbl_t var = {	\
+		.name = #cmd,		\
+		.handler = fn,		\
+		.desc = d,		\
+		.usage = u,		\
+		.flag = 0,		\
+	}
+#define CMD_DYN_MAX	4	/* the registered commands at most */
+
 #if defined (INCLUDE_USE_CLI)
 #define ll_cmd_declare(cmd)						\
 	struct nrc_cmd _nrc_cmd_2_##cmd __aligned(4)			\
@@ -169,6 +186,9 @@ int util_cmd_run_command(char *cmd);
 int util_cmd_hex2num(char c);
 int util_cmd_hex2byte(uint8_t *hex, uint8_t *byte);
 int util_cmd_parse_hwaddr(char *string, uint8_t *addr);
+/* a module's command (CMD_DYN()) on the console; again (or another entry of
+ * the same name) replaces it. -1: CMD_DYN_MAX registered already */
+int util_cmd_register(const cmd_tbl_t *t);
 
 #else //#if defined (INCLUDE_USE_CLI)
 /* Not Support All CLI */
@@ -279,6 +299,7 @@ static inline int util_cmd_run_command(char *cmd)
 #else
 static inline int util_cmd_run_command(char *cmd){return 0;};
 #endif /* defined(INCLUDE_COMPACT_CLI) */
+static inline int util_cmd_register(const cmd_tbl_t *t){(void)t; return 0;};
 static inline int util_cmd_hex2num(char c){return 0;};
 static inline int util_cmd_hex2byte(uint8_t *hex, uint8_t *byte){return 0;};
 static inline int util_cmd_parse_hwaddr(char *string, uint8_t *addr){return 0;};

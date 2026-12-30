@@ -1,6 +1,8 @@
 #ifndef CAPTDNS_H
 #define CAPTDNS_H
 
-void captdnsInit(void);
+struct netif;
+
+void captdnsInit(struct netif *netif);
 
 #endif

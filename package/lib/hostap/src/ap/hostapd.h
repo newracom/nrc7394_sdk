@@ -177,8 +177,15 @@ struct hostapd_data {
 
 	int num_sta; /* number of entries in sta_list */
 	struct sta_info *sta_list; /* STA info list head */
+#ifdef CONFIG_NRC_LEAN_AP
+/* NRC: 64 buckets (MAX_STA <= 255 stations, ~3 a bucket at 200): the two
+ * 256-entry tables, here and iface->ap_hash, cost 2 KB of heap per SoftAP */
+#define STA_HASH_SIZE 64
+#define STA_HASH(sta) ((sta)[5] & (STA_HASH_SIZE - 1))
+#else /* CONFIG_NRC_LEAN_AP */
 #define STA_HASH_SIZE 256
 #define STA_HASH(sta) (sta[5])
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 	struct sta_info *sta_hash[STA_HASH_SIZE];
 
 	/*

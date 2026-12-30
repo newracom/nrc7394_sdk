@@ -5,9 +5,17 @@
 #include "driver_nrc_ps.h"
 #include "lmac_util.h"
 #include "standalone.h"
+#if defined(CONFIG_NRC_CONSOLE)
+#include "nrc_console.h"
+#endif
+#if defined(CONFIG_SC16IS75X_CONSOLE)
+#include "sc16is752_console.h"
+#endif
 
 #include <string.h>
+#if defined(SUPPORT_LWIP)
 #include "nrc_lwip.h"
+#endif
 #include "global_const.h"
 
 #if defined(SUPPORT_NVS_FLASH)
@@ -75,8 +83,29 @@ bool fc_use_lfs(void)
 }
 #endif
 
+/*
+ * The user task's stack (StackType_t words) for nrc_user_app.c: that one is
+ * in libModem, this file is built with the application (lib/modem/src in the
+ * SDK package), so an application's USER_APP_TASK_STACK_SIZE (.config DEFINE,
+ * sample_wsio_tree: 1024) reaches the task in a package build too. Defined in
+ * every application: a library built with INCLUDE_WSIO_PORT calls it whatever
+ * the application's own defines are (an application without WSIO linked
+ * against libModemManySTA failed to link without it).
+ */
+uint32_t nrc_user_app_task_stack_size(void)
+{
+	return USER_APP_TASK_STACK_SIZE;
+}
+
 #ifdef FC_REMOVE_WRITE_CLEARED_FILE
 bool fc_should_recreate_file_after_remove(void)
+{
+	return true;
+}
+#endif
+
+#ifdef CONFIG_CONSOLE_CRLF
+bool hal_uart_is_crlf_enabled(void)
 {
 	return true;
 }
@@ -89,12 +118,32 @@ bool use_ov5640(void)
 }
 #endif
 
+#ifdef CONFIG_SC16IS75X_CONSOLE
+bool sc16is752_console_enabled(void)
+{
+	return true;
+}
+#endif
+
+#ifdef INCLUDE_JTAG
+bool nrc_jtag_requested(void)
+{
+	return true;
+}
+#endif
+
 int standalone_main()
 {
 	bool net_init = true;
 	bool ps_callback = false;
 	struct retention_info* ret_info = nrc_ps_get_retention_info();
 	initVersion();
+
+#if defined(CONFIG_NRC_CONSOLE)
+	/* Create the active console backend's tasks; they drain early-boot
+	 * output once the scheduler runs. */
+	nrc_console_late_init();
+#endif
 
 #if defined (INCLUDE_PS_SCHEDULE)
 	system_modem_api_ps_check_network_init(&net_init, &ps_callback);
@@ -110,7 +159,9 @@ int standalone_main()
 	if (net_init) {
 		//get_standalone_macaddr(g_standalone_addr);
 		CREATE_TASK(wpa_supplicant, NRC_TASK_PRIORITY, wpas_task_main);
+#if defined(SUPPORT_LWIP)
 		wifi_lwip_init();
+#endif
 	}
 
 #if defined (INCLUDE_PS_SCHEDULE)
@@ -142,7 +193,6 @@ int standalone_main()
 	}
 #endif /* INCLUDE_PS_SCHEDULE */
 
-	nrc_sdk_log_init(SDK_LOG_INFO);
 	nrc_user_app_main();
 
 	return 0;
@@ -165,7 +215,8 @@ void monitor_task_main(void *pvParameters)
 /// FreeRTOS helper functions (Timer, Dynamic allocation, ...)
 //////////////////////////////////////////////////////////////////////////
 
-void vApplicationMallocFailedHook( void )
+/* Weak: an application that enables configUSE_MALLOC_FAILED_HOOK may provide its own. */
+__attribute__((weak)) void vApplicationMallocFailedHook( void )
 {
 	/* Called if a call to pvPortMalloc() fails because there is insufficient
 	   free memory available in the FreeRTOS heap.	pvPortMalloc() is called
@@ -254,6 +305,21 @@ void get_standalone_macaddr(int vif_id, uint8_t *mac) {
 
 void set_standalone_ipaddr(int vif_id, uint32_t ipaddr, uint32_t netmask, uint32_t gwaddr)
 {
+	/* AP updates must not overwrite the concurrent STA IP snapshot. */
+	if (vif_id >= 0 && vif_id < VIF_MAX && lmac_is_ap(vif_id) &&
+			(lmac_is_sta(0) || lmac_is_sta(1)))
+		return;
+#if defined(INCLUDE_FAST_CONNECT) && defined(SUPPORT_LWIP) && !defined(NRC7292)
+	/* a DHCP bind (BOUND, its timers set): the lease goes into the
+	 * retention first, so the fast connect record written for the new
+	 * address takes it (a deep-sleep request copies it again) */
+	struct netif *n = (vif_id >= 0 && vif_id < MAX_IF) ? nrc_netif[vif_id] : NULL;
+	struct dhcp *dhcp = n ? netif_dhcp_data(n) : NULL;
+
+	if (dhcp && dhcp_supplied_address(n))
+		memcpy(nrc_ps_get_retention_info()->ip_info.dhcp_setting, dhcp,
+		       sizeof(nrc_ps_get_retention_info()->ip_info.dhcp_setting));
+#endif
 	lmac_ps_set_ip_addr(ipaddr, netmask, gwaddr);
 }
 
@@ -266,6 +332,9 @@ void set_standalone_dns_ipaddr(int vif_id, uint32_t ipaddr1, uint32_t ipaddr2)
 
 int set_standalone_hook_dhcp(int vif_id)
 {
+	/* The PS hook rejects AP+STA, so retain the STA IP mode here. */
+	if (vif_id >= 0 && vif_id < VIF_MAX && lmac_is_sta(vif_id))
+		system_modem_api_ps_set_ip_mode(1);
 	WPA_DRIVER_PS_HOOK(WPA_PS_HOOK_TYPE_DHCP, &vif_id, NULL, 0);
 
 	return -1;
@@ -273,6 +342,9 @@ int set_standalone_hook_dhcp(int vif_id)
 
 int set_standalone_hook_static(int vif_id)
 {
+	/* The PS hook rejects AP+STA, so retain the STA IP mode here. */
+	if (vif_id >= 0 && vif_id < VIF_MAX && lmac_is_sta(vif_id))
+		system_modem_api_ps_set_ip_mode(0);
 	WPA_DRIVER_PS_HOOK(WPA_PS_HOOK_TYPE_STATIC, &vif_id, NULL, 0);
 	return -1;
 }
@@ -282,6 +354,12 @@ bool check_support_ext_ram_on(void)
 {
 	return true;
 }
+#endif
+
+#if defined(CONFIG_CRASH_HALT_ON_FAULT)
+/* Overrides the weak default in system/nrc7394/system.c: halt after a fault
+ * dump instead of resetting, so a debugger can inspect the crash state. */
+uint8_t g_fault_halt_for_debug = 1;
 #endif
 
 #ifdef USE_EEPROM
@@ -294,5 +372,26 @@ void update_sysconfig_location(void)
 	system_eeprom_set_config(EEPROM_I2C_CH, EEPROM_I2C_SCL,EEPROM_I2C_SDA,
 		EEPROM_I2C_CLK, EEPROM_I2C_DEV_ADDR, EEPROM_WP_PIN, EEPROM_PAGE_WRITE_BUF_SIZE);
 	system_eeprom_init();
+
+	/*
+	 * The write-protect pin is driven high from here on and never released.
+	 * Pass the deep-sleep masks through the setters so that it is added to them
+	 * (PS_GPIO_SYSTEM_OUT_HIGH_MASK): the pin then stays output-high while the
+	 * device sleeps even if the application never configures deep-sleep GPIOs,
+	 * and the ucode reuses the same masks on every sleep re-entry.
+	 */
+	ps_set_gpio_direction(ps_get_gpio_direction());
+	ps_set_gpio_out(ps_get_gpio_out());
+}
+
+/*
+ * nrc_config calls this once sysconfig and the RF calibration block have been copied
+ * into retention memory. The EEPROM is never accessed afterwards, so hand its I2C pins
+ * (SCL/SDA) back: on the 56-pin NRC7394 package they are shared with UART1 RTS/CTS.
+ */
+bool nrc_config_storage_release(void)
+{
+	system_eeprom_bus_release();
+	return true;
 }
 #endif

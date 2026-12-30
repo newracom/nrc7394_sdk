@@ -27,11 +27,11 @@ enum {
 	AMPDU_SES_TRIGGERED = 2,	//Session triggered already
 };
 
-
-
+#if defined (INCLUDE_AMPDU_AUTO_TX)
 void nrc_tx_check_aggr(uint8_t vif_id, struct nrc_wpa_sta * sta, uint8_t tid, uint8_t ac);
 int nrc_check_ampdu_mlme_tx_resources(uint8_t vif_id, struct nrc_wpa_sta *sta);
 void nrc_stop_tx_ba_session(uint8_t vif_id, struct nrc_wpa_sta *sta, uint8_t tid);
+#endif // defined (INCLUDE_AMPDU_AUTO_TX)
 
 #endif //_DRIVER_NRC_TX_AGG_H_
 

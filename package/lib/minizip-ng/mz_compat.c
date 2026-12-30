@@ -1,5 +1,6 @@
 /* mz_compat.c -- Backwards compatible interface for older versions
    part of the minizip-ng project
+   Modified by Newracom, Inc. for the NRC SDK embedded port (from minizip-ng 4.0.7)
 
    Copyright (C) Nathan Moinvaziri
      https://github.com/zlib-ng/minizip-ng

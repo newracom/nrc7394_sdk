@@ -139,21 +139,29 @@ void lwif_input_from_net80211_pbuf(struct pbuf* p)
 #include "lwip/prot/dhcp.h"
 static uint8_t saved_dhcp_server_mac[6];
 static ip4_addr_t saved_dhcp_server_ip;
-#define DPHC_SERVER_ARP_ENTRY_DELAY_MS 2000
+static struct netif *saved_dhcp_netif;
 
-static void add_dhcp_server_arp_entry(void *arg)
+/* Called when lwIP sets the IP: the entry needs a route, so add it no earlier. */
+void wlif_add_dhcp_server_arp(struct netif *netif, const ip4_addr_t *server)
 {
-	err_t res = etharp_add_static_entry(&saved_dhcp_server_ip, (struct eth_addr *)saved_dhcp_server_mac);
+	err_t res;
+
+	/* only the lease whose ACK was parsed: not one bound later without it */
+	if (netif != saved_dhcp_netif || !ip4_addr_cmp(server, &saved_dhcp_server_ip))
+		return;
+
+	res = etharp_add_static_entry(&saved_dhcp_server_ip, (struct eth_addr *)saved_dhcp_server_mac);
+	saved_dhcp_netif = NULL;
 	if (res == ERR_OK) {
 		LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE,
-			("add_dhcp_server_arp_entry(): Static ARP entry for DHCP server added successfully.\n"));
+			("wlif_add_dhcp_server_arp(): Static ARP entry for DHCP server added successfully.\n"));
 	} else {
 		LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE,
-			("add_dhcp_server_arp_entry(): Failed to add static ARP entry for DHCP server. Error code: %d\n", res));
+			("wlif_add_dhcp_server_arp(): Failed to add static ARP entry for DHCP server. Error code: %d\n", res));
 	}
 }
 
-void process_dhcp_ack(struct pbuf *p)
+void process_dhcp_ack(struct pbuf *p, struct netif *netif)
 {
 	if (!p) {
 		return;
@@ -207,6 +215,7 @@ void process_dhcp_ack(struct pbuf *p)
 
 	memcpy(saved_dhcp_server_mac, dhcp_server_mac, sizeof(saved_dhcp_server_mac));
 	saved_dhcp_server_ip.addr = dhcp_server_ip_addr;
+	saved_dhcp_netif = netif;
 
 
 	LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE, ("process_dhcp_ack(): DHCP ACK received\n"));
@@ -216,8 +225,6 @@ void process_dhcp_ack(struct pbuf *p)
 	LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE, ("process_dhcp_ack(): DHCP Server IP: "));
 	ip4_addr_debug_print(DHCP_DEBUG | LWIP_DBG_TRACE, &saved_dhcp_server_ip);
 	LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE, ("\n"));
-
-	sys_timeout(DPHC_SERVER_ARP_ENTRY_DELAY_MS, add_dhcp_server_arp_entry, NULL);
 }
 #endif /* STATIC_ARP_ENTRY_DHCP_SERVER */
 
@@ -276,7 +283,7 @@ void lwif_input(struct nrc_wpa_if* intf, void *buffer, int data_len)
 						} else {
 							if (!(ethhdr->dest.addr[0] & 1)
 							#if LWIP_BRIDGE
-								&& target_ip_addr != br_netif.ip_addr.addr
+								&& target_ip_addr != ip4_addr_get_u32(netif_ip4_addr(&br_netif))
 							#endif /* LWIP_BRIDGE */
 								) {
 								memcpy(ethhdr->dest.addr, get_peer_mac()->addr, 6);
@@ -285,7 +292,7 @@ void lwif_input(struct nrc_wpa_if* intf, void *buffer, int data_len)
 					} else { // ARP Reply
 						if (!os_memcmp(arp_hdr->dhwaddr.addr, netif->hwaddr, 6)
 							#if LWIP_BRIDGE
-							&& target_ip_addr != br_netif.ip_addr.addr
+							&& target_ip_addr != ip4_addr_get_u32(netif_ip4_addr(&br_netif))
 							#endif /* LWIP_BRIDGE */
 							) {
 							memcpy(ethhdr->dest.addr, get_peer_mac()->addr, 6);
@@ -312,7 +319,7 @@ void lwif_input(struct nrc_wpa_if* intf, void *buffer, int data_len)
 				if (!intf->is_ap) { // br0 mac == wlan0 mac
 					if (ip_hdr->dest.addr != 0 && ip_hdr->dest.addr != 0xffffffff
 					#if LWIP_BRIDGE
-						&& ip_hdr->dest.addr != br_netif.ip_addr.addr
+						&& ip_hdr->dest.addr != ip4_addr_get_u32(netif_ip4_addr(&br_netif))
 					#endif /* LWIP_BRIDGE */
 						) {
 						memcpy(ethhdr->dest.addr, get_peer_mac()->addr, 6);
@@ -328,7 +335,7 @@ void lwif_input(struct nrc_wpa_if* intf, void *buffer, int data_len)
 				dhcp_netif = nrc_netif_get_by_idx((intf->vif_id == 0) ? WLAN0_INTERFACE : BRIDGE_INTERFACE);
 				if (dhcp_get_state(dhcp_netif) == DHCP_STATE_REQUESTING) {
 					LWIP_DEBUGF(DHCP_DEBUG | LWIP_DBG_TRACE, ("DHCP_STATE_REQUESTING %d\n", dhcp_get_state(dhcp_netif)));
-					process_dhcp_ack(p);
+					process_dhcp_ack(p, dhcp_netif);
 				}
 			}
 #endif /* STATIC_ARP_ENTRY_DHCP_SERVER */
@@ -357,7 +364,7 @@ err_t wlif_init( struct netif *netif )
 
 	#if LWIP_NETIF_HOSTNAME
 	/* Initialize interface hostname */
-	netif->hostname = "lwip";
+	netif->hostname = nrc_lwip_get_hostname();
 	#endif /* LWIP_NETIF_HOSTNAME */
 
 	/*

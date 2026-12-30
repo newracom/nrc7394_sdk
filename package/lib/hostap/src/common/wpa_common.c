@@ -414,6 +414,12 @@ int wpa_pmk_to_ptk(const u8 *pmk, size_t pmk_len, const char *label,
 			   cipher);
 		return -1;
 	}
+#ifdef CONFIG_NRC_STA_DIET /* NRC: per-STA diet, wpa_ptk arrays sized for the AKMs built */
+	if (ptk->kck_len > WPA_KCK_MAX_LEN || ptk->kek_len > WPA_KEK_MAX_LEN || ptk->tk_len > WPA_TK_MAX_LEN) {
+		wpa_printf(MSG_ERROR, "WPA: AKM 0x%x not supported by this build", akmp);
+		return -1;
+	}
+#endif /* NRC: CONFIG_NRC_STA_DIET */
 	ptk_len = ptk->kck_len + ptk->kek_len + ptk->tk_len + ptk->kdk_len;
 
 	if (wpa_key_mgmt_sha384(akmp)) {
@@ -498,11 +504,13 @@ int wpa_pmk_to_ptk(const u8 *pmk, size_t pmk_len, const char *label,
 	os_memcpy(ptk->tk, tmp + ptk->kck_len + ptk->kek_len, ptk->tk_len);
 	wpa_hexdump_key(MSG_DEBUG, "WPA: TK", ptk->tk, ptk->tk_len);
 
+#if WPA_KDK_MAX_LEN > 0 /* NRC: per-STA diet (CONFIG_NRC_STA_DIET) */
 	if (kdk_len) {
 		os_memcpy(ptk->kdk, tmp + ptk->kck_len + ptk->kek_len +
 			  ptk->tk_len, ptk->kdk_len);
 		wpa_hexdump_key(MSG_DEBUG, "WPA: KDK", ptk->kdk, ptk->kdk_len);
 	}
+#endif /* NRC: per-STA diet, WPA_KDK_MAX_LEN > 0 */
 
 	ptk->kek2_len = 0;
 	ptk->kck2_len = 0;

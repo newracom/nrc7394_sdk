@@ -187,10 +187,34 @@ void ap_free_sta_pasn(struct hostapd_data *hapd, struct sta_info *sta)
 
 #endif /* CONFIG_PASN */
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+/* NRC diag */
+#include "system_common.h"
+size_t xPortGetFreeHeapSize(void);
+
+static bool apdiag_sta_alive(struct hostapd_data *hapd, struct sta_info *sta)
+{
+	struct sta_info *s;
+
+	for (s = hapd->sta_list; s; s = s->next) {
+		if (s == sta)
+			return true;
+	}
+	return false;
+}
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
+
 void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 {
 	int set_beacon = 0;
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	/* a station leaving before its 4-way handshake completed */
+	if (sta->wpa_sm && !(sta->flags & WLAN_STA_AUTHORIZED))
+		system_printf("[APDIAG] free unauthorized sta " MACSTR
+			      " flags 0x%x heap %u\n", MAC2STR(sta->addr),
+			      sta->flags, (unsigned int) xPortGetFreeHeapSize());
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	accounting_sta_stop(hapd, sta);
 
 	/* just in case */
@@ -200,8 +224,10 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	if (sta->flags & (WLAN_STA_WDS | WLAN_STA_MULTI_AP))
 		hostapd_set_wds_sta(hapd, NULL, sta->addr, sta->aid, 0);
 
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_PROXYARP) /* NRC: per-STA diet */
 	if (sta->ipaddr)
 		hostapd_drv_br_delete_ip_neigh(hapd, 4, (u8 *) &sta->ipaddr);
+#endif /* NRC: per-STA diet, CONFIG_PROXYARP */
 	ap_sta_ip6addr_del(hapd, sta);
 
 	if (!hapd->iface->driver_ap_teardown &&
@@ -327,7 +353,9 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	}
 #endif /* CONFIG_NO_VLAN */
 
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_WEP) /* NRC: per-STA diet */
 	os_free(sta->challenge);
+#endif /* NRC: per-STA diet, CONFIG_WEP */
 
 	os_free(sta->sa_query_trans_id);
 	eloop_cancel_timeout(ap_sa_query_timer, hapd, sta);
@@ -345,26 +373,38 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	}
 #endif /* CONFIG_INTERWORKING */
 
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_WPS) /* NRC: per-STA diet */
 	wpabuf_free(sta->wps_ie);
+#endif /* NRC: per-STA diet, CONFIG_WPS */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_P2P) /* NRC: per-STA diet */
 	wpabuf_free(sta->p2p_ie);
+#endif /* NRC: per-STA diet, CONFIG_P2P */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_HS20) /* NRC: per-STA diet */
 	wpabuf_free(sta->hs20_ie);
 	wpabuf_free(sta->roaming_consortium);
+#endif /* NRC: per-STA diet, CONFIG_HS20 */
 #ifdef CONFIG_FST
 	wpabuf_free(sta->mb_ies);
 #endif /* CONFIG_FST */
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	os_free(sta->ht_capabilities);
 	os_free(sta->vht_capabilities);
 	os_free(sta->vht_operation);
 	os_free(sta->he_capab);
 	os_free(sta->he_6ghz_capab);
+#endif /* CONFIG_NRC_LEAN_AP */
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 	hostapd_free_psk_list(sta->psk);
 	os_free(sta->identity);
 	os_free(sta->radius_cui);
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_HS20) /* NRC: per-STA diet */
 	os_free(sta->remediation_url);
 	os_free(sta->t_c_url);
 	wpabuf_free(sta->hs20_deauth_req);
 	os_free(sta->hs20_session_info_url);
+#endif /* NRC: per-STA diet, CONFIG_HS20 */
 
 #ifdef CONFIG_SAE
 	sae_clear_data(sta->sae);
@@ -389,6 +429,7 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 #ifdef CONFIG_OWE
 	bin_clear_free(sta->owe_pmk, sta->owe_pmk_len);
 	crypto_ecdh_deinit(sta->owe_ecdh);
+	os_free(sta->owe_peer_dh);
 #endif /* CONFIG_OWE */
 
 #ifdef CONFIG_DPP2
@@ -451,6 +492,13 @@ void ap_handle_timer(void *eloop_ctx, void *timeout_ctx)
 	unsigned long next_time = 0;
 	int reason;
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (!apdiag_sta_alive(hapd, sta)) {
+		system_printf("[APDIAG] ap_handle_timer: sta %p is not listed, skipped\n",
+			      sta);
+		return;
+	}
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	wpa_printf(MSG_DEBUG, "%s: %s: " MACSTR " flags=0x%x timeout_next=%d",
 		   hapd->conf->iface, __func__, MAC2STR(sta->addr), sta->flags,
 		   sta->timeout_next);
@@ -585,9 +633,11 @@ skip_poll:
 		sta->flags &= ~WLAN_STA_ASSOC;
 		hostapd_set_sta_flags(hapd, sta);
 		ieee802_1x_notify_port_enabled(sta->eapol_sm, 0);
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 		if (!sta->acct_terminate_cause)
 			sta->acct_terminate_cause =
 				RADIUS_ACCT_TERMINATE_CAUSE_IDLE_TIMEOUT;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 		accounting_sta_stop(hapd, sta);
 		ieee802_1x_free_station(hapd, sta);
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
@@ -609,9 +659,11 @@ skip_poll:
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
 			       HOSTAPD_LEVEL_INFO, "deauthenticated due to "
 			       "inactivity (timer DEAUTH/REMOVE)");
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 		if (!sta->acct_terminate_cause)
 			sta->acct_terminate_cause =
 				RADIUS_ACCT_TERMINATE_CAUSE_IDLE_TIMEOUT;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 		mlme_deauthenticate_indication(
 			hapd, sta,
 			WLAN_REASON_PREV_AUTH_NOT_VALID);
@@ -645,8 +697,10 @@ static void ap_handle_session_timer(void *eloop_ctx, void *timeout_ctx)
 	hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
 		       HOSTAPD_LEVEL_INFO, "deauthenticated due to "
 		       "session timeout");
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	sta->acct_terminate_cause =
 		RADIUS_ACCT_TERMINATE_CAUSE_SESSION_TIMEOUT;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	ap_free_sta(hapd, sta);
 }
 
@@ -729,7 +783,9 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
 		wpa_printf(MSG_ERROR, "malloc failed");
 		return NULL;
 	}
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	sta->acct_interim_interval = hapd->conf->acct_interim_interval;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	if (accounting_sta_get_id(hapd, sta) < 0) {
 		os_free(sta);
 		return NULL;
@@ -761,7 +817,9 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
 	ap_sta_hash_add(hapd, sta);
 	ap_sta_remove_in_other_bss(hapd, sta);
 	sta->last_seq_ctrl = WLAN_INVALID_MGMT_SEQ;
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_PROXYARP) /* NRC: per-STA diet */
 	dl_list_init(&sta->ip6addr);
+#endif /* NRC: per-STA diet, CONFIG_PROXYARP */
 
 #ifdef CONFIG_TAXONOMY
 	sta_track_claim_taxonomy_info(hapd->iface, addr,
@@ -776,8 +834,10 @@ static int ap_sta_remove(struct hostapd_data *hapd, struct sta_info *sta)
 {
 	ieee802_1x_notify_port_enabled(sta->eapol_sm, 0);
 
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_PROXYARP) /* NRC: per-STA diet */
 	if (sta->ipaddr)
 		hostapd_drv_br_delete_ip_neigh(hapd, 4, (u8 *) &sta->ipaddr);
+#endif /* NRC: per-STA diet, CONFIG_PROXYARP */
 	ap_sta_ip6addr_del(hapd, sta);
 
 	wpa_printf(MSG_DEBUG, "%s: Removing STA " MACSTR " from kernel driver",
@@ -942,6 +1002,7 @@ int ap_sta_wps_cancel(struct hostapd_data *hapd,
 #endif /* CONFIG_WPS */
 
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 static int ap_sta_get_free_vlan_id(struct hostapd_data *hapd)
 {
 	struct hostapd_vlan *vlan;
@@ -958,9 +1019,13 @@ retry:
 }
 
 
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
+
+
 int ap_sta_set_vlan(struct hostapd_data *hapd, struct sta_info *sta,
 		    struct vlan_description *vlan_desc)
 {
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 	struct hostapd_vlan *vlan = NULL, *wildcard_vlan = NULL;
 	int old_vlan_id, vlan_id = 0, ret = 0;
 
@@ -1058,6 +1123,9 @@ done:
 		vlan_remove_dynamic(hapd, old_vlan_id);
 
 	return ret;
+#else /* NRC: per-STA diet, CONFIG_NO_VLAN */
+	return 0;
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
 }
 
 
@@ -1299,6 +1367,30 @@ void ap_sta_set_authorized(struct hostapd_data *hapd, struct sta_info *sta,
 	u8 addr[ETH_ALEN];
 	u8 ip_addr_buf[4];
 #endif /* CONFIG_P2P */
+
+#ifdef CONFIG_NRC_LEAN_AP
+	/*
+	 * NRC: once the 4-way handshake is done the SAE state is dead weight -
+	 * the PMK lives on in the wpa_state_machine (and the PMKSA cache), a
+	 * PTK rekey or a reassociation without a new authentication reuses it
+	 * from there (WPA_PTK INITPSK), and a new SAE authentication allocates
+	 * a fresh sae_data (handle_auth_sae()). What goes is the struct, its
+	 * PMK/PMKID copies and the accepted peer scalar: ~150 B of heap per
+	 * associated station. A fast connect restored station has never had
+	 * one, so this is the state those already run in.
+	 *
+	 * Before the no-change return: a station with PMF that runs SAE again
+	 * while it is still authorized here (it rebooted unnoticed: status 30,
+	 * SA Query timeout, reassociation, 4-way) is authorized again without
+	 * ever having lost the flag, and its new sae_data must go as well.
+	 */
+	if (authorized && sta->sae && sta->sae->state == SAE_ACCEPTED &&
+	    !sta->sae->tmp) {
+		sae_clear_data(sta->sae);
+		os_free(sta->sae);
+		sta->sae = NULL;
+	}
+#endif /* CONFIG_NRC_LEAN_AP */
 
 	if (!!authorized == !!(sta->flags & WLAN_STA_AUTHORIZED))
 		return;
@@ -1548,7 +1640,11 @@ static void ap_sta_delayed_1x_auth_fail_cb(void *eloop_ctx, void *timeout_ctx)
 		"IEEE 802.1X: Scheduled disconnection of " MACSTR
 		" after EAP-Failure", MAC2STR(sta->addr));
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 	reason = sta->disconnect_reason_code;
+#else /* NRC: per-STA diet, CONFIG_NO_RADIUS */
+	reason = 0;
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
 	if (!reason)
 		reason = WLAN_REASON_IEEE_802_1X_AUTH_FAILED;
 	ap_sta_disconnect(hapd, sta, sta->addr, reason);

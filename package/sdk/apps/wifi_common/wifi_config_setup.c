@@ -65,6 +65,10 @@ static WIFI_CONFIG* g_wifi_config;
 	nrc_set_default_scan_channel(wifi_config);
 	wifi_config->channel = NRC_WIFI_CHANNEL;
 	wifi_config->ap_optimal_channel_enable = WIFI_AP_OPTIMAL_CHANNEL_ENABLE;
+	wifi_config->ap_chmgr = WIFI_AP_CHMGR;
+	wifi_config->cm_profile = WIFI_AP_CHMGR_PROFILE;
+	wifi_config->cm_dwell = WIFI_AP_CHMGR_DWELL;
+	wifi_config->cm_prefer_bw = WIFI_AP_CHMGR_PREFER_BW;
 	wifi_config->bw = NRC_AP_SET_CHANNEL_BW;
 	if (wifi_config->bw)
 		wifi_config->nons1g_freq = STAGetNonS1GFreqWithBw(wifi_config->channel,
@@ -108,6 +112,8 @@ static WIFI_CONFIG* g_wifi_config;
 	wifi_config->eap_client_cert = (strcmp(NRC_WIFI_EAP_CLIENT_CERT, "") == 0) ? NULL : NRC_WIFI_EAP_CLIENT_CERT;
 	wifi_config->eap_private_key = (strcmp(NRC_WIFI_EAP_PRIVATE_KEY, "") == 0) ? NULL : NRC_WIFI_EAP_PRIVATE_KEY;
 	wifi_config->sae_pwe = NRC_WIFI_SAE_PWE;
+	strncpy((char *)wifi_config->sae_groups, NRC_WIFI_SAE_GROUPS, sizeof(wifi_config->sae_groups) - 1);
+	wifi_config->sae_groups[sizeof(wifi_config->sae_groups) - 1] = '\0';
 	wifi_config->dpp_configurator = NRC_WIFI_DPP_CONFIGURATOR;
 	wifi_config->bgscan_enable = NRC_WIFI_BGSCAN_ENABLE;
 	wifi_config->bgscan_short = NRC_WIFI_BGSCAN_SHORT_INTERVAL;
@@ -117,13 +123,14 @@ static WIFI_CONFIG* g_wifi_config;
 	wifi_config->ps_mode = NRC_WIFI_PS_MODE_DEFAULT;
 	wifi_config->ps_idle = NRC_WIFI_PS_IDLE_TIMEOUT_DEFAULT;
 	wifi_config->ps_sleep = NRC_WIFI_PS_SLEEP_TIME_DEFAULT;
-	wifi_config->fast_connect = NRC_WIFI_FAST_CONNECT;
+	wifi_config->fast_connect = nrc_wifi_fast_connect_supported() ? NRC_WIFI_FAST_CONNECT : 0;
 	wifi_config->auth_control_ps_threshold = NRC_WIFI_AUTH_CONTROL_PS_THRESHOLD;
 	wifi_config->scan_period = NRC_WIFI_SCAN_PERIOD;
 	memcpy(wifi_config->broker_addr,  NRC_BROKER_ADDRESS, sizeof(NRC_BROKER_ADDRESS));
 	wifi_config->broker_port = NRC_BROKER_PORT;
 	wifi_config->loc_1m_prim_ch = NRC_AP_SET_LOC_1M_PRIMARY_CH;
 	wifi_config->bw_4m_2m_prim_loc = NRC_AP_SET_BW_4M_2M_PRIM_LOC;
+	wifi_config->tpc =TX_POWER_CONTROL;
 
 	return NRC_SUCCESS;
 }
@@ -212,6 +219,7 @@ nrc_err_t nrc_save_wifi_config(WIFI_CONFIG* wifi_config, int rewrite)
 	nvs_set_str(nvs_handle, NVS_EAP_IDENTITY, (char*)wifi_config->identity);
 	nvs_set_str(nvs_handle, NVS_EAP_PRIVATE_KEY_PASSWORD, (char*)wifi_config->private_key_password);
 	nvs_set_u8(nvs_handle, NVS_SAE_PWE, (uint8_t)wifi_config->sae_pwe);
+	nvs_set_str(nvs_handle, NVS_SAE_GROUPS, (char*)wifi_config->sae_groups);
 	nvs_set_u8(nvs_handle, NVS_BGSCAN_ENABLE, (uint8_t)wifi_config->bgscan_enable);
 	nvs_set_u16(nvs_handle, NVS_BGSCAN_SHORT_INTERVAL, (uint16_t)wifi_config->bgscan_short);
 	nvs_set_i16(nvs_handle, NVS_BGSCAN_THRESHOLD, (int16_t)wifi_config->bgscan_thresh);
@@ -337,7 +345,8 @@ void print_settings(WIFI_CONFIG* wifi_config)
 	nrc_usr_print("max_num_sta %d\n", wifi_config->max_num_sta);
 	nrc_usr_print("scan_mode %d [%s]\n", wifi_config->scan_mode,
 		( wifi_config->scan_mode == 0) ? "Active" : "Passive");
-	nrc_usr_print("eap_type %s\n", eap_type[wifi_config->eap_type]);
+	nrc_usr_print("eap_type %s\n", wifi_config->eap_type < WIFI_EAP_MAX ?
+		eap_type[wifi_config->eap_type] : "UNKNOWN");
 	nrc_usr_print("identity %s\n", wifi_config->identity);
 	nrc_usr_print("private_key_password %s\n", wifi_config->private_key_password);
 	nrc_usr_print("eap_ca_cert : %s\n", (wifi_config->eap_ca_cert == NULL) ? "None" : "Exist");
@@ -594,6 +603,8 @@ static nrc_err_t load_wifi_config_from_nvs(WIFI_CONFIG *wifi_config)
 	length = sizeof(wifi_config->private_key_password);
 	nvs_get_str(nvs_handle, NVS_EAP_PRIVATE_KEY_PASSWORD, (char *) wifi_config->private_key_password, &length);
 	nvs_get_u8(nvs_handle, NVS_SAE_PWE, (uint8_t*)&wifi_config->sae_pwe);
+	length = sizeof(wifi_config->sae_groups);
+	nvs_get_str(nvs_handle, NVS_SAE_GROUPS, (char *) wifi_config->sae_groups, &length);
 	nvs_get_u8(nvs_handle, NVS_BGSCAN_ENABLE, (uint8_t*)&wifi_config->bgscan_enable);
 	nvs_get_u16(nvs_handle, NVS_BGSCAN_SHORT_INTERVAL, (uint16_t*)&wifi_config->bgscan_short);
 	nvs_get_i16(nvs_handle, NVS_BGSCAN_THRESHOLD, (int16_t*)&wifi_config->bgscan_thresh);
@@ -650,6 +661,105 @@ static nrc_err_t load_wifi_config_from_nvs(WIFI_CONFIG *wifi_config)
 }
 #endif /* SUPPORT_NVS_FLASH */
 
+/*
+ * nrc_ps_save_user_data() and nrc_ps_load_user_data() always start at offset 0
+ * of the retention user-data area, and applications use them for their own
+ * state across deep sleep. Keep the copy of WIFI_CONFIG at the end of the area
+ * instead, behind a header that tells whether the slot holds a valid copy.
+ */
+#define WIFI_CONFIG_RET_MAGIC	0x57434647	/* "WCFG" */
+
+struct wifi_config_ret_hdr {
+	uint32_t magic;
+	uint16_t size;
+	uint16_t reserved;
+	uint32_t checksum;
+};
+
+#define WIFI_CONFIG_RET_SLOT_SIZE	(sizeof(struct wifi_config_ret_hdr) + sizeof(WIFI_CONFIG))
+
+static uint32_t wifi_config_ret_checksum(const void *data, size_t len)
+{
+	const uint8_t *p = data;
+	uint32_t hash = 2166136261u;	/* FNV-1a */
+
+	while (len--) {
+		hash ^= *p++;
+		hash *= 16777619u;
+	}
+	return hash;
+}
+
+/* The user-data API has no offset, so read the whole area. The caller frees it. */
+static uint8_t *wifi_config_ret_read_area(uint16_t *area_size)
+{
+	uint16_t size = nrc_ps_get_available_user_data_size();
+	uint8_t *area;
+
+	if (size < WIFI_CONFIG_RET_SLOT_SIZE)
+		return NULL;
+
+	area = nrc_mem_malloc(size);
+	if (!area)
+		return NULL;
+
+	if (nrc_ps_load_user_data(area, size) != NRC_SUCCESS) {
+		nrc_mem_free(area);
+		return NULL;
+	}
+
+	*area_size = size;
+	return area;
+}
+
+static nrc_err_t save_wifi_config_to_retention(const WIFI_CONFIG *wifi_config)
+{
+	struct wifi_config_ret_hdr hdr;
+	uint16_t size;
+	uint8_t *area = wifi_config_ret_read_area(&size);
+	uint8_t *slot;
+	nrc_err_t ret;
+
+	if (!area)
+		return NRC_FAIL;
+
+	slot = area + size - WIFI_CONFIG_RET_SLOT_SIZE;
+	hdr.magic = WIFI_CONFIG_RET_MAGIC;
+	hdr.size = sizeof(WIFI_CONFIG);
+	hdr.reserved = 0;
+	hdr.checksum = wifi_config_ret_checksum(wifi_config, sizeof(WIFI_CONFIG));
+	memcpy(slot, &hdr, sizeof(hdr));
+	memcpy(slot + sizeof(hdr), wifi_config, sizeof(WIFI_CONFIG));
+
+	/* Whatever the application keeps in front of the slot is written back as read. */
+	ret = nrc_ps_save_user_data(area, size);
+	nrc_mem_free(area);
+	return ret;
+}
+
+static nrc_err_t load_wifi_config_from_retention(WIFI_CONFIG *wifi_config)
+{
+	struct wifi_config_ret_hdr hdr;
+	uint16_t size;
+	uint8_t *area = wifi_config_ret_read_area(&size);
+	uint8_t *slot;
+	nrc_err_t ret = NRC_FAIL;
+
+	if (!area)
+		return NRC_FAIL;
+
+	slot = area + size - WIFI_CONFIG_RET_SLOT_SIZE;
+	memcpy(&hdr, slot, sizeof(hdr));
+	if (hdr.magic == WIFI_CONFIG_RET_MAGIC && hdr.size == sizeof(WIFI_CONFIG) &&
+	    hdr.checksum == wifi_config_ret_checksum(slot + sizeof(hdr), sizeof(WIFI_CONFIG))) {
+		memcpy(wifi_config, slot + sizeof(hdr), sizeof(WIFI_CONFIG));
+		ret = NRC_SUCCESS;
+	}
+
+	nrc_mem_free(area);
+	return ret;
+}
+
 /*********************************************************************
  * @FunctionName : nrc_wifi_set_config
  * @brief        : Sets Wi-Fi configuration data.
@@ -686,18 +796,18 @@ nrc_err_t nrc_wifi_set_config(WIFI_CONFIG* wifi_config)
 #endif /* SUPPORT_NVS_FLASH */
 
 		// Save configuration to retention memory if space is available
-		if (ret_user_data_size > 0 && ret_user_data_size >= sizeof(WIFI_CONFIG)) {
-			if(nrc_ps_save_user_data(wifi_config, sizeof(WIFI_CONFIG)) != NRC_SUCCESS) {
+		if (ret_user_data_size >= WIFI_CONFIG_RET_SLOT_SIZE) {
+			if (save_wifi_config_to_retention(wifi_config) != NRC_SUCCESS) {
 				nrc_usr_print("[%s] Error saving Wi-Fi config to retention memory\n", __func__);
 			}
 		}
 	}else {
 		// Load configuration from retention memory if space is available
-		if (ret_user_data_size > 0 && ret_user_data_size >= sizeof(WIFI_CONFIG)) {
-			if(nrc_ps_load_user_data(wifi_config, sizeof(WIFI_CONFIG)) != NRC_SUCCESS) {
-				nrc_usr_print("[%s] Error loading Wi-Fi config from retention memory\n", __func__);
+		if (ret_user_data_size < WIFI_CONFIG_RET_SLOT_SIZE ||
+		    load_wifi_config_from_retention(wifi_config) != NRC_SUCCESS) {
+			if (ret_user_data_size >= WIFI_CONFIG_RET_SLOT_SIZE) {
+				nrc_usr_print("[%s] No valid Wi-Fi config in retention memory\n", __func__);
 			}
-		} else {
 #ifdef SUPPORT_NVS_FLASH
 			// Fallback to loading configuration from NVS flash
 			if (load_wifi_config_from_nvs(wifi_config) != NRC_SUCCESS) {
@@ -828,35 +938,102 @@ nrc_err_t nrc_erase_all_wifi_nvs(void)
 /*********************************************************************
  * @brief nrc_get_nvs_fast_connect
  *
- * Return Fast Connect flag in NVS
+ * Return Fast Connect flag in NVS: the user's choice. Without the key (or
+ * without NVS) the application's own define, NRC_WIFI_FAST_CONNECT
+ * (wifi_config.h, default 0): fast connect is off unless the user or the
+ * application turns it on. The firmware reads it at the boot
+ * (system_modem_api_fc_wanted(): 1 on, anything else off), before the
+ * scheduler starts: read-only - no namespace is created and nothing is
+ * written (no namespace yet: no key).
  *
  * @param void
- * @returns int
+ * @returns int 1 on, 0 off, NRC_FAIL (-1, off) NVS could not be opened
  **********************************************************************/
 int nrc_get_nvs_fast_connect(void)
 {
 #ifdef SUPPORT_NVS_FLASH
 	nvs_handle_t nvs_handle;
 	uint8_t fast_connect = 0;
+	nvs_err_t err = nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READONLY, &nvs_handle);
 
-	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READWRITE, &nvs_handle) != NVS_OK) {
+	if (err == NVS_ERR_NVS_NOT_FOUND)
+		return NRC_WIFI_FAST_CONNECT ? 1 : 0;
+	if (err != NVS_OK) {
 		A("nvs open failed.\n");
 		return NRC_FAIL;
 	}
 
 	if (nvs_get_u8(nvs_handle, NVS_WIFI_FAST_CONNECT, &fast_connect) != NVS_OK) {
-		return NRC_FAIL;
+		nvs_close(nvs_handle);
+		return NRC_WIFI_FAST_CONNECT ? 1 : 0;
 	}
 
-	if (nvs_handle)
-		nvs_close(nvs_handle);
+	nvs_close(nvs_handle);
 
-	return fast_connect;
+	return fast_connect ? 1 : 0;
 #else
-	nrc_usr_print("[%s] NVS is not enabled\n", __func__);
-	return NRC_FAIL;
+	return NRC_WIFI_FAST_CONNECT ? 1 : 0;
 #endif
 }
+
+#if defined(INCLUDE_WIFI_API_EXT)
+/*********************************************************************
+ * @brief nrc_wifi_get_net_config
+ *
+ * The network part of nrc_wifi_set_config(): build defaults, then NVS.
+ * Usable before the scheduler starts (the fast connect record check).
+ *
+ * @param ssid, security, password (see wifi_config_setup.h)
+ * @returns true
+ **********************************************************************/
+bool nrc_wifi_get_net_config(uint8_t *ssid, uint8_t *security, char *password)
+{
+#ifdef SUPPORT_NVS_FLASH
+	nvs_handle_t nvs_handle;
+	size_t length;
+#endif
+
+	strncpy((char *)ssid, STR_SSID, MAX_SSID_LENGTH);
+	*security = NRC_WIFI_SECURE;
+	strncpy(password, NRC_WIFI_PASSWORD, MAX_PW_LENGTH);
+#ifdef SUPPORT_NVS_FLASH
+	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READONLY, &nvs_handle) == NVS_OK) {
+		length = MAX_SSID_LENGTH + 1;
+		nvs_get_str(nvs_handle, NVS_SSID, (char *)ssid, &length);
+		nvs_get_u8(nvs_handle, NVS_WIFI_SECURITY, security);
+		length = MAX_PW_LENGTH + 1;
+		nvs_get_str(nvs_handle, NVS_WIFI_PASSWORD, password, &length);
+		nvs_close(nvs_handle);
+	}
+#endif
+	return true;
+}
+
+/*********************************************************************
+ * @brief nrc_get_fc_net_config
+ *
+ * The network to check the fast connect STA record against at boot
+ * (strong over the firmware's weak one): another SSID or security - an
+ * image built for another network - is not restored. NVS not readable
+ * (not opened, not an empty namespace): no check, a good record stays.
+ *
+ * @param ssid, security, password (see nrc_wifi_get_net_config)
+ * @returns true to check, false no check
+ **********************************************************************/
+bool nrc_get_fc_net_config(uint8_t *ssid, uint8_t *security, char *password)
+{
+#ifdef SUPPORT_NVS_FLASH
+	nvs_handle_t h = 0;
+	nvs_err_t e = nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READONLY, &h);
+
+	if (e == NVS_OK)
+		nvs_close(h);
+	else if (e != NVS_ERR_NVS_NOT_FOUND)
+		return false;
+#endif
+	return nrc_wifi_get_net_config(ssid, security, password);
+}
+#endif /* INCLUDE_WIFI_API_EXT */
 
  /*********************************************************************
  * @brief get global config

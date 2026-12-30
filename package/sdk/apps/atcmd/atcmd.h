@@ -40,7 +40,7 @@
 
 #define ATCMD_VER_MAJOR			(1)
 #define ATCMD_VER_MINOR			(26)
-#define ATCMD_VER_REVISION		(22)
+#define ATCMD_VER_REVISION		(26)
 
 /**********************************************************************************************/
 
@@ -182,7 +182,9 @@ enum ATCMD_GROUP_ID
 	ATCMD_GROUP_BASIC = 0,	/* AT+	*/
 	ATCMD_GROUP_WIFI,		/* AT+W	*/
 	ATCMD_GROUP_SOCKET,		/* AT+S	*/
-	ATCMD_GROUP_USER		/* AT+U	*/
+	ATCMD_GROUP_USER,		/* AT+U	*/
+	ATCMD_GROUP_WSIO,		/* AT+WSIO */
+	ATCMD_GROUP_CANOPY		/* AT+CANOPY (atcmd_canopy.c, a CONFIG_CANOPY build) */
 };
 
 enum ATCMD_ID
@@ -205,6 +207,7 @@ enum ATCMD_ID
 	ATCMD_BASIC_SF_USER,
 	ATCMD_BASIC_SF_SYS_USER,
 	ATCMD_BASIC_TIMEOUT,
+	ATCMD_BASIC_CONSOLE,
 
 	ATCMD_BASIC_MAX,
 
@@ -251,9 +254,11 @@ enum ATCMD_ID
 	ATCMD_WIFI_BSS_MAX_IDLE,
 	ATCMD_WIFI_STA_INFO,
 	ATCMD_WIFI_MAX_STA,
+	ATCMD_WIFI_SOFTAP_BEACON_INTERVAL,
 
 	ATCMD_WIFI_RELAY,
 #endif
+	ATCMD_WIFI_FAST_CONNECT,	/* AT+WFASTCONN (atcmd_wifi.c) */
 
 	ATCMD_WIFI_WPS,
 
@@ -264,6 +269,16 @@ enum ATCMD_ID
 	ATCMD_WIFI_RX_COUNT,
 
 	ATCMD_WIFI_TIMEOUT,
+#if defined(CONFIG_ATCMD_WSIO)
+	ATCMD_WIFI_DEAUTH,			/* AT+WDEAUTH (atcmd_wifi.c, WSIO builds) */
+#endif
+	ATCMD_WIFI_BCMC_MCS,
+	ATCMD_WIFI_BCMC_BUF,
+	ATCMD_WIFI_SCAN_SPREAD,
+	ATCMD_WIFI_PRESP,
+	ATCMD_WIFI_AUTH_CTRL,		/* AT+WAUTHCTRL */
+	ATCMD_WIFI_GRP_REKEY,		/* AT+WGRPREKEY */
+	ATCMD_WIFI_TWT,				/* AT+WTWT */
 
 	ATCMD_WIFI_MAX,
 
@@ -293,6 +308,34 @@ enum ATCMD_ID
  *************************/
 	ATCMD_USER_MIN = 300,
 	ATCMD_USER_MAX = ATCMD_USER_MIN + (100 - 1),
+
+/* 	ATCMD_GROUP_WSIO
+ *************************/
+	ATCMD_WSIO_ON = 400,
+	ATCMD_WSIO_SEND,
+	ATCMD_WSIO_RXMODE,
+	ATCMD_WSIO_TXRES,
+	ATCMD_WSIO_TREE,
+	ATCMD_WSIO_PING,
+	ATCMD_WSIO_STAT,
+	ATCMD_WSIO_SENDP,
+	ATCMD_WSIO_PROTO,
+	ATCMD_WSIO_BCMC,
+	ATCMD_WSIO_CFG,
+	ATCMD_WSIO_BC,
+	ATCMD_WSIO_FWUP,		/* AT+WSIOFWUP (the root's own firmware) */
+
+#if defined(WSIO_TEST_CMDS) && WSIO_TEST_CMDS
+	ATCMD_WSIO_TEST,		/* AT+WSIOTEST (test builds) */
+#endif
+	ATCMD_WSIO_MAX,
+
+/* 	ATCMD_GROUP_CANOPY
+ *************************/
+	ATCMD_CANOPY_NCTRL = 500,	/* AT+CANOPYNCTRL */
+	ATCMD_CANOPY_PARENT,		/* AT+CANOPYPARENT */
+
+	ATCMD_CANOPY_MAX,
 };
 
 enum ATCMD_KEY
@@ -328,6 +371,9 @@ enum ATCMD_DATA_TYPE
 #endif	
 #if defined(CONFIG_ATCMD_SFUSER)
 	ATCMD_DATA_SFUSER,
+#endif
+#if defined(CONFIG_ATCMD_WSIO)
+	ATCMD_DATA_WSIOSEND,
 #endif
 
 	ATCMD_DATA_TYPE_MAX
@@ -402,6 +448,14 @@ typedef struct
 			uint32_t offset;
 		} sfuser;
 #endif	
+
+#if defined(CONFIG_ATCMD_WSIO)
+		struct
+		{
+			uint8_t da[6];
+			uint16_t proto;		/* AT+WSIOSENDP's; 0: AT+WSIOSEND's (the application's) */
+		} wsiosend;
+#endif
 	};
 } atcmd_data_mode_params_t;
 
@@ -440,8 +494,12 @@ extern int atcmd_msg_vsnprint (int type, char *buf, int len, const char *fmt, va
 #include "atcmd_param.h"
 #include "atcmd_basic.h"
 #include "atcmd_wifi.h"
+#if defined(SUPPORT_LWIP)
 #include "atcmd_socket.h"
+#endif
 #include "atcmd_user.h"
+#include "atcmd_wsio.h"
+#include "atcmd_canopy.h"
 
 #if defined(CONFIG_ATCMD_INTERNAL)
 #include "atcmd_internal.h"
@@ -467,6 +525,7 @@ extern void atcmd_info_print (atcmd_group_t *group);
 extern atcmd_info_t *atcmd_search (atcmd_group_t *group, enum ATCMD_ID id);
 extern int atcmd_info_register (enum ATCMD_GROUP_ID gid, atcmd_info_t *info);
 extern void atcmd_info_unregister (enum ATCMD_GROUP_ID gid, enum ATCMD_ID id);
+extern atcmd_info_t *atcmd_info_search (atcmd_group_t *group, enum ATCMD_ID id);
 
 extern void atcmd_data_mode_init_params (enum ATCMD_DATA_TYPE data_type, atcmd_data_mode_params_t *params);
 extern int atcmd_data_mode_enable (atcmd_data_mode_params_t *params);
@@ -476,6 +535,7 @@ extern int atcmd_receive_command (char *data, int size);
 
 extern int atcmd_transmit (char *data, int size);
 extern int atcmd_transmit_return (char *cmd, int ret);
+extern bool atcmd_host_reads (void);
 
 extern int atcmd_enable (_hif_info_t *info);
 extern void atcmd_disable (void);
@@ -484,6 +544,7 @@ extern int atcmd_user_register (const char *cmd, int id, atcmd_handler_t handler
 extern int atcmd_user_unregister (int id);
 
 extern char *atcmd_boot_reason_string (void);
+extern bool atcmd_boot_is_recovered (void);
 
 /**********************************************************************************************/
 
@@ -491,12 +552,13 @@ extern char *atcmd_boot_reason_string (void);
 #define _atcmd_free			vPortFree
 #define _atcmd_printf		hal_uart_printf
 
-extern int atcmd_log (const char *fmt, ...);
+/* level: SDK_LOG_xxx, filtered by the console log level */
+extern int atcmd_log (int level, const char *fmt, ...);
 
-#define _atcmd_info(fmt, ...)		atcmd_log(fmt, ##__VA_ARGS__)
-#define _atcmd_error(fmt, ...)		atcmd_log("(%s,%d) " fmt, __func__, __LINE__, ##__VA_ARGS__)
-#define _atcmd_debug(fmt, ...)		atcmd_log(fmt, ##__VA_ARGS__)
-#define _atcmd_trace()				atcmd_log("%s,%d", __func__, __LINE__)
+#define _atcmd_info(fmt, ...)		atcmd_log(SDK_LOG_INFO, fmt, ##__VA_ARGS__)
+#define _atcmd_error(fmt, ...)		atcmd_log(SDK_LOG_ERROR, "(%s,%d) " fmt, __func__, __LINE__, ##__VA_ARGS__)
+#define _atcmd_debug(fmt, ...)		atcmd_log(SDK_LOG_DEBUG, fmt, ##__VA_ARGS__)
+#define _atcmd_trace()				atcmd_log(SDK_LOG_DEBUG, "%s,%d", __func__, __LINE__)
 
 extern void atcmd_log_hex_dump (void *data, int len);
 

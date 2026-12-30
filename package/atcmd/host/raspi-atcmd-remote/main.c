@@ -452,7 +452,7 @@ static void remote_print_version (void)
 	const char *version = "1.2.0";
 
 	printf("raspi-atcmd-remote version %s\n", version);
- 	printf("Copyright (c) 2019-2023  <NEWRACOM LTD>\n");
+	printf("Copyright (c) 2019-2026 Newracom, Inc.\n");
 }
 
 static void remote_print_help (char *cmd)

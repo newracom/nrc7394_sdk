@@ -204,12 +204,12 @@ extern int hif_log (const char *fmt, ...);
 
 #else
 
-extern int atcmd_log (const char *fmt, ...);
+extern int atcmd_log (int level, const char *fmt, ...);
 
-#define _hif_info(fmt, ...)		atcmd_log(fmt, ##__VA_ARGS__)
-#define _hif_error(fmt, ...)	atcmd_log("(%s,%d) " fmt, __func__, __LINE__, ##__VA_ARGS__)
-#define _hif_debug(fmt, ...)	atcmd_log(fmt, ##__VA_ARGS__)
-#define _hif_trace()			atcmd_log("(%s,%d)", __func__, __LINE__)
+#define _hif_info(fmt, ...)		atcmd_log(SDK_LOG_INFO, fmt, ##__VA_ARGS__)
+#define _hif_error(fmt, ...)	atcmd_log(SDK_LOG_ERROR, "(%s,%d) " fmt, __func__, __LINE__, ##__VA_ARGS__)
+#define _hif_debug(fmt, ...)	atcmd_log(SDK_LOG_DEBUG, fmt, ##__VA_ARGS__)
+#define _hif_trace()			atcmd_log(SDK_LOG_DEBUG, "(%s,%d)", __func__, __LINE__)
 
 #endif
 

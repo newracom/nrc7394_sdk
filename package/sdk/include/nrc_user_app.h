@@ -32,6 +32,12 @@ extern "C" {
 
 int nrc_user_app_main();
 
+#include <stdint.h>
+/* the user task's stack in StackType_t words: the application's
+ * USER_APP_TASK_STACK_SIZE (system/standalone.c, defined in every
+ * application; a library built with INCLUDE_WSIO_PORT calls it) */
+uint32_t nrc_user_app_task_stack_size(void);
+
 #ifdef __cplusplus
 }
 #endif

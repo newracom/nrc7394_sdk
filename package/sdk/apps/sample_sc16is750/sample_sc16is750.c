@@ -46,6 +46,17 @@ SC16IS750_t *sc16is750 = NULL;
 #define SC16IS750_SPI_CLK 17
 #define SC16IS750_SPI_CLOCK 400000
 
+/* SC16IS750 (one UART) instead of SC16IS752: channel A only */
+//#define SC16IS750_SINGLE
+
+#ifdef SC16IS750_SINGLE
+#define SC16IS750_CHANNELS SC16IS750_SINGLE_CHANNEL
+#define SC16IS750_CH_NAME  "A"
+#else
+#define SC16IS750_CHANNELS SC16IS750_DUAL_CHANNEL
+#define SC16IS750_CH_NAME  "A/B"
+#endif
+
 //#define SC16IS750_GPIO_TEST_ENABLE 1
 #define SC16IS750_GPIO_TEST_PIN 0
 
@@ -69,13 +80,21 @@ static void SC16IS750_UART_TEST(void)
 
 	char buffer_A[64] = {0};
 	int index_A = 0;
+#ifndef SC16IS750_SINGLE
 	char buffer_B[64] = {0};
 	int index_B = 0;
+#endif
 
 	char c;
+	int n, cnt;
 	while(1) {
-		if (SC16IS750_available(sc16is750, SC16IS750_CHANNEL_A)) {
-			c = SC16IS750_read(sc16is750, SC16IS750_CHANNEL_A);
+		/* RXLVL once per pass, then RHR per byte (read() would re-read RXLVL);
+		 * at most one FIFO (64 B) so the delay below always runs */
+		cnt = SC16IS750_available(sc16is750, SC16IS750_CHANNEL_A);
+		if (cnt > 64)
+			cnt = 64;
+		for (n = 0; n < cnt; n++) {
+			c = SC16IS750_ReadRegister(sc16is750, SC16IS750_CHANNEL_A, SC16IS750_REG_RHR);
 			if (c < 0x20) {
 				nrc_usr_print("c_A= (0x%02x)\n",c);
 			} else {
@@ -95,8 +114,12 @@ static void SC16IS750_UART_TEST(void)
 			}
 		} // end CHANNEL_A
 
-		if (SC16IS750_available(sc16is750, SC16IS750_CHANNEL_B)) {
-			c = SC16IS750_read(sc16is750, SC16IS750_CHANNEL_B);
+#ifndef SC16IS750_SINGLE
+		cnt = SC16IS750_available(sc16is750, SC16IS750_CHANNEL_B);
+		if (cnt > 64)
+			cnt = 64;
+		for (n = 0; n < cnt; n++) {
+			c = SC16IS750_ReadRegister(sc16is750, SC16IS750_CHANNEL_B, SC16IS750_REG_RHR);
 			if (c < 0x20) {
 				nrc_usr_print("c_B= (0x%02x)\n",c);
 			} else {
@@ -115,6 +138,8 @@ static void SC16IS750_UART_TEST(void)
 				}
 			}
 		} // end CHANNEL_B
+#endif
+		vTaskDelay(1);
 	} // end while
 }
 #endif
@@ -129,6 +154,11 @@ void user_init(void)
 {
 	uint8_t address = 0;
 	nrc_uart_console_enable(true);
+
+#ifdef CONFIG_SC16IS75X_CONSOLE
+	nrc_usr_print("sample_sc16is750: SC16IS75x is the console in this build, test skipped\n");
+	return;
+#endif
 
 	sc16is750 = pvPortMalloc(sizeof(SC16IS750_t));
 	memset(sc16is750, 0x0, sizeof(SC16IS750_t));
@@ -163,7 +193,19 @@ void user_init(void)
 	sc16is750->i2c = dev_i2c;
 	sc16is750->spi = dev_spi;
 
-	SC16IS750_init(sc16is750 ,sc16is750->protocol, address, SC16IS750_DUAL_CHANNEL);
+#ifdef SC16IS750_I2C
+	nrc_usr_print("SC16IS75x I2C%d: SCL GP%d, SDA GP%d, %d Hz (clock source %d), addr 0x%02x\n",
+		      I2C_MASTER_0, SC16IS750_I2C_SCL, SC16IS750_I2C_SDA, SC16IS750_I2C_CLOCK,
+		      SC16IS750_I2C_CLOCK_SOURCE, SC16IS750_I2C_ADDRESS);
+#elif defined(SC16IS750_SPI)
+	nrc_usr_print("SC16IS75x SPI0: MISO GP%d, MOSI GP%d, CLK GP%d, CS GP%d, %d Hz, mode 0\n",
+		      SC16IS750_SPI_MISO, SC16IS750_SPI_MOSI, SC16IS750_SPI_CLK,
+		      SC16IS750_SPI_CS, SC16IS750_SPI_CLOCK);
+#endif
+	nrc_usr_print("SC16IS75x UART " SC16IS750_CH_NAME ": %d baud, 8N1, xtal %lu Hz\n",
+		      SC16IS750_BAUD_RATE, (unsigned long)SC16IS750_CRYSTCAL_FREQ);
+
+	SC16IS750_init(sc16is750 ,sc16is750->protocol, address, SC16IS750_CHANNELS);
 
 	SC16IS750_begin(sc16is750 ,SC16IS750_BAUD_RATE, SC16IS750_BAUD_RATE, SC16IS750_CRYSTCAL_FREQ);
 	if (SC16IS750_ping(sc16is750)!=1) {

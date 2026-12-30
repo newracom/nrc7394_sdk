@@ -505,6 +505,7 @@ void
 netif_set_ipaddr(struct netif *netif, const ip4_addr_t *ipaddr)
 {
   ip_addr_t old_addr;
+  int locked;
 
   LWIP_ERROR("netif_set_ipaddr: invalid netif", netif != NULL, return);
 
@@ -513,6 +514,7 @@ netif_set_ipaddr(struct netif *netif, const ip4_addr_t *ipaddr)
     ipaddr = IP4_ADDR_ANY4;
   }
 
+  locked = sys_core_lock(); /* NRC: see netif_set_addr() */
   LWIP_ASSERT_CORE_LOCKED();
 
   if (netif_do_set_ipaddr(netif, ipaddr, &old_addr)) {
@@ -522,6 +524,7 @@ netif_set_ipaddr(struct netif *netif, const ip4_addr_t *ipaddr)
     netif_invoke_ext_callback(netif, LWIP_NSC_IPV4_ADDRESS_CHANGED, &args);
 #endif
   }
+  sys_core_unlock(locked);
 }
 
 static int
@@ -685,6 +688,7 @@ netif_set_addr(struct netif *netif, const ip4_addr_t *ipaddr, const ip4_addr_t *
 #endif
   ip_addr_t old_addr;
   int remove;
+  int locked = sys_core_lock(); /* NRC: applications call this from their own task */
 
   LWIP_ASSERT_CORE_LOCKED();
 
@@ -738,6 +742,7 @@ netif_set_addr(struct netif *netif, const ip4_addr_t *ipaddr, const ip4_addr_t *
     netif_invoke_ext_callback(netif, change_reason, &cb_args);
   }
 #endif
+  sys_core_unlock(locked);
 }
 #endif /* LWIP_IPV4*/
 

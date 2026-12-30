@@ -31,6 +31,10 @@
 #include "semphr.h"
 #include "task.h"
 
+#ifndef MQTT_TASK_STACK_SIZE
+#define MQTT_TASK_STACK_SIZE (configMINIMAL_STACK_SIZE * 1)
+#endif
+
 typedef struct Timer
 {
 	TickType_t xTicksToWait;
@@ -62,12 +66,15 @@ typedef struct Mutex
 } Mutex;
 
 void MutexInit(Mutex*);
+void MutexDestroy(Mutex*);
 int MutexLock(Mutex*);
 int MutexUnlock(Mutex*);
 
 typedef struct Thread
 {
 	TaskHandle_t task;
+	volatile BaseType_t stop_requested;
+	volatile BaseType_t stopped;
 } Thread;
 
 int ThreadStart(Thread*, void (*fn)(void*), void* arg);
@@ -92,7 +99,15 @@ typedef struct Certs{
 } Certs;
 
 int NetworkConnectTLS(Network*, const char*, int, Certs*);
+int NetworkConnectTLSWithTimeout(Network*, const char*, int, Certs*,
+		unsigned int handshake_timeout_ms);
 int NetworkDisconnectTLS(Network*);
+#if defined(NRC_MQTT_TLS_RECOVERY)
+void NetworkClearTLSRetention(void);
+void NetworkPrepareTLSRetention(Network *network);
+void NetworkCommitTLSRetention(int saved);
+int NetworkRestoreTLSRetention(Network *network, const char *host);
+#endif
 #endif
 
 #endif

@@ -5,6 +5,9 @@
 ifeq ($(CONFIG_LWIP), y)
 	LWIP_BASE = $(LIB_PATH)/lwip
 	include $(LWIP_BASE)/module.mk
+endif #CONFIG_LWIP
+
+ifneq ($(filter y,$(CONFIG_LWIP) $(CONFIG_STANDALONE_USER_LIBRARY)),)
 	ifeq ($(CONFIG_LWIP_RECOVERY), y)
 		DEFINE += -DINCLUDE_LWIP_RECOVERY
 		ifneq ($(MAX_UDP_RETENT_SESSIONS),)
@@ -17,13 +20,15 @@ ifeq ($(CONFIG_LWIP), y)
 			DEFINE += -DMAX_TCP_RETENT_SESSIONS=$(MAX_TCP_RETENT_SESSIONS)
 		endif #MAX_TCP_RETENT_SESSIONS
 	endif #CONFIG_LWIP_RECOVERY
-endif #CONFIG_LWIP
+endif
 
 ifeq ($(CONFIG_IPV6), y)
 	DEFINE += -DCONFIG_IPV6
 endif
 
-ifeq ($(CONFIG_STANDALONE_USER_LIBRARY), y)
+# The SDK library is built with lwIP support (the package build compiles lwIP)
+# unless its variant says CONFIG_LIB_SUPPORT_LWIP = n (make/libModemManySTA.mk).
+ifeq ($(CONFIG_STANDALONE_USER_LIBRARY)$(CONFIG_LIB_SUPPORT_LWIP), y)
 	DEFINE	+= -DSUPPORT_LWIP
 else ifeq ($(CONFIG_LWIP), y)
 	DEFINE	+= -DSUPPORT_LWIP
@@ -42,6 +47,13 @@ endif
 ifeq ($(CONFIG_MBEDTLS), y)
 	include $(MBEDTLS_BASE)/module.mk
 endif #CONFIG_MBEDTLS
+
+ifeq ($(CONFIG_MQTT_TLS_RECOVERY),y)
+ifneq ($(CONFIG_LWIP_RECOVERY)$(CONFIG_MQTT_RECOVERY)$(CONFIG_MBEDTLS)$(CONFIG_FLASH_SIZE),yyy4M)
+$(error MQTT TLS recovery requires lwIP recovery, MQTT recovery and mbedTLS v3)
+endif
+DEFINE += -DNRC_MQTT_TLS_RECOVERY -DNRC_TLS_STREAM_RETENTION -DMBEDTLS_SSL_CONTEXT_SERIALIZATION
+endif
 
 #// --------------------------------------------------
 #// LIB
@@ -94,6 +106,9 @@ ifeq ($(CONFIG_MQTT), y)
 		ifneq ($(MAX_MQTT_RETENT_TOPICS),)
 			DEFINE += -DMAX_MQTT_RETENT_TOPICS=$(MAX_MQTT_RETENT_TOPICS)
 		endif #MAX_MQTT_RETENT_TOPICS
+		ifneq ($(MAX_MQTT_RETENT_TOPIC_LEN),)
+			DEFINE += -DMAX_MQTT_RETENT_TOPIC_LEN=$(MAX_MQTT_RETENT_TOPIC_LEN)
+		endif #MAX_MQTT_RETENT_TOPIC_LEN
 	endif #CONFIG_MQTT_RECOVERY
 endif #CONFIG_MQTT
 
@@ -194,7 +209,24 @@ endif
 #// --------------------------------------------------
 ifeq ($(CONFIG_NVS_FLASH), y)
 	NVS_FLASH = $(LIB_PATH)/nvs_flash
+ifeq ($(LIBMODEM_BUILD), y)
+	# libModem*.a: the define and the headers only - the package build
+	# compiles nvs_flash with the application
+	INCLUDE += -I$(NVS_FLASH)/src -I$(NVS_FLASH)/include
+	DEFINE	+= -DSUPPORT_NVS_FLASH
+else
 	include $(NVS_FLASH)/module.mk
+endif
+endif
+# A base library (make/Makefile.nrc7394.base, NRC_LIB_NVS): its modules
+# (Smart Connection, the tree service) compiled with NVS, without
+# CONFIG_NVS_FLASH in the library's .config - an application that calls no
+# module builds no NVS
+ifneq ($(CONFIG_NVS_FLASH), y)
+ifeq ($(LIBMODEM_BUILD)$(NRC_LIB_NVS), yy)
+	INCLUDE += -I$(LIB_PATH)/nvs_flash/src -I$(LIB_PATH)/nvs_flash/include
+	DEFINE	+= -DSUPPORT_NVS_FLASH
+endif
 endif
 
 #// --------------------------------------------------
@@ -333,10 +365,15 @@ endif
 #// --------------------------------------------------
 LITTLEFS_BASE = $(LIB_PATH)/littlefs
 INCLUDE += -I$(LITTLEFS_BASE) -I$(LITTLEFS_BASE)/port
+# the storage layer (nrc_storage.h; its LittleFS part is built with LittleFS)
+INCLUDE += -I$(LIB_PATH)/storage
 ifeq ($(CONFIG_LITTLEFS), y)
         DEFINE	+= -DSUPPORT_LFS
         DEFINE	+= -DLFS_THREADSAFE
+ifneq ($(LIBMODEM_BUILD), y)
+        # (libModem*.a: the defines only, as nvs_flash above)
         include $(LITTLEFS_BASE)/module.mk
+endif
 endif
 
 #// --------------------------------------------------
@@ -351,14 +388,105 @@ endif
 
 #// --------------------------------------------------
 #// LIB
+#// NRC Link (SPI link to a companion chip)
+#// --------------------------------------------------
+ifeq ($(CONFIG_NRC_LINK), y)
+	NRC_LINK_BASE = $(LIB_PATH)/nrc_link
+	include $(NRC_LINK_BASE)/module.mk
+endif
+
+#// --------------------------------------------------
+#// LIB
 #// SC16IS750
 #// --------------------------------------------------
 ifeq ($(CONFIG_SC16IS750), y)
 	SC16IS750_BASE = $(LIB_PATH)/sc16is750
 	include $(SC16IS750_BASE)/module.mk
 endif
-
+#// LIB
+#// SC16IS752 console backend (standalone + sdk.release)
 #// --------------------------------------------------
+ifeq ($(CONFIG_SC16IS75X_CONSOLE), y)
+ifndef SC16IS750_BASE
+        SC16IS750_BASE = $(LIB_PATH)/sc16is750
+        include $(SC16IS750_BASE)/module.mk
+endif
+        DEFINE  += -DCONFIG_SC16IS75X_CONSOLE
+        CSRCS   += sc16is752_console.c
+        NRC_CONSOLE_SRC = y
+        # ---- common overrides ----
+        ifdef CONFIG_SC16IS75X_CON_BAUDRATE
+                DEFINE  += -DCONFIG_SC16IS75X_CON_BAUDRATE=$(CONFIG_SC16IS75X_CON_BAUDRATE)
+        endif
+        ifdef CONFIG_SC16IS75X_CON_XTAL_HZ
+                DEFINE  += -DCONFIG_SC16IS75X_CON_XTAL_HZ=$(CONFIG_SC16IS75X_CON_XTAL_HZ)
+        endif
+        ifdef CONFIG_SC16IS75X_CON_TX_BUF_SZ
+                DEFINE  += -DCONFIG_SC16IS75X_CON_TX_BUF_SZ=$(CONFIG_SC16IS75X_CON_TX_BUF_SZ)
+        endif
+        ifeq ($(CONFIG_SC16IS75X_CON_SPI), y)
+                # ---- SPI bus ----
+                # drv_spi.c / nrc_ssp.c are already unconditionally included by
+                # Makefile.nrc7394.standalone -- adding them here causes
+                # multiple-definition link errors (sample_sc16is750 pattern).
+                DEFINE  += -DCONFIG_SC16IS75X_CON_SPI
+                ifdef CONFIG_SC16IS75X_CON_PIN_MISO
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_MISO=$(CONFIG_SC16IS75X_CON_PIN_MISO)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_PIN_MOSI
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_MOSI=$(CONFIG_SC16IS75X_CON_PIN_MOSI)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_PIN_CLK
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_CLK=$(CONFIG_SC16IS75X_CON_PIN_CLK)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_PIN_CS
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_CS=$(CONFIG_SC16IS75X_CON_PIN_CS)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_PIN_INT
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_INT=$(CONFIG_SC16IS75X_CON_PIN_INT)
+                endif
+        else
+                # ---- I2C bus ----
+                ifdef CONFIG_SC16IS75X_CON_I2C_ADDR
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_I2C_ADDR=$(CONFIG_SC16IS75X_CON_I2C_ADDR)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_I2C_CTRL
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_I2C_CTRL=$(CONFIG_SC16IS75X_CON_I2C_CTRL)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_PIN_SDA
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_SDA=$(CONFIG_SC16IS75X_CON_PIN_SDA)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_PIN_SCL
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_PIN_SCL=$(CONFIG_SC16IS75X_CON_PIN_SCL)
+                endif
+                ifdef CONFIG_SC16IS75X_CON_I2C_CLK_HZ
+                        DEFINE  += -DCONFIG_SC16IS75X_CON_I2C_CLK_HZ=$(CONFIG_SC16IS75X_CON_I2C_CLK_HZ)
+                endif
+        endif
+endif
+
+#// App-only console log: system_printf/printf print only inside CLI handling
+ifeq ($(CONFIG_APP_LOG_ONLY), y)
+        DEFINE  += -DCONFIG_APP_LOG_ONLY
+        NRC_CONSOLE_SRC = y
+endif
+
+#// Buffered UART0 console (opt-in, not with the SC16IS752 console)
+ifeq ($(CONFIG_NRC_UART0_CONSOLE), y)
+ifneq ($(CONFIG_SC16IS75X_CONSOLE), y)
+        DEFINE  += -DCONFIG_NRC_UART0_CONSOLE
+        CSRCS   += uart0_console.c
+        NRC_CONSOLE_SRC = y
+endif
+endif
+
+#// Console backend sources are built with the application and override the
+#// weak UART0 console of the modem library
+ifeq ($(NRC_CONSOLE_SRC), y)
+        DEFINE  += -DCONFIG_NRC_CONSOLE
+        CSRCS   += nrc_console.c
+endif
+
 #// iperf3
 #// --------------------------------------------------
 IPERF3_ROOT    = $(LIB_PATH)/iperf3

@@ -55,7 +55,118 @@ static inline unsigned int bswap_32(unsigned int v)
 #ifdef _FREERTOS
 #include <stdint.h>
 #include <sys/types.h>
+#if defined(SUPPORT_LWIP)
 #include "lwip/sockets.h"
+#else
+/*
+ * Built without an IP stack. lwIP normally supplies the byte order macros, the
+ * host/network conversions and the address shapes that hostap's headers use;
+ * none of them need an IP stack behind them.
+ */
+#include <errno.h>
+
+/* Address families and text lengths: hostap formats URIs with them, no stack needed. */
+#ifndef AF_UNSPEC
+#define AF_UNSPEC	0
+#define AF_INET		2
+#define AF_INET6	10
+#endif
+
+#ifndef INET_ADDRSTRLEN
+#define INET_ADDRSTRLEN		16
+#endif
+#ifndef INET6_ADDRSTRLEN
+#define INET6_ADDRSTRLEN	46
+#endif
+
+/*
+ * Text <-> binary conversion for IPv4. The control interface uses these to
+ * describe traffic classifiers, which has nothing to do with running an IP
+ * stack, so they are provided here. IPv6 is not supported in this build.
+ */
+#ifndef NRC_NO_LWIP_INET_CONV
+#define NRC_NO_LWIP_INET_CONV
+static inline int inet_pton(int af, const char *src, void *dst)
+{
+	unsigned char *out = (unsigned char *) dst;
+	unsigned int val = 0;
+	int digits = 0;
+	int octet = 0;
+
+	if (af != AF_INET || !src || !dst)
+		return 0;
+
+	for (;; src++) {
+		if (*src >= '0' && *src <= '9') {
+			val = val * 10 + (unsigned int)(*src - '0');
+			if (val > 255 || ++digits > 3)
+				return 0;
+		} else if ((*src == '.' || *src == '\0') && digits > 0) {
+			if (octet > 3)
+				return 0;
+			out[octet++] = (unsigned char) val;
+			val = 0;
+			digits = 0;
+			if (*src == '\0')
+				break;
+		} else {
+			return 0;
+		}
+	}
+
+	return octet == 4 ? 1 : 0;
+}
+
+static inline const char *inet_ntop(int af, const void *src, char *dst, unsigned int size)
+{
+	const unsigned char *p = (const unsigned char *) src;
+
+	if (af != AF_INET || !src || !dst || size < INET_ADDRSTRLEN)
+		return NULL;
+
+	snprintf(dst, size, "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
+
+	return dst;
+}
+#endif /* NRC_NO_LWIP_INET_CONV */
+
+#ifndef _BYTE_ORDER
+#define _LITTLE_ENDIAN	1234
+#define _BIG_ENDIAN		4321
+#define _BYTE_ORDER		_LITTLE_ENDIAN
+#endif
+
+#ifndef htons
+#define htons(x)	((uint16_t)((((uint16_t)(x) & 0xffU) << 8) | \
+					(((uint16_t)(x) >> 8) & 0xffU)))
+#define ntohs(x)	htons(x)
+#define htonl(x)	((uint32_t)((((uint32_t)(x) & 0xffUL) << 24) | \
+					(((uint32_t)(x) & 0xff00UL) << 8) | \
+					(((uint32_t)(x) & 0xff0000UL) >> 8) | \
+					(((uint32_t)(x) & 0xff000000UL) >> 24)))
+#define ntohl(x)	htonl(x)
+#endif
+
+#ifndef NRC_NO_LWIP_IN_ADDR_DEFINED
+#define NRC_NO_LWIP_IN_ADDR_DEFINED
+struct in_addr {
+	uint32_t s_addr;
+};
+
+struct in6_addr {
+	uint8_t s6_addr[16];
+};
+
+/* Declared for headers that carry it in a struct; nothing here opens a socket. */
+struct sockaddr_in {
+	uint8_t			sin_len;
+	uint8_t			sin_family;
+	uint16_t		sin_port;
+	struct in_addr	sin_addr;
+	char			sin_zero[8];
+};
+#endif
+#endif /* SUPPORT_LWIP */
 
 /* poll and disconnect macro conflicts with hostap package. */
 #ifdef poll
@@ -625,6 +736,15 @@ u8 rssi_to_rcpi(int rssi);
 char * get_param(const char *cmd, const char *param);
 
 void forced_memzero(void *ptr, size_t len);
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+/* NRC diag: 1 = memset_func intact; else reported once, repaired */
+int nrc_apdiag_memset_ok(const char *where, const void *ctx);
+/* NRC diag: CRC-16/CCITT-FALSE of a key, for the log */
+u16 nrc_apdiag_crc16(const u8 *data, size_t len);
+/* NRC diag: one log line naming a PTK by the TK's CRC-16 */
+void nrc_apdiag_ptk(const char *how, const u8 *addr, unsigned aid,
+		       const u8 *tk, size_t tk_len);
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 
 /*
  * gcc 4.4 ends up generating strict-aliasing warnings about some very common

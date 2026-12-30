@@ -23,6 +23,9 @@
 #include "system.h"
 #include "system_common.h"
 #endif /* MBEDTLS_SELF_TEST */
+#ifdef CONFIG_NRC_LEAN_AP
+#include "system_common.h"
+#endif /* CONFIG_NRC_LEAN_AP */
 
 
 int sae_set_group(struct sae_data *sae, int group)
@@ -760,8 +763,8 @@ static struct crypto_ec_point * sswu(struct crypto_ec *ec, int group,
 	gx1 = crypto_bignum_init();
 	gx2 = crypto_bignum_init();
 	tmp = crypto_bignum_init();
-	if (!u2 || !t1 || !t2 || !z || !t || !zero || !one || !two || !three ||
-	    !x1a || !x1b || !x2 || !gx1 || !gx2 || !tmp){
+	if (!a || !u2 || !t1 || !t2 || !z || !t || !zero || !one || !two ||
+	    !three || !x1a || !x1b || !x2 || !gx1 || !gx2 || !tmp){
 		goto fail;
 	}
 
@@ -1898,6 +1901,11 @@ u16 sae_group_allowed(struct sae_data *sae, int *allowed_groups, u16 group)
 	}
 
 	if (sae->tmp == NULL) {
+#ifdef CONFIG_NRC_LEAN_AP
+		/* NRC: handle_auth_sae() resets such an entry first */
+		E(TT_WPAS, "wpa: SAE: tmp missing (state %d group %d): status 1\n",
+		  sae->state, group);
+#endif /* CONFIG_NRC_LEAN_AP */
 		wpa_printf(MSG_DEBUG, "SAE: Group information not yet initialized");
 		return WLAN_STATUS_UNSPECIFIED_FAILURE;
 	}
@@ -2206,8 +2214,16 @@ static int sae_parse_rejected_groups(struct sae_data *sae,
 
 	wpa_hexdump(MSG_DEBUG, "SAE: Possible elements at the end of the frame",
 		    *pos, end - *pos);
-	if (!sae_is_rejected_groups_elem(*pos, end))
+	if (!sae_is_rejected_groups_elem(*pos, end)) {
+		/* NRC: from hostap 2.11. A Commit without the element
+		 * rejects no group: a list kept from an earlier Commit of the
+		 * same peer (sae->tmp lives on while the group stays) failed
+		 * check_sae_rejected_groups() with status 1 until the entry
+		 * expired, after the peer had cleared its list. */
+		wpabuf_free(sae->tmp->peer_rejected_groups);
+		sae->tmp->peer_rejected_groups = NULL;
 		return WLAN_STATUS_SUCCESS;
+	}
 
 	epos = *pos;
 	epos++; /* skip IE type */
@@ -2216,6 +2232,13 @@ static int sae_parse_rejected_groups(struct sae_data *sae,
 		return WLAN_STATUS_UNSPECIFIED_FAILURE;
 	epos++; /* skip ext ID */
 	len--;
+	if (len & 1) {
+		/* NRC: from hostap 2.11 */
+		wpa_printf(MSG_DEBUG,
+			   "SAE: Invalid length of the Rejected Groups element payload: %u",
+			   len);
+		return WLAN_STATUS_UNSPECIFIED_FAILURE;
+	}
 
 	wpabuf_free(sae->tmp->peer_rejected_groups);
 	sae->tmp->peer_rejected_groups = wpabuf_alloc(len);
@@ -2384,13 +2407,33 @@ static int sae_cn_confirm_ffc(struct sae_data *sae, const u8 *sc,
 }
 
 
+/*
+ * The peer's commit scalar of this exchange. NRC: once Accepted, the SoftAP
+ * keeps it as peer_commit_scalar_accepted (sae_accept_sta()) - a peer's
+ * confirm sent again then (send-confirm higher, its answer lost) is checked
+ * and answered with it.
+ */
+static struct crypto_bignum * sae_peer_scalar(struct sae_data *sae)
+{
+#ifdef CONFIG_NRC_SAE_FIX
+	if (!sae->peer_commit_scalar && sae->state == SAE_ACCEPTED)
+		return sae->peer_commit_scalar_accepted;
+#endif /* CONFIG_NRC_SAE_FIX */
+	return sae->peer_commit_scalar;
+}
+
+
 int sae_write_confirm(struct sae_data *sae, struct wpabuf *buf)
 {
 	const u8 *sc;
 	size_t hash_len;
 	int res;
+	struct crypto_bignum *peer_scalar;
 
 	if (sae->tmp == NULL)
+		return -1;
+	peer_scalar = sae_peer_scalar(sae);
+	if (!peer_scalar || !sae->tmp->own_commit_scalar)
 		return -1;
 
 	hash_len = sae->tmp->kck_len;
@@ -2404,13 +2447,13 @@ int sae_write_confirm(struct sae_data *sae, struct wpabuf *buf)
 	if (sae->tmp->ec)
 		res = sae_cn_confirm_ecc(sae, sc, sae->tmp->own_commit_scalar,
 					 sae->tmp->own_commit_element_ecc,
-					 sae->peer_commit_scalar,
+					 peer_scalar,
 					 sae->tmp->peer_commit_element_ecc,
 					 wpabuf_put(buf, hash_len));
 	else
 		res = sae_cn_confirm_ffc(sae, sc, sae->tmp->own_commit_scalar,
 					 sae->tmp->own_commit_element_ffc,
-					 sae->peer_commit_scalar,
+					 peer_scalar,
 					 sae->tmp->peer_commit_element_ffc,
 					 wpabuf_put(buf, hash_len));
 	if (res)
@@ -2429,6 +2472,7 @@ int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len)
 {
 	u8 verifier[SAE_MAX_HASH_LEN];
 	size_t hash_len;
+	struct crypto_bignum *peer_scalar;
 
 	if (!sae->tmp){
 		wpa_printf(MSG_DEBUG, "SAE: Temporary data not yet available");
@@ -2443,8 +2487,14 @@ int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len)
 
 	wpa_printf(MSG_DEBUG, "SAE: peer-send-confirm %u", WPA_GET_LE16(data));
 
+	peer_scalar = sae_peer_scalar(sae);
+	if (!peer_scalar || !sae->tmp->own_commit_scalar) {
+		wpa_printf(MSG_DEBUG, "SAE: Temporary data not yet available");
+		return -1;
+	}
+
 	if (sae->tmp->ec) {
-		if (sae_cn_confirm_ecc(sae, data, sae->peer_commit_scalar,
+		if (sae_cn_confirm_ecc(sae, data, peer_scalar,
 				       sae->tmp->peer_commit_element_ecc,
 				       sae->tmp->own_commit_scalar,
 				       sae->tmp->own_commit_element_ecc,
@@ -2453,7 +2503,7 @@ int sae_check_confirm(struct sae_data *sae, const u8 *data, size_t len)
 			return -1;
 		}
 	} else {
-		if (sae_cn_confirm_ffc(sae, data, sae->peer_commit_scalar,
+		if (sae_cn_confirm_ffc(sae, data, peer_scalar,
 				       sae->tmp->peer_commit_element_ffc,
 				       sae->tmp->own_commit_scalar,
 				       sae->tmp->own_commit_element_ffc,

@@ -47,7 +47,8 @@ void uart_tcp_client_init(char *remote_addr, uint16_t remote_port);
 
 void user_init(void)
 {
-	WIFI_CONFIG wifi_config;
+	/* static: nrc_wifi_set_config() keeps this pointer and the Wi-Fi event handler reads it after user_init() returns */
+	static WIFI_CONFIG wifi_config;
 
 	memset(&wifi_config, 0, WIFI_CONFIG_SIZE);
 
@@ -77,8 +78,13 @@ void user_init(void)
 
 	uint16_t s1g_freq = 0;
 	if (nrc_wifi_get_channel_freq(STA_INTERFACE, &s1g_freq) != WIFI_SUCCESS) {
-		A("[%s] Failed to retrieve frequench...\n", __func__);
+		A("[%s] Failed to retrieve frequency...\n", __func__);
 		return;
+	}
+
+	uint8_t bw = 0;
+	if (nrc_wifi_get_channel_bandwidth(STA_INTERFACE, &bw) != WIFI_SUCCESS){
+		A("[%s]  Use the default bandwidth when BW is not specified\n", __func__);
 	}
 
 	nvs_handle_t nvs_handle = 0;
@@ -102,6 +108,7 @@ void user_init(void)
 
 	strcpy((char *) wifi_config.ssid, relay_ssid);
 	wifi_config.channel = s1g_freq;
+	wifi_config.bw = bw;
 
 	if (relay_start_softap(&wifi_config) == NRC_FAIL) {
 		nrc_usr_print("[%s] Soft AP with ssid %s failed.\n",

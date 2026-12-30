@@ -117,7 +117,7 @@ void set_retry_block_limit(uint8_t vif_id, uint8_t v);
 #endif
 void set_rts(uint8_t vif_id, uint8_t v);
 uint8_t get_rts(uint8_t vif_id);
-bool get_common_cfo_cal_en();
+bool get_common_cfo_cal_en(void);
 void set_common_cfo_cal_en(bool v);
 bool get_common_cfo_apply_en();
 void set_common_cfo_apply_en(bool v);
@@ -161,5 +161,8 @@ int32_t get_frag_threshold(void);
 
 void set_manual_mcs(uint8_t frame_type, int8_t mcs);
 int8_t get_manual_mcs(uint8_t frame_type);
+
+void set_tx_min_mcs(int8_t mcs);
+int8_t get_tx_min_mcs();
 
 #endif /* LMAC_CONFIG_H */

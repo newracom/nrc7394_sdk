@@ -97,8 +97,10 @@ static int connect_to_server(WIFI_CONFIG *param)
 /* Collect the sensor data if one is configured, otherwise save collection time. */
 static void collect_sensor_data()
 {
-	char send_data[1024];
-	size_t length = 1024;
+	char send_data[SEND_DATA_SIZE];
+	size_t length = sizeof(send_data);
+	size_t used;
+	int added;
 	uint64_t rtc_time = 0;
 
 	nrc_get_rtc(&rtc_time);
@@ -114,23 +116,25 @@ static void collect_sensor_data()
 		memset(send_data, 0, sizeof(send_data));
 	}
 
-	/* subtract sizeof (uint64_t), " <value> sec" (5), and null terminate from send_data size. */
-	/* If the size exceeds available buffer, then just skip */
-	if (strlen(send_data) < (sizeof(send_data) - sizeof(uint64_t) - 6)) {
-		nrc_get_rtc(&rtc_time);
-		sprintf(send_data + strlen(send_data), " %llu sec", rtc_time/ 1000);
-	}
+	/* If the new entry does not fit in the buffer, then just skip it */
+	nrc_get_rtc(&rtc_time);
+	used = strlen(send_data);
+	added = snprintf(send_data + used, sizeof(send_data) - used,
+		" %llu sec", rtc_time / 1000);
+	if (added < 0 || (size_t)added >= sizeof(send_data) - used)
+		send_data[used] = '\0';
 
 	if (nvs_set_str(nvs_handle, NVS_SEND_DATA, (char *)send_data) != NVS_OK) {
 		nrc_usr_print("[%s] ERROR saving \"%s\" data.\n", __func__, NVS_SEND_DATA);
 	}
+	nvs_close(nvs_handle);
 }
 
 static void send_data_to_server(WIFI_CONFIG *param)
 {
 	int sockfd = -1;
-	char buf[1024] = {0, };
-	size_t length = 1024;
+	char buf[REPORT_HEADER_SIZE + SEND_DATA_SIZE] = {0, };
+	size_t length = sizeof(buf);
 	size_t offset = 0;
 	uint64_t rtc_time = 0;
 
@@ -210,7 +214,7 @@ static void schedule_3_callback()
 	uint64_t current_time;
 
 	nrc_get_rtc(&current_time);
-	nrc_usr_print("**** [%s] called at %lu\n", __func__, current_time);
+	nrc_usr_print("**** [%s] called at %llu\n", __func__, current_time);
 }
 
 static void schedule_4_callback()
@@ -218,7 +222,7 @@ static void schedule_4_callback()
 	uint64_t current_time;
 
 	nrc_get_rtc(&current_time);
-	nrc_usr_print("**** [%s] called at %lu\n", __func__, current_time);
+	nrc_usr_print("**** [%s] called at %llu\n", __func__, current_time);
 }
 
 /******************************************************************************
@@ -255,6 +259,7 @@ static void run_scheduled_client()
 		nrc_usr_print("[%s] Sending data to server...\n", __func__);
 		send_data_to_server(&param);
 	}
+	nvs_close(nvs_handle);
 }
 
 /******************************************************************************
@@ -360,15 +365,10 @@ nrc_err_t schedule_deep_sleep()
 void user_init(void)
 {
 	nrc_err_t ret;
-	VERSION_T app_version;
 
 	nrc_uart_console_enable(true);
 
-	app_version.major = SAMPLE_PS_SCHEDULE_MAJOR;
-	app_version.minor = SAMPLE_PS_SCHEDULE_MINOR;
-	app_version.patch = SAMPLE_PS_SCHEDULE_PATCH;
-	nrc_set_app_version(&app_version);
-	nrc_set_app_name(SAMPLE_PS_SCHEDULE_APP_NAME);
+	sample_ps_schedule_set_app_version();
 
 	/* set wifi config here so that wifi configuration data be written to retention memory */
 	/* subsequent calling "nrc_wifi_set_config" will retrieve the data from retention memory */
@@ -385,6 +385,7 @@ void user_init(void)
 	/* Remove all nvram variables to clean start */
 	nrc_usr_print("[%s] ** Clean up NVS for cold boot... **\n", __func__);
 	nvs_erase_key(nvs_handle, NVS_SEND_DATA);
+	nvs_close(nvs_handle);
 	if (schedule_deep_sleep() == NRC_FAIL) {
 		nrc_usr_print("[%s] ** schedule_deep_sleep failed... **\n", __func__);
 	}

@@ -45,6 +45,7 @@ enum ATCMD_BASIC_EVENT
 typedef struct
 {
 	_hif_uart_t uart;
+	uint8_t console; /* bit7: console on, bit3..0: console log level (SDK_LOG_xxx) */
 
 } atcmd_basic_retinfo_t;
 
@@ -54,6 +55,11 @@ typedef atcmd_basic_retinfo_t atcmd_basic_info_t;
 
 extern int atcmd_basic_enable (void);
 extern void atcmd_basic_disable (void);
+
+#define ATCMD_CONSOLE_ENABLE		0x80
+#define ATCMD_CONSOLE_LOG_LEVEL		0x0F
+
+extern void atcmd_console_boot_restore (void);
 
 extern void atcmd_gpio_init (bool deepsleep_wakeup);
 extern bool atcmd_gpio_is_reserved (int num);

@@ -10,6 +10,7 @@ void umac_beacon_deinit(uint8_t vif_id);
 void umac_beacon_start(int8_t vif_id);
 void umac_beacon_stop(uint8_t vif_id);
 void umac_beacon_update(int8_t vif_id, uint8_t* b, uint16_t len);
+void umac_beacon_update_flag(uint8_t vif_id);
 void umac_beacon_tbtt_cb(int8_t vif_id);
 void umac_beacon_update_tim(uint8_t vif_id, uint16_t aid, bool val);
 void mac_beacon_update_tim_flag(uint8_t vif_id);
@@ -25,13 +26,21 @@ void umac_beacon_update_tim_flag(uint8_t vif_id);
 bool umac_beacon_is_dtim(uint8_t dtim_count);
 bool umac_beacon_is_hidden(uint8_t vif_id);
 ie_csa* umac_beacon_get_csa_info(uint8_t vif_id);
+bool umac_beacon_set_csa_info(uint8_t vif_id, ie_csa *ie);
+void umac_beacon_clear_csa_info(uint8_t vif_id);
 uint8_t umac_beacon_get_dtim_period(int8_t vif_id);
+uint8_t umac_beacon_get_dtim_count(int8_t vif_id);
+void umac_beacon_get_dtim_ref(int8_t vif_id, uint32_t *ref_tsf, uint8_t *cnt);
 #if defined (INCLUDE_IBSS)
 bool beacon_interval_set_skewed(uint8_t vif_id, bool set);
 void umac_beacon_clear_beacon_start(uint8_t vif_id);
 void beacon_reinit(uint8_t vif_id);
 #endif
 void umac_beacon_update_auth_control(uint8_t vif_id);
+void umac_beacon_set_suppress(uint8_t vif_id, bool suppress);
+bool umac_beacon_is_suppressed(uint8_t vif_id);
+bool umac_beacon_is_on(uint8_t vif_id);
+uint16_t umac_beacon_get_skipped(uint8_t vif_id);
 
 #else
 static inline void umac_beacon_init(int8_t vif_id) {}
@@ -39,6 +48,7 @@ static inline void umac_beacon_deinit(int8_t vif_id) {}
 static inline void umac_beacon_start(int8_t vif_id) {}
 static inline void umac_beacon_stop(int8_t vif_id) {}
 static inline void umac_beacon_update(int8_t vif_id, uint8_t* b, uint16_t len) {}
+static inline void umac_beacon_update_flag(uint8_t vif_id) {}
 static inline void umac_beacon_tbtt_cb(int8_t vif_id) {}
 static inline void umac_beacon_update_tim(uint8_t vif_id, uint16_t aid, bool val) {}
 static inline void mac_beacon_update_tim_flag(uint8_t vif_id) {}
@@ -54,8 +64,16 @@ static inline void umac_beacon_update_auth_control(uint8_t vif_id) {}
 static inline bool umac_beacon_is_dtim(uint8_t dtim_count) {return true;}
 static inline bool umac_beacon_is_hidden(uint8_t vif_id) {return false;}
 static inline ie_csa* umac_beacon_get_csa_info(uint8_t vif_id){return NULL;}
+static inline bool umac_beacon_set_csa_info(uint8_t vif_id, ie_csa *ie){return false;}
+static inline void umac_beacon_clear_csa_info(uint8_t vif_id){}
 static inline uint8_t umac_beacon_get_dtim_period(int8_t vif_id) {return 0;};
 static void umac_beacon_ap_enable_short_beacon(int8_t vif_id, bool enable, bool fota) {};
+static inline uint8_t umac_beacon_get_dtim_count(int8_t vif_id) {return 0;};
+static inline void umac_beacon_get_dtim_ref(int8_t vif_id, uint32_t *ref_tsf, uint8_t *cnt) {*ref_tsf = 0; *cnt = 0;}
+static inline void umac_beacon_set_suppress(uint8_t vif_id, bool suppress) {}
+static inline bool umac_beacon_is_suppressed(uint8_t vif_id) {return false;}
+static inline bool umac_beacon_is_on(uint8_t vif_id) {return false;}
+static inline uint16_t umac_beacon_get_skipped(uint8_t vif_id) {return 0;}
 #endif //#if defined(INCLUDE_BEACON_AP_BEACON) || defined(CUNIT)
 
 #endif /* UMAC_BEACON_11AH_H */

@@ -290,6 +290,9 @@
 /* [fast_connect_mode] WIFI_DISABLE_FAST_CONNECT = 0, WIFI_ENABLE_FAST_CONNECT = 1 */
 /* (type u8) */
 #define NVS_WIFI_FAST_CONNECT "fast_connect"
+/* internal, not a setting: "fc_norestore", an STA record erase failed, the
+ * next boot does not restore it (type u8; defined once, NVS_FC_NORESTORE_KEY
+ * in lib/nvs_flash/include/nvs_fc_norestore.h) */
 
 /* DPP Configurator */
 /* CLI : nvs set_u8 dpp_configurator [dpp_configurator] */
@@ -310,5 +313,8 @@
 #define NVS_EAP_PRIVATE_KEY "eap_pri_key"
 
 #define NVS_SAE_PWE "sae_pwe"
+
+/* nrc_wifi_set_sae_groups */
+#define NVS_SAE_GROUPS "sae_groups"
 
 #endif

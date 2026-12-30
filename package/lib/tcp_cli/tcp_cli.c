@@ -194,6 +194,13 @@ void cliInputHandler(char c)
  */
 void tcp_cli_init(void)
 {
+	static bool s_initialized = false;
+
+	if (s_initialized) {
+		return;
+	}
+	s_initialized = true;
+
 	g_cli_callback = &cliInputHandler;
 	cliRunCommand = &util_cmd_run_command;
 	cliPromptFunc = system_prompt_func;

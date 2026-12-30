@@ -46,8 +46,10 @@ static void ieee80211_tkip_countermeasures_start(struct hostapd_data *hapd)
 	eloop_register_timeout(60, 0, ieee80211_tkip_countermeasures_stop,
 			       hapd, NULL);
 	while ((sta = hapd->sta_list)) {
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 		sta->acct_terminate_cause =
 			RADIUS_ACCT_TERMINATE_CAUSE_ADMIN_RESET;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 		if (sta->flags & WLAN_STA_AUTH) {
 			mlme_deauthenticate_indication(
 				hapd, sta,

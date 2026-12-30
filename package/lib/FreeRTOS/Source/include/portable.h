@@ -136,6 +136,7 @@ size_t xPortGetMinimumEverFreeHeapSize( void ) PRIVILEGED_FUNCTION;
 void *pvPortCalloc( size_t nmemb, size_t size ) PRIVILEGED_FUNCTION;
 void *pvPortRealloc( void *pv, size_t xWantedSize )PRIVILEGED_FUNCTION;
 void vPortGetBlockInfo(void (*cb)(void *addr, size_t size, uint32_t extra)) PRIVILEGED_FUNCTION;
+size_t xPortGetLargestFreeBlockSize( void ) PRIVILEGED_FUNCTION;
 #endif /* NRC_FREERTOS */
 
 /*

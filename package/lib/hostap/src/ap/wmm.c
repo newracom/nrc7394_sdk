@@ -83,9 +83,11 @@ static void wmm_calc_regulatory_limit(struct hostapd_data *hapd,
 		if (chan->freq != hapd->iface->freq)
 			continue;
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
 		if (chan->wmm_rules_valid)
 			wmm_set_regulatory_limit(hapd->iconf->wmm_ac_params,
 						 acp, chan->wmm_rules);
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 		break;
 	}
 

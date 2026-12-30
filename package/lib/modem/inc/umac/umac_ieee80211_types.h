@@ -460,7 +460,12 @@ typedef struct {
 	uint8_t pv1_frame_support       				: 1;
 
 	uint8_t la_per_normal_control_response_capable  : 1;
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+	uint8_t tpc                    					: 1;
+	uint8_t reserved                				: 6;
+#else
 	uint8_t reserved                				: 7;
+#endif
 } s1g_capabilities_info;
 
 // EID 222 : Authentication Control

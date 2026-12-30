@@ -33,6 +33,15 @@ extern "C"{
 #define EEPROM_PAGE_WRITE_BUF_SIZE 32
 #endif
 
+/*
+ * Largest slot (12-byte slot info + data) the driver stages in RAM. Kept at 2580 so that
+ * RF calibration slots written by earlier firmware (up to 5 pages) stay readable; the
+ * current sector sizes are checked against it at build time (nrc_config.c).
+ */
+#ifndef EEPROM_SLOT_MAX_LEN
+#define EEPROM_SLOT_MAX_LEN 2580
+#endif
+
 typedef struct {
 	uint32_t signature; /*'nrct'*/
 	uint32_t crc32; /*computed by util_crc_compute_crc32() in util_crc.c*/
@@ -41,6 +50,7 @@ typedef struct {
 
 void system_eeprom_init(void);
 void system_eeprom_deinit(void);
+void system_eeprom_bus_release(void);
 int system_eeprom_read(uint32_t addr, uint8_t *rbuffer, uint16_t length);
 int system_eeprom_write(uint32_t addr, uint8_t *wbuffer, uint16_t length);
 int system_eeprom_clear_data(uint32_t addr, uint16_t length);

@@ -16,9 +16,55 @@
 #include "sta_info.h"
 #include "ap_config.h"
 #include "pmksa_cache_auth.h"
+#include "nrc_ap_tune.h"
 
 
+#if defined(CONFIG_NRC_LEAN_AP) && defined(MAX_STA)
+/*
+ * NRC: an entry (~160 B of heap) outlives its station by the PMK lifetime
+ * (12 h), so with 1024 every new station MAC that comes and goes kept heap
+ * for half a day (SoftAP, SAE: 179 B per departed station on HW). No more
+ * entries than the SoftAP holds stations: the cache never takes more than a
+ * full BSS does, and when it is full a departed station's entry goes first
+ * (pmksa_cache_auth_add_entry), so the stations present keep PMKSA caching.
+ * CONFIG_NRC_PMKSA_AUTH_MAX (softap_many_sta_profile.mk SOFTAP_PMKSA_MAX)
+ * lowers it, and pmksa_cache_auth_set_max_entries() at run time: 210 SAE
+ * joins kept ~30 KB of the root's heap in entries a rejoin by PMKSA
+ * caching needs only - a station without one joins by SAE.
+ */
+#if defined(CONFIG_NRC_PMKSA_AUTH_MAX) && CONFIG_NRC_PMKSA_AUTH_MAX < MAX_STA
+#if CONFIG_NRC_PMKSA_AUTH_MAX < NRC_PMKSA_AUTH_MIN
+#error "SOFTAP_PMKSA_MAX under SOFTAP_SAE_PENDING_MAX: a join could lose its PMKSA entry"
+#endif
+static int pmksa_cache_max_entries = CONFIG_NRC_PMKSA_AUTH_MAX;
+#else
+static int pmksa_cache_max_entries = MAX_STA;
+#endif
+/* the entries of every cache (an SoftAP's each) */
+static int pmksa_cache_total;
+
+int pmksa_cache_auth_max_entries(void)
+{
+	return pmksa_cache_max_entries;
+}
+
+int pmksa_cache_auth_set_max_entries(int n)
+{
+	if (n < NRC_PMKSA_AUTH_MIN || n > MAX_STA)
+		return -1;
+	pmksa_cache_max_entries = n;
+	return 0;
+}
+
+int pmksa_cache_auth_total(void)
+{
+	return pmksa_cache_total;
+}
+#define NRC_PMKSA_TOTAL(d)	(pmksa_cache_total += (d))
+#else
 static const int pmksa_cache_max_entries = 1024;
+#define NRC_PMKSA_TOTAL(d)	do { } while (0)
+#endif /* NRC: CONFIG_NRC_LEAN_AP && MAX_STA */
 static const int dot11RSNAConfigPMKLifetime = 43200;
 
 struct rsn_pmksa_cache {
@@ -29,6 +75,10 @@ struct rsn_pmksa_cache {
 	int pmksa_count;
 
 	void (*free_cb)(struct rsn_pmksa_cache_entry *entry, void *ctx);
+#ifdef CONFIG_NRC_LEAN_AP
+	/* NRC: is a station of this address present? (eviction order) */
+	int (*in_use_cb)(const u8 *spa, void *ctx);
+#endif /* CONFIG_NRC_LEAN_AP */
 	void *ctx;
 };
 
@@ -56,6 +106,7 @@ void pmksa_cache_free_entry(struct rsn_pmksa_cache *pmksa,
 	unsigned int hash;
 
 	pmksa->pmksa_count--;
+	NRC_PMKSA_TOTAL(-1);
 	pmksa->free_cb(entry, pmksa->ctx);
 
 	/* unlink from hash list */
@@ -165,7 +216,11 @@ static void pmksa_cache_from_eapol_data(struct rsn_pmksa_cache_entry *entry,
 
 	entry->eap_type_authsrv = eapol->eap_type_authsrv;
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 	vlan_desc = ((struct sta_info *) eapol->sta)->vlan_desc;
+#else /* NRC: per-STA diet, CONFIG_NO_VLAN */
+	vlan_desc = NULL;
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
 	if (vlan_desc && vlan_desc->notempty) {
 		entry->vlan_desc = os_zalloc(sizeof(struct vlan_description));
 		if (entry->vlan_desc)
@@ -248,6 +303,7 @@ static void pmksa_cache_link_entry(struct rsn_pmksa_cache *pmksa,
 	pmksa->pmkid[hash] = entry;
 
 	pmksa->pmksa_count++;
+	NRC_PMKSA_TOTAL(1);
 	if (prev == NULL)
 		pmksa_cache_set_expiration(pmksa);
 	wpa_printf(MSG_DEBUG, "RSN: added PMKSA cache entry for " MACSTR,
@@ -377,12 +433,31 @@ int pmksa_cache_auth_add_entry(struct rsn_pmksa_cache *pmksa,
 	if (pos)
 		pmksa_cache_free_entry(pmksa, pos);
 
-	if (pmksa->pmksa_count >= pmksa_cache_max_entries && pmksa->pmksa) {
+	/* NRC: while - the limit may have come down at run time */
+	while (pmksa->pmksa_count >= pmksa_cache_max_entries && pmksa->pmksa) {
+#ifdef CONFIG_NRC_LEAN_AP
+		struct rsn_pmksa_cache_entry *old = pmksa->pmksa;
+
+		/* NRC: the oldest entry of a station that is not present, if
+		 * there is one (the list is in expiration order) */
+		for (pos = pmksa->pmksa; pmksa->in_use_cb && pos; pos = pos->next) {
+			if (!pmksa->in_use_cb(pos->spa, pmksa->ctx)) {
+				old = pos;
+				break;
+			}
+		}
+		/* Remove the oldest entry to make room for the new entry */
+		wpa_printf(MSG_DEBUG, "RSN: removed the oldest PMKSA cache "
+			   "entry (for " MACSTR ") to make room for new one",
+			   MAC2STR(old->spa));
+		pmksa_cache_free_entry(pmksa, old);
+#else /* CONFIG_NRC_LEAN_AP */
 		/* Remove the oldest entry to make room for the new entry */
 		wpa_printf(MSG_DEBUG, "RSN: removed the oldest PMKSA cache "
 			   "entry (for " MACSTR ") to make room for new one",
 			   MAC2STR(pmksa->pmksa->spa));
 		pmksa_cache_free_entry(pmksa, pmksa->pmksa);
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 	}
 
 	pmksa_cache_link_entry(pmksa, entry);
@@ -456,6 +531,7 @@ void pmksa_cache_auth_deinit(struct rsn_pmksa_cache *pmksa)
 		_pmksa_cache_free_entry(prev);
 	}
 	eloop_cancel_timeout(pmksa_cache_expire, pmksa, NULL);
+	NRC_PMKSA_TOTAL(-pmksa->pmksa_count);
 	pmksa->pmksa_count = 0;
 	pmksa->pmksa = NULL;
 	for (i = 0; i < PMKID_HASH_SIZE; i++)
@@ -552,6 +628,17 @@ pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry *entry,
 
 	return pmksa;
 }
+
+
+#ifdef CONFIG_NRC_LEAN_AP
+/* NRC: in_use_cb(spa, ctx of pmksa_cache_auth_init()) is nonzero for a
+ * station that is present; a full cache drops one that is not first */
+void pmksa_cache_auth_set_in_use_cb(struct rsn_pmksa_cache *pmksa,
+				    int (*in_use_cb)(const u8 *spa, void *ctx))
+{
+	pmksa->in_use_cb = in_use_cb;
+}
+#endif /* CONFIG_NRC_LEAN_AP */
 
 
 static int das_attr_match(struct rsn_pmksa_cache_entry *entry,

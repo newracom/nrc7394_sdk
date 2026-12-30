@@ -117,15 +117,10 @@ int wpas_ap_remove_sta(int vif_id, uint16_t aid)
 			system_modem_api_remove_fc_sta();
 		}
 
-		if (system_modem_api_write_fc_ap(false)) {
-			wpa_printf(MSG_INFO, "%d WPA STA[%d] retention cleared",
-				vif_id, aid);
-			return 0;
-		} else {
-			wpa_printf(MSG_ERROR, "%d Failed to clear WPA STA[%d]",
-				vif_id, aid);
-			return -1;
-		}
+		/* the one edit an idle expiry burst holds back */
+		system_modem_api_write_fc_ap_departure();
+		wpa_printf(MSG_INFO, "%d WPA STA[%d] retention cleared", vif_id, aid);
+		return 0;
 #else
 		return 0;
 #endif /* INCLUDE_FAST_CONNECT */
@@ -166,7 +161,7 @@ int wpas_ap_update_sta(int vif_id, const uint8_t *addr)
 
 	sta = ap_get_sta(hapd, addr);
 	if (sta == NULL || sta->aid <= 0) {
-		return wpas_ap_remove_sta(vif_id, sta->aid);
+		return wpas_ap_remove_sta(vif_id, sta ? sta->aid : 0);
 	}
 
 	/* Fill STA info */
@@ -203,23 +198,287 @@ int wpas_ap_update_sta(int vif_id, const uint8_t *addr)
 	}
 
 #if defined(INCLUDE_FAST_CONNECT)
+	/* what the driver learned from the station's frames: a restored
+	 * station marked 4-address gets the 4-address copies it got before */
+	config->use_4addr = nrc_route_get_use_4addr_by_aid(vif_id, sta->aid);
+	/* PMF as negotiated (check_assoc_ies()): restored with the station */
+	config->mfp = !!(sta->flags & WLAN_STA_MFP);
+
 	/* Save retention for bridged & unassociated STA */
 	if (system_recovery_wifi_ap_get_num_sta() == 1 &&
 		system_recovery_wifi_ap_get_active_bridgeif(vif_id) == VIF_MAX) {
 		system_modem_api_write_fc_sta(false);
 	}
 
-	if (!system_modem_api_write_fc_ap(false)) {
-		wpa_printf(MSG_ERROR, "%d Failed to flash STA["MACSTR"]",
-			vif_id, MAC2STR(addr));
-		return -1;
-	}
+	/* one flash write per burst (association, PTK, authorization) */
+	system_modem_api_write_fc_ap_deferred();
 #endif
 
 	wpa_printf(MSG_INFO, "%d WPA STA["MACSTR"] retention updated(%dB)",
 		vif_id, MAC2STR(addr), config_size);
 	return config_size;
 }
+
+#if defined(INCLUDE_SOFT_AP)
+static struct hostapd_data *wpas_ap_hapd(int vif_id)
+{
+	struct wpa_supplicant *wpa_s = wpas_iface_init(vif_id);
+
+	if (!wpa_s || !wpa_s->ap_iface || !wpa_s->ap_iface->bss[0])
+		return NULL;
+	return wpa_s->ap_iface->bss[0];
+}
+
+/* the GTK rekey period of the running SoftAP (api_wifi.c
+ * nrc_wifi_softap_set_group_rekey_period()): sec (at least 60), the first
+ * round sec from now; 0: 86400 s, the CCMP start-up floor (ap.c) the
+ * SoftAP started with. The floor does not apply to a period set here. */
+#define WPAS_AP_REKEY_MIN_S	60
+#define WPAS_AP_REKEY_DEF_S	86400
+
+int wpas_ap_set_group_rekey(int vif_id, int sec)
+{
+	struct hostapd_data *hapd = wpas_ap_hapd(vif_id);
+
+	if (!hapd || !hapd->wpa_auth || sec < 0 || (sec && sec < WPAS_AP_REKEY_MIN_S))
+		return -1;
+	if (!sec)
+		sec = WPAS_AP_REKEY_DEF_S;
+	if (wpa_auth_set_group_rekey(hapd->wpa_auth, sec) != 0)
+		return -1;
+	system_printf("[WPA] GTK rekey period %d s\n", sec);
+	return sec;
+}
+
+int wpas_ap_get_group_rekey(int vif_id)
+{
+	struct hostapd_data *hapd = wpas_ap_hapd(vif_id);
+
+	return hapd && hapd->wpa_auth ? wpa_auth_get_group_rekey(hapd->wpa_auth) : -1;
+}
+
+static int wpas_ap_remove_vendor_ie(struct wpabuf **buf, u32 vendor_id, u8 subcmd)
+{
+	int i;
+	u8 *p = wpabuf_mhead_u8(*buf);
+	struct wpabuf *nbuf = NULL;
+
+	if (wpabuf_len(*buf) > 0 && *p != WLAN_EID_VENDOR_SPECIFIC) { // fatal error! wrong data in buf
+		E(TT_WPAS, "wpa: vendor specific ie data seemed to be currupted.\n");
+		return -1;
+	}
+
+	if (!wpabuf_len(*buf)) // cleaned buf, nothing to remove
+		return 0;
+
+	for (i = 0; i < wpabuf_len(*buf); i++) {
+		if ((*(p + i) == WLAN_EID_VENDOR_SPECIFIC) &&
+			(*(p + i + 2) == ((vendor_id >> 16) & 0xff)) &&
+			(*(p + i + 3) == ((vendor_id >> 8) & 0xff)) &&
+			(*(p + i + 4) == (vendor_id & 0xff)) &&
+			(*(p + i + 5) == subcmd)) {
+				break; // found
+		} else {
+			i += *(p + i + 1) + 1; // next vendor specific ie
+		}
+	}
+
+	if (i == wpabuf_len(*buf))
+		return 0; // not found
+
+	p = wpabuf_mhead_u8(*buf) + i;
+	int ie_len = *(p + 1);
+
+	if (i + (2 + ie_len) == wpabuf_len(*buf)) { // the last one,
+		os_memset(p, 0, 2 + ie_len);
+		(*buf)->used -= 2 + ie_len;
+	} else {
+		nbuf = wpabuf_alloc(wpabuf_size(*buf));
+		if (i > 0) {
+			wpabuf_put_data(nbuf, wpabuf_head(*buf), i);
+		}
+		wpabuf_put_data(nbuf, p + 2 + ie_len, wpabuf_len(*buf) - (i + 2 + ie_len));
+		wpabuf_free(*buf);
+		*buf = nbuf;
+	}
+
+	return 0;
+}
+
+/*
+ * The SoftAP's vendor specific IEs (hostapd_bss_config.vendor_elements) for
+ * the driver's vendor command (driver_nrc.c wpa_driver_nrc_vendor_cmd(): the
+ * console's "set wpa_ap_vendor_ie", the ctrl_iface VENDOR command). Here, in
+ * the hostap the application compiles, not in the library's driver: the
+ * application's hostap build options lay out struct hostapd_bss_config
+ * (CONFIG_WPS adds members before vendor_elements), and the library is
+ * compiled without them (tool/abi_probe.py, LIB_USE_GROUPS).
+ * subcmd != 0xDE: insert the IE of OUI vendor_id, type subcmd, with data
+ * (replacing one of that type); 0xDE: remove the one of type data[0].
+ * 0: vendor_elements updated (the caller rebuilds the beacon), -1: not.
+ */
+int wpas_ap_vendor_ie(struct hostapd_data *hapd, u32 vendor_id, unsigned int subcmd,
+		      const u8 *data, size_t data_len)
+{
+	struct wpabuf *v = hapd->conf->vendor_elements;
+
+	if (!hapd->beacon_set_done || !data || data_len < 1)
+		return -1;
+
+	if (!v) {
+		hapd->conf->vendor_elements = v = wpabuf_alloc(256);
+	}
+
+	if (v) {
+		if (subcmd != 0xDE) {
+			/**
+			 * insert a new vendor specific ie.
+			 * at first, try to find whether the same OUI type exists.
+			 *   (exist) remove old one and insert new one.
+			 *   (not exist) just insert the new one.
+			 */
+			if (wpas_ap_remove_vendor_ie(&v, vendor_id, (subcmd & 0xff))) {
+				return -1;
+			}
+
+			int len = 2 + 3 + 1 + data_len;
+			if (wpabuf_tailroom(v) < len) {
+				if (wpabuf_resize(&v, len))
+					return -1;
+			}
+			wpabuf_put_u8(v, WLAN_EID_VENDOR_SPECIFIC);
+			wpabuf_put_u8(v, len - 2);
+			wpabuf_put_u8(v, (vendor_id >> 16) & 0xff);
+			wpabuf_put_u8(v, (vendor_id >> 8 ) & 0xff);
+			wpabuf_put_u8(v, (vendor_id & 0xff));
+			wpabuf_put_u8(v, (subcmd & 0xff));
+			wpabuf_put_data(v, data, data_len);
+		} else {
+			/**
+			 * remove the vendor specific ie which has the designated OUI type.
+			 */
+			wpas_ap_remove_vendor_ie(&v, vendor_id, *data);
+			if (wpabuf_len(v) == 0) {
+				wpabuf_free(v);
+				v = NULL;
+			}
+		}
+		hapd->conf->vendor_elements = v;
+	} else {
+		return -1;
+	}
+
+	return 0;
+}
+#endif /* INCLUDE_SOFT_AP */
+
+#if defined(INCLUDE_SOFT_AP) && defined(WSIO_TEST_CMDS) && WSIO_TEST_CMDS
+/*
+ * Test builds only (make WSIO_TEST_CMDS=1): a bench's view of the SoftAP's
+ * GTK rekey and of one station (api_wifi.c nrc_wifi_test_softap_*()).
+ */
+#define wpas_test_hapd	wpas_ap_hapd
+
+/* a group rekey round now: its timeout (wpa_rekey_gtk()) moved to now, run
+ * by the eloop; the rounds after it every wpa_group_rekey from then */
+int wpas_ap_test_rekey_gtk(int vif_id)
+{
+	struct hostapd_data *hapd = wpas_test_hapd(vif_id);
+
+	if (!hapd || !hapd->wpa_auth)
+		return -1;
+	return wpa_auth_rekey_gtk(hapd->wpa_auth);
+}
+
+/* one line: hostapd's station (flags, the PTK / group key state machines),
+ * the driver's (state, PS, buffered units, last data RX). Read with the
+ * scheduler suspended: the station may go meanwhile otherwise */
+int wpas_ap_test_sta_diag(int vif_id, const uint8_t *addr, char *buf, size_t len)
+{
+	struct hostapd_data *hapd = wpas_test_hapd(vif_id);
+	struct nrc_wpa_if *intf = wpa_driver_get_interface(vif_id);
+	struct nrc_wpa_sta *dsta;
+	struct sta_info *sta;
+	uint32_t ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+	int n = 0, idx;
+
+	if (!buf || !len)
+		return -1;
+	buf[0] = '\0';
+	/* looked up before the suspension: nrc_wpa_find_sta() logs a station
+	 * not found, and no console output while the scheduler is suspended */
+	if (intf && nrc_wpa_find_sta(intf, addr, 0) == NULL)
+		intf = NULL;
+	vTaskSuspendAll();
+	sta = hapd ? ap_get_sta(hapd, addr) : NULL;
+	if (!sta) {
+		n += os_snprintf(buf + n, len - n, "hostapd: none");
+	} else {
+		n += os_snprintf(buf + n, len - n, "hostapd: aid %d flags 0x%x%s%s%s%s%s",
+				 sta->aid, sta->flags,
+				 (sta->flags & WLAN_STA_AUTH) ? " AUTH" : "",
+				 (sta->flags & WLAN_STA_ASSOC) ? " ASSOC" : "",
+				 (sta->flags & WLAN_STA_AUTHORIZED) ? " AUTHORIZED" : "",
+				 (sta->flags & WLAN_STA_WMM) ? " WMM" : "",
+				 (sta->flags & WLAN_STA_MFP) ? " MFP" : "");
+		if (sta->wpa_sm && n > 0 && (size_t)n < len)
+			n += os_snprintf(buf + n, len - n, " ptk %d gk %d gupd %d gto %u",
+					 sta->wpa_sm->wpa_ptk_state,
+					 sta->wpa_sm->wpa_ptk_group_state,
+					 sta->wpa_sm->GUpdateStationKeys,
+					 (unsigned)sta->wpa_sm->GTimeoutCtr);
+	}
+	/* again, silent: the station may have gone meanwhile */
+	idx = intf ? nrc_wpa_find_sta_idx(intf, addr, 0) : -1;
+	dsta = idx >= 0 ? intf->ap_sta[idx] : NULL;
+	if (n > 0 && (size_t)n < len) {
+		if (!dsta) {
+			n += os_snprintf(buf + n, len - n, " | driver: none");
+		} else {
+			uint32_t now_s = xTaskGetTickCount() / configTICK_RATE_HZ;
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+			uint32_t last = dsta->max_idle.last_rx_s;
+#else
+			uint32_t last = 0;
+#endif
+			const char *ps = "-";
+			unsigned int bu = 0;
+			int32_t exp_ms = 0;
+#if defined(INCLUDE_SOFT_AP_PS_SUPPORT)
+			unsigned long flags = system_irq_save();
+
+			ps = dsta->ps == POWER_STATE_SLEEP ? "SLEEP" : "AWAKE";
+			if (dsta->bq.list.next)
+				bu = dl_list_len(&dsta->bq.list);
+			exp_ms = dsta->bq.expire ? (int32_t)(dsta->bq.expire - ms) : 0;
+			system_irq_restore(flags);
+#endif
+			n += os_snprintf(buf + n, len - n,
+					 " | driver: aid %u state %u ps %s bu %u expire %ld ms"
+					 " last rx %s%lu s ago",
+					 dsta->aid, dsta->state, ps,
+					 bu, (long)exp_ms, last ? "" : "none ",
+					 (unsigned long)(last ? now_s + 1 - last : 0));
+		}
+	}
+	xTaskResumeAll();
+	return n < 0 ? -1 : 0;
+}
+#endif /* INCLUDE_SOFT_AP && WSIO_TEST_CMDS */
+
+#if defined(INCLUDE_FAST_CONNECT)
+/* big-endian counter += v (EAPOL-Key replay counter, GMK counter) */
+static void fc_be_add(u8 *buf, size_t len, uint32_t v)
+{
+	uint32_t carry = v;
+
+	while (len-- > 0 && carry) {
+		carry += buf[len];
+		buf[len] = (u8) carry;
+		carry >>= 8;
+	}
+}
+#endif
 
 static int wpas_ap_sta_recovery(int vif_id, struct hostapd_data *hapd,
 				void *sta_config, uint16_t auth_alg)
@@ -253,8 +512,20 @@ static int wpas_ap_sta_recovery(int vif_id, struct hostapd_data *hapd,
 	/* Set associated STA in driver */
 	sta->flags |= WLAN_STA_AUTH;
 	sta->aid = config->aid;
+#if defined(INCLUDE_FAST_CONNECT)
+	/* PMF as the live association had it, before sta_add: the driver
+	 * takes it from there (sta->mfp, nrc_peer_pmf()). Without
+	 * WLAN_STA_MFP, hostapd re-adds the station on any Authentication
+	 * frame and never holds it with an SA Query: an unprotected frame
+	 * ended a restored PMF association. */
+	if (hapd->wpa_auth && hapd->wpa_auth->conf.ieee80211w != NO_MGMT_FRAME_PROTECTION &&
+	    config->mfp)
+		sta->flags |= WLAN_STA_MFP;
+#endif
+#ifndef CONFIG_NRC_LEAN_AP
 	if (sta->flags & WLAN_STA_HT)
 		hostapd_get_ht_capab(hapd, sta->ht_capabilities, &ht_cap);
+#endif /* CONFIG_NRC_LEAN_AP */
 
 	if (hostapd_sta_add(hapd, sta->addr, sta->aid, sta->capability,
 			    sta->supported_rates, sta->supported_rates_len,
@@ -262,7 +533,16 @@ static int wpas_ap_sta_recovery(int vif_id, struct hostapd_data *hapd,
 			    sta->flags & WLAN_STA_HT ? &ht_cap : NULL,
 			    NULL, NULL, 0, NULL,
 			    sta->flags | WLAN_STA_ASSOC, sta->qosinfo,
-			    sta->vht_opmode, sta->p2p_ie ? 1 : 0,
+#ifndef CONFIG_NRC_LEAN_AP
+			    sta->vht_opmode,
+#else /* CONFIG_NRC_LEAN_AP: NRC, no per-station HT/VHT copies */
+			    0,
+#endif /* CONFIG_NRC_LEAN_AP */
+#ifdef CONFIG_P2P
+			    sta->p2p_ie ? 1 : 0,
+#else /* CONFIG_P2P */
+			    0,
+#endif /* CONFIG_P2P */
 			    1)) {
 		goto sta_add_fail;
 	}
@@ -288,14 +568,26 @@ static int wpas_ap_sta_recovery(int vif_id, struct hostapd_data *hapd,
 		os_memcpy(sm->PTK.kck, config->kck, sizeof(config->kck));
 		os_memcpy(sm->PTK.kek, config->kek, sizeof(config->kek));
 		os_memcpy(sm->PTK.tk, config->tk, sizeof(config->tk));
+		/* NRC diag [APDIAG]: the TK the record restores
+		 * (its install follows as "ptk set ap(-fc)") */
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+		nrc_apdiag_ptk("restore", config->addr, config->aid,
+				  config->tk, sizeof(config->tk));
+#endif
 		sm->PTK.kck_len = sizeof(config->kck);
 		sm->PTK.kek_len = sizeof(config->kek);
 		sm->PTK.tk_len = sizeof(config->tk);
 		sm->pmk_len = 32;
 		sm->wpa_key_mgmt = hapd->wpa_auth->conf.wpa_key_mgmt;
+#if defined(INCLUDE_FAST_CONNECT)
+		/* as the live association had it */
+		if (sta->flags & WLAN_STA_MFP)
+			sm->mgmt_frame_prot = 1;
+#else
 		if (hapd->wpa_auth->conf.ieee80211w != NO_MGMT_FRAME_PROTECTION) {
 			sm->mgmt_frame_prot = 1;
 		}
+#endif
 		sm->wpa = WPA_VERSION_WPA2;
 		sm->pairwise = WPA_CIPHER_CCMP;
 		sm->wpa_ptk_state = WPA_PTK_PTKINITNEGOTIATING;
@@ -327,6 +619,11 @@ static int wpas_ap_sta_recovery(int vif_id, struct hostapd_data *hapd,
 		/* Recover replay counter */
 		os_memcpy(sm->key_replay[0].counter, config->replay_counter,
 			sizeof(config->replay_counter));
+#if defined(INCLUDE_FAST_CONNECT)
+		/* past any group message 1 sent after the save: the station
+		 * drops one whose counter does not increase */
+		fc_be_add(sm->key_replay[0].counter, WPA_REPLAY_COUNTER_LEN, FC_REPLAY_MARGIN);
+#endif
 		wpa_hexdump(MSG_DEBUG, "Replay Counter recovered",
 			sm->key_replay[0].counter, WPA_REPLAY_COUNTER_LEN);
 #endif /* GTK_REKEY_RECOVERY */
@@ -433,8 +730,19 @@ int wpas_ap_retent(int vif_id)
 	if (config->key_mgmt != WPA_KEY_MGMT_NONE) {
 		if (config->key_mgmt == WPA_KEY_MGMT_SAE) {
 			os_strlcpy(config->password, ssid->sae_password, sizeof(config->password));
-		} else {
+		} else if (ssid->passphrase) {
 			os_strlcpy(config->password, ssid->passphrase, sizeof(config->password));
+		} else if (ssid->psk_set) {
+			/* An AP configured with a raw PSK (64 hex digits, e.g. a WPS
+			 * credential) has no passphrase. Keep the PSK as 64 hex digits:
+			 * a passphrase is at most 63 characters, so a full field reads
+			 * back unambiguously as a raw PSK. */
+			char hex[2 * PMK_LEN + 1];
+
+			wpa_snprintf_hex(hex, sizeof(hex), ssid->psk, PMK_LEN);
+			os_memcpy(config->password, hex, sizeof(config->password));
+		} else {
+			os_memset(config->password, 0, sizeof(config->password));
 		}
 
 		if (hapd->wpa_auth) {
@@ -444,16 +752,25 @@ int wpas_ap_retent(int vif_id)
 				return -1;
 			}
 			os_memcpy(config->group_counter, group->Counter, sizeof(config->group_counter));
+#if defined(INCLUDE_FAST_CONNECT)
+			/* the GTK in use: after a rekey that is GTK[1] (GN 2), and
+			 * GTK[0] is the old one */
+			if (group->GN < 1 || group->GN > 2) {
+				wpa_printf(MSG_ERROR, "%d No wpa group key index", vif_id);
+				return -1;
+			}
+			os_memcpy(config->gtk, group->GTK[group->GN - 1], sizeof(config->gtk));
+			config->gn = group->GN;
+#else
 			os_memcpy(config->gtk, group->GTK, sizeof(config->gtk));
+#endif
 			os_memcpy(config->gmk, group->GMK, sizeof(config->gmk));
 		}
 	}
 
 #if defined(INCLUDE_FAST_CONNECT)
-	if (!system_modem_api_write_fc_ap(false)) {
-		wpa_printf(MSG_ERROR, "%d Failed to flash AP", vif_id);
-		return -1;
-	}
+	/* a SoftAP start, a group rekey: one flash write per burst */
+	system_modem_api_write_fc_ap_deferred();
 #endif
 
 	wpa_printf(MSG_INFO, "%d WPA AP retented(%dB)", vif_id, config_size);
@@ -471,12 +788,12 @@ bool wpas_ap_recovery(int vif_id, void (*set_network_id)(int vif_id, int net_id)
 
 #if defined(INCLUDE_FAST_CONNECT)
 	if (!system_modem_api_get_recovered_by_fc(vif_id)) {
-		return -1;
+		return false;
 	}
 #endif /* INCLUDE_FAST_CONNECT */
 
 	if (!system_recovery_wifi_ap_is_valid()) {
-		return -1;
+		return false;
 	}
 
 	if (!config) {
@@ -530,9 +847,20 @@ bool wpas_ap_recovery(int vif_id, void (*set_network_id)(int vif_id, int net_id)
 		ssid->group_cipher = WPA_CIPHER_CCMP;
 		ssid->proto = WPA_PROTO_RSN;
 		if (config->key_mgmt == WPA_KEY_MGMT_PSK) {
+			size_t pw_len = 0;
+
+			/* password[] is not NUL-terminated when it holds a raw PSK */
+			while (pw_len < sizeof(config->password) && config->password[pw_len])
+				pw_len++;
 			ssid->ieee80211w = NO_MGMT_FRAME_PROTECTION;
-			ssid->passphrase = os_strdup((const char *)config->password);
-			wpa_config_update_psk(ssid);
+			if (pw_len == 2 * PMK_LEN &&
+			    hexstr2bin((const char *)config->password, ssid->psk, PMK_LEN) == 0) {
+				/* raw PSK saved by the AP config save above */
+				ssid->psk_set = 1;
+			} else {
+				ssid->passphrase = dup_binstr(config->password, pw_len);
+				wpa_config_update_psk(ssid);
+			}
 		} else if (config->key_mgmt == WPA_KEY_MGMT_SAE) {
 			ssid->ieee80211w = MGMT_FRAME_PROTECTION_REQUIRED;
 			ssid->sae_password = os_strdup((const char *)config->password);
@@ -546,7 +874,7 @@ bool wpas_ap_recovery(int vif_id, void (*set_network_id)(int vif_id, int net_id)
 			wpa_printf(MSG_ERROR, "%d key_mgmt(%d) not supported",
 				vif_id, config->key_mgmt);
 			wpa_supplicant_remove_network(wpa_s, ssid->id);
-			return -1;
+			return false;
 		}
 	}
 
@@ -589,7 +917,20 @@ bool wpas_ap_recovery(int vif_id, void (*set_network_id)(int vif_id, int net_id)
 
 		group->GTK_len = wpa_cipher_key_len(WPA_CIPHER_CCMP);
 		os_memcpy(group->Counter, config->group_counter, sizeof(config->group_counter));
+#if defined(INCLUDE_FAST_CONNECT)
+		if (config->gn < 1 || config->gn > 2) {
+			wpa_printf(MSG_ERROR, "%d No wpa group key index", vif_id);
+			wpa_supplicant_remove_network(wpa_s, ssid->id);
+			return false;
+		}
+		group->GN = config->gn;
+		group->GM = config->gn == 1 ? 2 : 1;
+		/* each 4-way since the save took an ANonce from it */
+		fc_be_add(group->Counter, WPA_NONCE_LEN, FC_NONCE_MARGIN);
+		os_memcpy(group->GTK[group->GN - 1], config->gtk, sizeof(config->gtk));
+#else
 		os_memcpy(group->GTK, config->gtk, sizeof(config->gtk));
+#endif
 		os_memcpy(group->GMK, config->gmk, sizeof(config->gmk));
 		wpa_auth_reconfig_group_keys(hapd->wpa_auth);
 		group->first_sta_seen = true;
@@ -610,11 +951,66 @@ bool wpas_ap_recovery(int vif_id, void (*set_network_id)(int vif_id, int net_id)
 	}
 	wpa_printf(MSG_INFO, "%d WPA AP recovered", vif_id);
 
+#if defined(INCLUDE_FAST_CONNECT)
+	{
+		/*
+		 * BSS Max Idle before the stations, as a fresh start sets it before
+		 * anyone associates: the driver arms a station's idle timer from it
+		 * when the station is added and never looks again. Set after them
+		 * (nrc_driver_ap_recovery), it left every restored station without
+		 * a timer, and one that is gone for good was never let go of.
+		 */
+		recovery_mac_config_t *mac = system_recovery_wifi_ap_get_mac();
+		int restored = 0, failed = 0;
+
+		if (mac && wpa_s->driver->set_bss_max_idle)
+			wpa_s->driver->set_bss_max_idle(wpa_s->drv_priv, mac->bss_max_idle_period,
+							mac->bss_max_idle_retry);
+
+		/*
+		 * Rate control before the stations too, as a fresh start sets it
+		 * before anyone associates: the driver gives a station a rate
+		 * control node (PER_NODE, on the heap) when the station is added
+		 * with rate control on, the boot default, and turning it off
+		 * afterwards (nrc_driver_ap_recovery) does not take the nodes
+		 * back. With rate control off in the record, every restored
+		 * station kept one until it left (~120 B each). With it on, the
+		 * stations get their nodes as before. nrc_driver_ap_recovery sets
+		 * the same again (no change).
+		 */
+		if (mac) {
+			system_modem_api_set_rate_control(vif_id, mac->rate_control);
+			if (!mac->rate_control)
+				system_modem_api_set_mcs(mac->mcs);
+		}
+
+		for (int i = 0; i < MAX_RECOVERY_STA; i++) {
+			recovery_sta_config_t *s = system_recovery_wifi_ap_get_sta(i);
+
+			if (!s || !s->aid)
+				continue;
+			if (wpas_ap_sta_recovery(vif_id, hapd, s, auth_alg) == 0) {
+				restored++;
+				continue;
+			}
+			/* not in the AP now (out of heap, mostly): out of the record
+			 * too, or every boot restores it again and it never ages
+			 * out. The station re-associates in full. RAM only here
+			 * (in_recovery): nrc_ps_recovery() saves the record. */
+			wpa_printf(MSG_ERROR, "%d STA["MACSTR"] (aid %d) not recovered, dropped",
+				vif_id, MAC2STR(s->addr), s->aid);
+			system_recovery_wifi_ap_free_sta(s->aid);
+			failed++;
+		}
+		wpa_printf(MSG_INFO, "%d %d STA recovered, %d dropped", vif_id, restored, failed);
+	}
+#else
 	/* Add STAs */
 	for (int i = 0; i < MAX_RECOVERY_STA; i++) {
 		wpas_ap_sta_recovery(vif_id, hapd,
 			system_recovery_wifi_ap_get_sta(i), auth_alg);
 	}
+#endif
 
 	return true;
 }
@@ -646,6 +1042,11 @@ int wpas_get_scan_selected_result(int vif_id, struct wpa_scan_res **scan_res,
 		return -1;
 	}
 	struct wpa_scan_res *res = os_zalloc(sizeof(**scan_res) + bss->ie_len + bss->beacon_ie_len);
+	if (!res) {
+		/* NRC: no auth control delay this time, not a fault */
+		wpa_bss_flush(wpa_s);
+		return -1;
+	}
 	res->flags = bss->flags;
 	os_memcpy(res->bssid, bss->bssid, ETH_ALEN);
 	res->freq = bss->freq;
@@ -1083,12 +1484,26 @@ bool wpas_recovery(int vif_id, ctrl_iface_recovery_t *config, void (*set_network
 	ssid->ssid = (u8 *) os_zalloc(ssid->ssid_len + 1);
 	os_strlcpy((char *)ssid->ssid, (const char *)config->ssid, ssid->ssid_len + 1);
 	ssid->scan_ssid = 1;
+	/* NRC: the driver's too, as a "set_network ssid" does
+	 * (ctrl_iface.c): the auth control learns the parent's DAC only from
+	 * the frames of this SSID (umac_s1g_ie_manager.c is_ssid_for_auth()),
+	 * and a fast connect boot never went through set_network - every
+	 * rejoin of such a boot found no DAC ("disable auth ctrl") */
+	if (wpa_s->driver->set_ssid)
+		wpa_s->driver->set_ssid(wpa_s->drv_priv, (const char *)ssid->ssid, ssid->ssid_len);
 
 	/* Set bssid */
 	memcpy(ssid->bssid, config->bssid, sizeof(ssid->bssid));
 
 	/* Set frequency */
 	ssid->frequency = config->nons1g_freq;
+	/* NRC: the app's scan list is not restored: scan the link's channel, not the whole plan */
+	if (config->nons1g_freq) {
+		os_free(ssid->scan_freq);
+		ssid->scan_freq = os_calloc(2, sizeof(int));
+		if (ssid->scan_freq)
+			ssid->scan_freq[0] = config->nons1g_freq;
+	}
 
 	/* Set security */
 	if (config->security == WPA_KEY_MGMT_NONE) {

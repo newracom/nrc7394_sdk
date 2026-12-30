@@ -65,6 +65,21 @@ static void nrc_atcmd_firmware_info (void)
 
 	_atcmd_info("FLASH: %s, %s", 
 					ATCMD_FLASH_SIZE, ATCMD_FLASH_PROFILE);
+	if (strcmp(ATCMD_FLASH_SIZE, "2M") == 0)
+	{
+#if !defined(CONFIG_ATCMD_SFUSER)
+		_atcmd_info(" - AT+SFUSER");
+#endif
+#if !defined(CONFIG_ATCMD_WPS)
+		_atcmd_info(" - AT+WWPS");
+#endif
+#if !defined(CONFIG_ATCMD_FOTA)
+		_atcmd_info(" - AT+WFOTA");
+#endif
+#if !defined(INCLUDE_MANUAL_CONT_TX_SUPPORT)
+		_atcmd_info(" - AT+WCTX"); 
+#endif
+	}
 
 	_atcmd_info("HEAP: %d", configTOTAL_HEAP_SIZE);
 }
@@ -145,7 +160,7 @@ static int nrc_atcmd_enable_hspi (bool *console_enable)
 #endif
 
 	*console_enable = true;
-	nrc_uart_console_enable(true);
+	atcmd_console_boot_restore();
 
 	nrc_atcmd_firmware_info();
 
@@ -179,7 +194,7 @@ static int nrc_atcmd_enable_uart (bool *console_enable)
 	else
 	{
 		*console_enable = true;
-		nrc_uart_console_enable(true);
+		atcmd_console_boot_restore();
 
 		nrc_atcmd_firmware_info();
 	}

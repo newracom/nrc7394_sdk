@@ -38,6 +38,7 @@ WIFI_MODE wifi_get_opmode(void);
 bool wifi_set_opmode(WIFI_MODE opmode);
 
 #define MAX_IF 2
+#define NRC_LWIP_HOSTNAME_MAX_LEN 64u
 
 typedef enum {
 	WLAN0_INTERFACE = 0,
@@ -102,6 +103,8 @@ typedef void (*lwiperf_report_cb_t) (const char *report_type,
 struct netif * nrc_netif_get_by_idx(uint8_t idx);
 int nrc_idx_get_by_name(char *argv);
 struct netif* nrc_netif_get_by_name(const char* ifname);
+bool nrc_lwip_set_hostname(const char *name);
+const char *nrc_lwip_get_hostname(void);
 int nrc_is_local_mac(uint8_t *addr);
 
 bool wifi_get_ip_info(int vif_id, struct ip_info *info);
@@ -115,6 +118,7 @@ int static_run(int vif);
 #if LWIP_IPV4 && LWIP_DHCP
 int dhcp_run(int vif);
 int wifi_dhcpc_start(int vif);
+/* event_handler runs with the lwIP core lock held: no socket call in it */
 int wifi_dhcpc_start_with_event (int vif, dhcp_event_handler_t event_handler);
 int wifi_dhcpc_stop(int vif);
 int wifi_dhcpc_get_lease_time(int vif);
@@ -145,6 +149,7 @@ int netif_ip_update(struct netif *netif);
 int netif_ip_recovery(struct netif *netif);
 
 void reset_ip_address(int vif);
+void nrc_dhcp_forget_last_ip(struct netif *netif);
 int reset_wifi_ap_mode(int vif);
 
 u32_t get_utc_time(void);

@@ -37,6 +37,10 @@
 #include <stdio.h>
 #include <stdlib.h> /* abort */
 #include "util_trace_stack.h"
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+#include "nrc_drbg.h"
+#include "nrc_tcp_isn.h"
+#endif
 
 /* Types based on stdint.h */
 typedef uint8_t            u8_t;
@@ -49,8 +53,14 @@ typedef uintptr_t          mem_ptr_t;
 
 /* Plaform specific diagnostic output */
 #define LWIP_PLATFORM_DIAG( x, ... ) do{ system_printf x; } while( 0 );
+#if defined(NRC_LWIP_ASSERT_SHORT)
+/* 2 MB images: no assertion text, to fit the flash. */
+#define LWIP_PLATFORM_ASSERT(x) do {system_printf("lwIP assert at %s:%d\n", __FILE__, __LINE__); \
+                                     vPortEnterCritical(); util_trace_stack_dump(NULL); for(;;);} while(0)
+#else
 #define LWIP_PLATFORM_ASSERT(x) do {system_printf("Assertion \"%s\" failed at line %d in %s\n", \
                                      x, __LINE__, __FILE__);    vPortEnterCritical(  );  util_trace_stack_dump(NULL);  for( ;; );} while(0)
+#endif
 
 /* Define (sn)printf formatters for these lwIP types */
 #define X8_F  "02x"
@@ -68,6 +78,37 @@ typedef uintptr_t          mem_ptr_t;
 #define PACK_STRUCT_FIELD(x) x
 #define ALIGNED(n)  __attribute__((aligned (n)))
 
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+static inline int nrc_lwip_rand_try(u32_t *value)
+{
+	int ret;
+
+	if (value == NULL)
+		return 0;
+	*value = 0u;
+	ret = nrc_drbg_get((uint8_t *)value, sizeof(*value));
+	if (ret != NRC_DRBG_SUCCESS)
+		system_printf("[E][RNG] lwIP DRBG failed rc=%d\n", ret);
+	return ret == NRC_DRBG_SUCCESS;
+}
+
+static inline u32_t nrc_lwip_rand(void)
+{
+	static u32_t fallback;
+	u32_t value;
+
+	if (!nrc_lwip_rand_try(&value)) {
+		/* Preserve protocol liveness only; this fallback is not entropy. */
+		value = ++fallback;
+	}
+	return value;
+}
+#define LWIP_RAND_TRY(value) nrc_lwip_rand_try(&(value))
+#define LWIP_RAND() nrc_lwip_rand()
+#define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port) \
+	nrc_tcp_isn((local_ip), (local_port), (remote_ip), (remote_port))
+#else
 #define LWIP_RAND() ((u32_t)rand())
+#endif
 
 #endif /* __CC_H__ */

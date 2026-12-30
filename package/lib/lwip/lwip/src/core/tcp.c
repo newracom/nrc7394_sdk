@@ -161,6 +161,9 @@ static const char *const tcp_state_str[] = {
 
 /* last local TCP port */
 static u16_t tcp_port = TCP_LOCAL_PORT_RANGE_START;
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+static u8_t tcp_port_randomized;
+#endif
 
 /* Incremented every coarse grained timer shot (typically every 500 ms). */
 u32_t tcp_ticks;
@@ -204,7 +207,9 @@ static void tcp_ext_arg_invoke_callbacks_destroyed(struct tcp_pcb_ext_args *ext_
 void
 tcp_init(void)
 {
-#ifdef LWIP_RAND
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+  tcp_port_randomized = 0;
+#elif defined(LWIP_RAND)
   tcp_port = TCP_ENSURE_LOCAL_PORT_RANGE(LWIP_RAND());
 #endif /* LWIP_RAND */
 }
@@ -1018,6 +1023,14 @@ tcp_new_port(void)
   u8_t i;
   u16_t n = 0;
   struct tcp_pcb *pcb;
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+  u32_t random;
+
+  if (!tcp_port_randomized && LWIP_RAND_TRY(random)) {
+    tcp_port = TCP_ENSURE_LOCAL_PORT_RANGE(random);
+    tcp_port_randomized = 1;
+  }
+#endif
 
 again:
   tcp_port++;

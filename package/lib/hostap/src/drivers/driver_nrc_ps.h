@@ -28,6 +28,18 @@ typedef enum {
 	WPA_PS_HOOK_RET_FAIL_NO_HANDLER = -7,
 } DRV_PS_HOOK_RET_TYPE;
 
+/*
+ * driver_nrc_ps.c, the DHCP / static-IP hooks with fast connect: an IP
+ * record already valid (a restore of a static-IP record sets the address
+ * with nrc_wifi_set_ip_address(), which records it, before it calls the
+ * static hook) skips the hook's work, but the restore's recovery window
+ * still ends there, as at the hook's end: without ps_null_pm0 the
+ * background task keeps the raised priority of a fast connect boot and the
+ * application never runs. Still answers "no handler".
+ */
+#define FC_PS_HOOK_IP_RECORD_EXIT(ret_info) \
+	((ret_info)->ps_null_pm0 = 1, (ret_info)->recovered = false, WPA_PS_HOOK_RET_FAIL_NO_HANDLER)
+
 #if defined (INCLUDE_WPS_PS_HOOK) && (defined (INCLUDE_UCODE) || defined(INCLUDE_UCODE7393))
 int wpa_driver_ps_hook_handle(DRV_PS_HOOK_TYPE type, void *param1, void *param2);
 #define WPA_DRIVER_PS_HOOK(type, param1, param2, ret)										\

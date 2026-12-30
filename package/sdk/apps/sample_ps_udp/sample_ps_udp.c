@@ -177,9 +177,9 @@ check_again:
 	nrc_usr_print("[%s] sending data to %s:%d\n", __func__, param->remote_addr, param->remote_port);
 	sent_size = udp_send_data(param, udp_data, UDP_DATA_SIZE);
 	if(sent_size > 0)
-		nrc_usr_print("[%s] Message of %d bytes sent\n", __func__, UDP_DATA_SIZE, sent_size);
+		nrc_usr_print("[%s] Message of %d bytes sent\n", __func__, sent_size);
 	else
-		nrc_usr_print("[%s] Message of %d bytes sent failed\n", __func__, UDP_DATA_SIZE, sent_size);
+		nrc_usr_print("[%s] Message of %d bytes sent failed\n", __func__, UDP_DATA_SIZE);
 
 	if(send_delay_ms > 0)
 		_delay_ms(send_delay_ms);

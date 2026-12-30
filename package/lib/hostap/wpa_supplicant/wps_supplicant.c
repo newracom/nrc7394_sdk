@@ -1041,7 +1041,7 @@ static void wpa_supplicant_wps_event(void *ctx, enum wps_event event,
 				else
 					nrc_security_mode = NRC_WIFI_SEC_UNKNOWN;
 
-				if(ssid->psk){
+				if (ssid->psk_set) {
 					char hex[PMK_LEN * 2 + 1];
 					wpa_snprintf_hex(hex, PMK_LEN * 2 + 1, ssid->psk, PMK_LEN);
 					wps_pbc_ops->nrc_wifi_wps_pbc_success(wpa_s->drv_priv,
@@ -1049,8 +1049,8 @@ static void wpa_supplicant_wps_event(void *ctx, enum wps_event event,
 										ssid->ssid,
 										ssid->ssid_len,
 										nrc_security_mode,
-										hex);					
-				}else{
+										hex);
+				} else {
 					wps_pbc_ops->nrc_wifi_wps_pbc_success(wpa_s->drv_priv,
 										ssid->id,
 										ssid->ssid,

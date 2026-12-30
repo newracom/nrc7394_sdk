@@ -21,6 +21,7 @@
 
 #include "common.h"
 
+#include "FreeRTOS.h"
 #include "task.h"
 #include "mbedtls/timing.h"
 

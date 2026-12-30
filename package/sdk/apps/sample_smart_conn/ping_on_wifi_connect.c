@@ -80,6 +80,7 @@ void ping_on_wifi_connect_task(void *arg)
 		// While connected: ping once every 120 seconds (stop-on-success).
 		while (xEventGroupGetBits(g_wifi_evt) & WIFI_CONNECTED_BIT) {
 			ip_addr_t target_addr;
+			sys_thread_t ping_thread;
 			if (!ipaddr_aton(PING_TARGET_IP_STR, &target_addr)) {
 				printf("[PING_TASK][ERR] invalid target: %s\r\n", PING_TARGET_IP_STR);
 				vTaskDelay(pdMS_TO_TICKS(1000));
@@ -113,12 +114,10 @@ void ping_on_wifi_connect_task(void *arg)
 			// Stop when first success occurs (so this becomes "ping once until success").
 			p->stop_on_success = 1;
 
-			ping_mutex_init();
-
 			printf("[PING_TASK] ping %s (stop on success)\r\n", PING_TARGET_IP_STR);
 
-			p->ping_thread = ping_init((void *)p);
-			if (p->ping_thread.thread_handle == NULL) {
+			ping_thread = ping_init(p);
+			if (ping_thread.thread_handle == NULL) {
 				printf("[PING_TASK][ERR] ping_init failed\r\n");
 				ping_deinit_parameters(p);
 				vTaskDelay(pdMS_TO_TICKS(1000));

@@ -4,6 +4,59 @@
 *
 *******************************************************************
 
+[2026-12-30]
+Change summary for version 1.3.7:
+
+  New features
+    * Added individual TWT for a STA: nrc_ps_twt_*() API, sample_ps_twt and AT+WTWT (refer to
+      UG-7394-005-Standalone SDK API and UG-7394-006-AT_Command).
+    * Added Transmit Power Control (TPC): nrc_wifi_set_tpc() (default off), sample_tpc (refer to
+      UG-7394-005-Standalone SDK API).
+    * Added WSIO, a layer-2 tree network service (root, relays and leaves, no IP stack; 4 MB flash only):
+      refer to UG-7394-032-WSIO_Tree.
+    * Added Canopy, a reference node management and tree FOTA module for a WSIO tree: refer to
+      UG-7394-033-Canopy.
+    * Smart Connection: parent selection by path score and dynamic relay; the 4 MB library does not interoperate
+      with the Smart Connection of v1.3.6 because the vendor IE format changed (refer to
+      UG-7394-030-Smart_Connection).
+
+  Bugfix
+    * Fixed uplink throughput degradation after a deep sleep wake-up.
+    * Fast connect: after a restored link is lost, the STA scans only the channel of that link (it scanned all
+      channels of the country) and gets a new DHCP lease when it rejoins (it kept the old IP address).
+    * SoftAP: fixed a host mode (Linux) STA failing to connect with WPA3-OWE (association timeout).
+    * SoftAP: fixed nrc_wifi_softap_set_conf() rejecting a 64-hex-digit PSK, so the SoftAP did not start.
+    * SoftAP: buffered broadcast / multicast frames are sent only after a DTIM beacon that announces them.
+    * Fixed a STA failing to join a 4 MHz AP when a scan ran during authentication, and a slow rejoin to a
+      4 MHz AP after a link loss during a scan.
+
+  Changes
+    * Update SDK APIs: refer to UG-7394-005-Standalone SDK API document
+      o nrc_sdk_log_init(), nrc_sdk_log_write() and SDK_LOG_MAX_LEVEL are removed (use
+        nrc_uart_console_set_log_level())
+      o The beacon vendor IE event struct (vendor_ie_bcn_t) has two new fields (snr, tsf); applications that
+        use it must be rebuilt
+    * Update AT commands (ATCMD version 1.26.26): refer to UG-7394-006-AT_Command document
+    * Update KR/JP/TW/SG channels: refer to UG-7394-003-S1G_Channel document
+      o (KR) K1/K2 S1G channel numbers are changed to the IEEE 802.11 numbering; the 1 MHz channel frequencies
+        are unchanged and the K2 2 MHz channels are at 927.0 and 929.0 MHz
+      o (JP) The 850 MHz band channels (847.0 - 854.0 MHz) are added
+      o (TW) Only the 920 MHz band channels (920.5 - 924.5 MHz) are supported; country code T2 is removed
+        (use TW)
+      o (SG) Only the 920 MHz band channels (917.5 - 924.5 MHz) are supported; the 866-869 MHz channels are
+        removed
+    * 4 MB flash: the maximum firmware image size is 1,760 KB (was 1,940 KB); a larger image is refused by
+      FOTA. Refer to UG-7394-008-Memory_Map and AN-7394-004-FOTA.
+    * Built with Arm GNU Toolchain 15.2.Rel1 (10.3-2021.10, 13.3.Rel1 and 14.3.Rel1 also build); the package
+      build system uses Python 3 (refer to UG-7394-004-Standalone SDK).
+    * Replaced the firmware download tool with Unified Firmware Flash Tool v8.2.2 (refer to
+      UG-7394-004-Standalone SDK).
+    * J-Link: the boot config tool is removed; build with CONFIG_JTAG=y (refer to UG-7394-031-J-Link Setup and
+      Debugging).
+    * Upgraded Mbed TLS from 3.6.2 to 3.6.6 (4 MB flash builds; 2 MB flash builds keep 2.16.6).
+    * sample_aws_iot_sensor: set your own device certificate and private key in aws_credentials.h.
+    * Updated OSS license notices.
+
 [2026-06-26]
 Change summary for version 1.3.6:
 

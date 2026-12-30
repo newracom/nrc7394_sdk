@@ -196,7 +196,7 @@ netconn_retent(struct socket_container *sc, struct netconn *conn)
   }
 
   /* TCP/UDP PCB */
-  switch(conn->type) {
+  switch(NETCONNTYPE_GROUP(conn->type)) {
     case NETCONN_TCP:
     if (conn->pcb.tcp) {
       if (conn->state == NETCONN_LISTEN) {
@@ -290,9 +290,9 @@ netconn_retent(struct socket_container *sc, struct netconn *conn)
   /* IP PCB */
   if (conn->pcb.ip) {
     struct ip_pcb *ip_pcb = (struct ip_pcb *)conn->pcb.ip;
-    struct ip_pcb *ip_ret = (struct ip_pcb *)&sc->pcb;
-    ip_ret->local_ip.addr = ip_pcb->local_ip.addr;
-    ip_ret->remote_ip.addr = ip_pcb->remote_ip.addr;
+    struct pcb_container *ip_ret = &sc->pcb;
+    ip_addr_copy(ip_ret->local_ip, ip_pcb->local_ip);
+    ip_addr_copy(ip_ret->remote_ip, ip_pcb->remote_ip);
     ip_ret->netif_idx = ip_pcb->netif_idx;
     ip_ret->so_options = ip_pcb->so_options;
     ip_ret->ttl = ip_pcb->ttl;
@@ -339,7 +339,7 @@ netconn_recover(struct netconn *conn, struct socket_container *sc)
     return ERR_ARG;
   }
 
-  switch(sc->netconn.type) {
+  switch(NETCONNTYPE_GROUP(sc->netconn.type)) {
     case NETCONN_TCP:
     if (conn->pcb.tcp) {
       if (sc->netconn.state == NETCONN_LISTEN) {
@@ -430,9 +430,9 @@ netconn_recover(struct netconn *conn, struct socket_container *sc)
 
   if (conn->pcb.ip) {
     struct ip_pcb *ip_pcb = (struct ip_pcb *)conn->pcb.ip;
-    struct ip_pcb *ip_ret = (struct ip_pcb *)&sc->pcb;
-    ip_pcb->local_ip.addr = ip_ret->local_ip.addr;
-    ip_pcb->remote_ip.addr = ip_ret->remote_ip.addr;
+    struct pcb_container *ip_ret = &sc->pcb;
+    ip_addr_copy(ip_pcb->local_ip, ip_ret->local_ip);
+    ip_addr_copy(ip_pcb->remote_ip, ip_ret->remote_ip);
     ip_pcb->netif_idx = ip_ret->netif_idx;
     ip_pcb->so_options = ip_ret->so_options;
     ip_pcb->tos = ip_ret->tos;

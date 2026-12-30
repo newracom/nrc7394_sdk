@@ -3,7 +3,7 @@
 
 #include "util_byte_stream.h"
 
-#if defined (INCLUDE_LMAC_DEBUG)
+#if defined (INCLUDE_HMAC_LOG)
 #define N_CATEGORY     5
 enum {
     MAX_TX = 97,
@@ -38,5 +38,5 @@ void show_indirect_reg(const char *cat);
 #else
 static inline void dump_indirect_reg(struct byte_stream *bs){};
 static inline void show_indirect_reg(const char *cat){};
-#endif //#if defined (INCLUDE_LMAC_DEBUG)
+#endif //#if defined (INCLUDE_HMAC_LOG)
 #endif /* #ifndef _INDIRECT_REG_H_ */

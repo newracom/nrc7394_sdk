@@ -67,7 +67,11 @@ extern u32_t dhcps_lease_time;
 #define DHCPS_COARSE_TIMER_MSECS (DHCPS_COARSE_TIMER_SECS * 1000UL)
 
 #define DHCPS_LEASE_TIMER  dhcps_lease_time  //0x05A0
+/* the pool: this many addresses after the server's own, in its /24 (an
+ * application may set more, up to the /24's room above the server address) */
+#ifndef DHCPS_MAX_LEASE
 #define DHCPS_MAX_LEASE 0x64
+#endif
 #define BOOTP_BROADCAST 0x8000
 #define BOOTP_UNICAST 0x0000
 
@@ -100,7 +104,11 @@ extern u32_t dhcps_lease_time;
 #define DHCP_OPTION_REQ_LIST     55
 #define DHCP_OPTION_END         255
 
+/* at this many leases the oldest is dropped, one a second
+ * (dhcps_coarse_tmr()): keep it at least DHCPS_MAX_LEASE to use the pool */
+#ifndef MAX_STATION_NUM
 #define MAX_STATION_NUM      75
+#endif
 
 #define DHCPS_STATE_OFFER 1
 #define DHCPS_STATE_DECLINE 2

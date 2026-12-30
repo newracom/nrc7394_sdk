@@ -146,7 +146,9 @@ typedef struct queuemanager {
 	uint16_t m_stats[MAX_STATS];
 	uint32_t m_transmitted_data;
 	uint32_t m_hw_tx_bytes;
+#if defined(INCLUDE_AGG)
 	uint16_t m_n_aggregation[STAT_AGG_MAX];
+#endif
 
 	uint32_t m_n_update_credit;
 	uint32_t m_n_buf_magic_code;
@@ -189,12 +191,32 @@ void lmac_qm_remove_sta(uint8_t *addr);
 void lmac_qm_flush_sta(uint8_t vif_id, const uint8_t *addr, bool protect);
 void lmac_qm_buffer_to_sched(uint8_t vif_id, LMAC_TXBUF *buffer);
 void lmac_qm_buffer_to_free(uint8_t ac, LMAC_TXBUF *buffer, bool success);
+#if defined(INCLUDE_WSIO_PORT)
+/* SYS_HDR.m_reserved of a TX buffer lmac_qm_buffer_to_free() took: this bit
+ * is set when the buffer was given up without a MAC ACK (success false: no
+ * ACK within the retry limit, or dropped unsent - a queue flush, a station
+ * removed), clear otherwise. The WSIO port (driver_nrc_wsio_port.c) clears
+ * it when it binds a buffer and reads it in the buffer's free callback. */
+#define LMAC_TXBUF_F_NO_ACK	0x1
+#define LMAC_TXBUF_MARK_FREED(buf, success) \
+	(LMAC_BUF_TO_SYS_HDR(buf).m_reserved = (success) ? 0 : LMAC_TXBUF_F_NO_ACK)
+#else
+#define LMAC_TXBUF_MARK_FREED(buf, success)	do { } while (0)
+#endif
 void lmac_qm_buffer_to_free_all(uint8_t ac, uint8_t qtype);
 void lmac_qm_flush_buffer();
+void lmac_qm_flush_vif(uint8_t vif_id);
+void lmac_qm_resume_parked(void);
+bool lmac_qm_tx_idle(void);
 void qm_init();
 void lmac_qm_show_all();
 void lmac_qm_check();
 void lmac_qm_show_statistics();
+#if defined(LMAC_CONFIG_11AH)
+void lmac_qm_k1_lbt_poll(void);
+void lmac_qm_k1_lbt_reset(void);
+void lmac_qm_k1_lbt_enter(void);
+#endif
 void lmac_qm_set_segment_duration(uint8_t ac, uint16_t duration);
 bool lmac_qm_transit(uint8_t ac, uint16_t state);
 void hal_qm_init();

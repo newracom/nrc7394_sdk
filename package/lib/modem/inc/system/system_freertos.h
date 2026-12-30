@@ -69,21 +69,38 @@
 #define FAST_TASK_PRIORITY				(configMAX_PRIORITIES - 2) //PRI_30
 #endif //#if defined (INCLUDE_NEW_TASK_ARCH)
 
+/* an application may size its user task (make DEFINE, in StackType_t words) */
+#ifndef USER_APP_TASK_STACK_SIZE
 #define USER_APP_TASK_STACK_SIZE	(1024*13)/ sizeof(StackType_t)
+#endif
 #define USER_APP_TASK_PRIORITY		2
 
 __attribute__((always_inline)) static inline void system_irq_enable(void){	__asm volatile  ( " cpsie i " ::: "memory" );}
 __attribute__((always_inline)) static inline void system_irq_disable(void){	__asm volatile  ( " cpsid i " ::: "memory" );}
 #endif /* defined(CONFIG_OS_FREERTOS) */
+#if defined(CONFIG_NRC_IRQOFF_PROBE)
+/* softap_many_sta_profile.mk CONFIG_AP_MANY_STA_DIAG=2 (system_modem_api.c): the
+ * outermost masking timed, its longest one logged with the masking site */
+void system_irqoff_probe_enter(void);
+void system_irqoff_probe_exit(void);
+#endif
 __attribute__((always_inline)) static inline unsigned long system_irq_save(void) {
 	unsigned long flags;
 	asm volatile(
 	    "	mrs	%0, primask	@ local_irq_save\n"
 	    "	cpsid	i"
 	    : "=r"(flags) : : "memory", "cc");
+#if defined(CONFIG_NRC_IRQOFF_PROBE)
+	if (!(flags & 1))
+		system_irqoff_probe_enter();
+#endif
 	return flags;
 }
 __attribute__((always_inline)) static inline void system_irq_restore(unsigned long flags){
+#if defined(CONFIG_NRC_IRQOFF_PROBE)
+	if (!(flags & 1))
+		system_irqoff_probe_exit();
+#endif
 	asm volatile(
 	    "	msr	primask, %0	@ local_irq_restore"
 	    :

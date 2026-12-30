@@ -18,6 +18,12 @@
  *
  *  This file is part of mbed TLS (https://tls.mbed.org)
  */
+/*
+ *  This file is derived from Mbed TLS 2.16.6 library/bignum.c.
+ *
+ *  Modified by Newracom, Inc. for NRC7394: multi-precision arithmetic
+ *  (*_hw functions) offloaded to the NRC7394 secure-IP bignum engine.
+ */
 
 /*
  *  The following sources were referenced in the design of this Multi-precision

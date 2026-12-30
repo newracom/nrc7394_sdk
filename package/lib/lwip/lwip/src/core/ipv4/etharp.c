@@ -56,6 +56,7 @@
 #include "netif/ethernet.h"
 #include "netif/bridgeif.h"
 #include "nrc_lwip.h"
+#include "system_common.h"
 
 #include <string.h>
 
@@ -76,6 +77,13 @@
  *  run out instantly if the timeout occurs directly after a request.
  */
 #define ARP_MAXPENDING 5
+
+/* PENDING lifetime in s from the PS side (TWT: the reply comes in the next SP); 0 keeps
+ * ARP_MAXPENDING. Default for a build without it (MACSW-1463) */
+__attribute__((weak)) u32_t etharp_pending_max_s(void)
+{
+  return 0;
+}
 
 /** ARP states */
 enum etharp_state {
@@ -105,6 +113,10 @@ struct etharp_entry {
 };
 
 static struct etharp_entry arp_table[ARP_TABLE_SIZE];
+
+/* NRC debug: detects same-thread reentrant calls into etharp_find_entry(),
+ * which an IRQ-disable guard alone cannot catch. */
+static volatile u8_t nrc_arp_find_depth;
 
 #if !LWIP_NETIF_HWADDRHINT
 static netif_addr_idx_t etharp_cached_entry;
@@ -203,7 +215,7 @@ etharp_retention_update(struct netif *netif, const ip4_addr_t *ipaddr, struct et
     net_id = netif->num;
   }
 
-  /* Add a new entry */
+  /* Add a new entry (one the IP record has already: nothing to write) */ if (FC_IP_PEER_KNOWN(net_id, ethaddr->addr, ipaddr->addr)) return ERR_OK;
   if (system_recovery_wifi_ip_alloc_peer(net_id, ethaddr->addr, ipaddr->addr)) {
     I(TT_NET, "%d ARP(%s) updated\n", net_id, ip4addr_ntoa(ipaddr));
   } else {
@@ -238,6 +250,14 @@ etharp_free_entry(int i)
   arp_table[i].state = ETHARP_STATE_EMPTY;
 #if defined(NRC_LWIP)
   etharp_retention_update(arp_table[i].netif, &arp_table[i].ipaddr, NULL);
+  if (arp_table[i].state != ETHARP_STATE_EMPTY) {
+    /* NRC debug: catches state getting clobbered inside/around the
+     * retention hook, before the caller's own check can see it.
+     * Uses LWIP_PLATFORM_DIAG directly (not LWIP_DEBUGF) so it prints
+     * even when LWIP_DEBUG/INCLUDE_TRACE_ALWAYS is off. */
+    LWIP_PLATFORM_DIAG(("etharp_free_entry: state changed by retention hook! i=%d state=%d\n",
+                 i, (int)arp_table[i].state));
+  }
 #endif /* defined(NRC_LWIP) */
 #ifdef LWIP_DEBUG
   /* for debugging, clean out the complete entry */
@@ -258,6 +278,8 @@ void
 etharp_tmr(void)
 {
   int i;
+  u32_t ps_pending = etharp_pending_max_s();
+  u32_t max_pending = LWIP_MAX(ARP_MAXPENDING, ps_pending);
 
   LWIP_DEBUGF(ETHARP_DEBUG, ("etharp_timer\n"));
   /* remove expired entries from the ARP table */
@@ -271,7 +293,7 @@ etharp_tmr(void)
       arp_table[i].ctime++;
       if ((arp_table[i].ctime >= ARP_MAXAGE) ||
           ((arp_table[i].state == ETHARP_STATE_PENDING)  &&
-           (arp_table[i].ctime >= ARP_MAXPENDING))) {
+           (arp_table[i].ctime >= max_pending))) {
         /* pending or stable entry has become old! */
         LWIP_DEBUGF(ETHARP_DEBUG, ("etharp_timer: expired %s entry %d.\n",
                                    arp_table[i].state >= ETHARP_STATE_STABLE ? "stable" : "pending", i));
@@ -326,6 +348,15 @@ etharp_find_entry(const ip4_addr_t *ipaddr, u8_t flags, struct netif *netif)
 
   LWIP_UNUSED_ARG(netif);
 
+  if (nrc_arp_find_depth != 0) {
+    /* LWIP_PLATFORM_DIAG directly: prints even with LWIP_DEBUG off. */
+    LWIP_PLATFORM_DIAG(("etharp_find_entry: REENTRANT CALL depth=%d ipaddr=%"X32_F" flags=0x%"X16_F"\n",
+                 (int)nrc_arp_find_depth,
+                 ipaddr ? ip4_addr_get_u32(ipaddr) : 0,
+                 (u16_t)flags));
+  }
+  nrc_arp_find_depth++;
+
   /**
    * a) do a search through the cache, remember candidates
    * b) select candidate entry
@@ -359,6 +390,7 @@ etharp_find_entry(const ip4_addr_t *ipaddr, u8_t flags, struct netif *netif)
          ) {
         LWIP_DEBUGF(ETHARP_DEBUG | LWIP_DBG_TRACE, ("etharp_find_entry: found matching entry %d\n", (int)i));
         /* found exact IP address match, simply bail out */
+        nrc_arp_find_depth--;
         return i;
       }
       /* pending entry? */
@@ -400,6 +432,7 @@ etharp_find_entry(const ip4_addr_t *ipaddr, u8_t flags, struct netif *netif)
       /* or no empty entry found and not allowed to recycle? */
       ((empty == ARP_TABLE_SIZE) && ((flags & ETHARP_FLAG_TRY_HARD) == 0))) {
     LWIP_DEBUGF(ETHARP_DEBUG | LWIP_DBG_TRACE, ("etharp_find_entry: no empty entry found and not allowed to recycle\n"));
+    nrc_arp_find_depth--;
     return (s16_t)ERR_MEM;
   }
 
@@ -411,6 +444,15 @@ etharp_find_entry(const ip4_addr_t *ipaddr, u8_t flags, struct netif *netif)
    *
    * { ETHARP_FLAG_TRY_HARD is set at this point }
    */
+
+  /* NRC: keep select-recycle-confirm atomic; this can run outside the tcpip thread.
+   * The recycled queue is freed after the mask: pbuf_free() takes a mutex. */
+#if ARP_QUEUEING
+  struct etharp_q_entry *nrc_old_q = NULL;
+#else
+  struct pbuf *nrc_old_q = NULL;
+#endif
+  unsigned long nrc_arp_flags = system_irq_save();
 
   /* 1) empty entry available? */
   if (empty < ARP_TABLE_SIZE) {
@@ -437,17 +479,38 @@ etharp_find_entry(const ip4_addr_t *ipaddr, u8_t flags, struct netif *netif)
       /* no empty or recyclable entries found */
     } else {
       LWIP_DEBUGF(ETHARP_DEBUG | LWIP_DBG_TRACE, ("etharp_find_entry: no empty or recyclable entries found\n"));
+      system_irq_restore(nrc_arp_flags);
+      nrc_arp_find_depth--;
       return (s16_t)ERR_MEM;
     }
 
     /* { empty or recyclable entry found } */
     LWIP_ASSERT("i < ARP_TABLE_SIZE", i < ARP_TABLE_SIZE);
+    nrc_old_q = arp_table[i].q;
+    arp_table[i].q = NULL;
     etharp_free_entry(i);
   }
 
   LWIP_ASSERT("i < ARP_TABLE_SIZE", i < ARP_TABLE_SIZE);
+  if (arp_table[i].state != ETHARP_STATE_EMPTY) {
+    /* NRC debug: dump the corrupted slot before the assert below fires,
+     * to find out what it actually contains instead of just crashing.
+     * LWIP_PLATFORM_DIAG directly: prints even with LWIP_DEBUG off. */
+    LWIP_PLATFORM_DIAG(("etharp_find_entry: BUG i=%d state=%d ipaddr=%"X32_F" netif=%p q=%p ctime=%"U32_F" empty=%d old_stable=%d old_pending=%d old_queue=%d flags=0x%"X16_F"\n",
+                 (int)i, (int)arp_table[i].state,
+                 ip4_addr_get_u32(&arp_table[i].ipaddr),
+                 (void *)arp_table[i].netif, (void *)arp_table[i].q,
+                 (u32_t)arp_table[i].ctime,
+                 (int)empty, (int)old_stable, (int)old_pending, (int)old_queue,
+                 (u16_t)flags));
+  }
   LWIP_ASSERT("arp_table[i].state == ETHARP_STATE_EMPTY",
               arp_table[i].state == ETHARP_STATE_EMPTY);
+
+  system_irq_restore(nrc_arp_flags);
+  if (nrc_old_q != NULL) {
+    free_etharp_q(nrc_old_q);
+  }
 
   /* IP address given? */
   if (ipaddr != NULL) {
@@ -458,6 +521,7 @@ etharp_find_entry(const ip4_addr_t *ipaddr, u8_t flags, struct netif *netif)
 #if ETHARP_TABLE_MATCH_NETIF
   arp_table[i].netif = netif;
 #endif /* ETHARP_TABLE_MATCH_NETIF */
+  nrc_arp_find_depth--;
   return (s16_t)i;
 }
 
@@ -567,6 +631,8 @@ err_t
 etharp_add_static_entry(const ip4_addr_t *ipaddr, struct eth_addr *ethaddr)
 {
   struct netif *netif;
+  err_t err;
+  int locked = sys_core_lock(); /* NRC: called from any task */
   LWIP_ASSERT_CORE_LOCKED();
   LWIP_DEBUGF(ETHARP_DEBUG | LWIP_DBG_TRACE, ("etharp_add_static_entry: %"U16_F".%"U16_F".%"U16_F".%"U16_F" - %02"X16_F":%02"X16_F":%02"X16_F":%02"X16_F":%02"X16_F":%02"X16_F"\n",
               ip4_addr1_16(ipaddr), ip4_addr2_16(ipaddr), ip4_addr3_16(ipaddr), ip4_addr4_16(ipaddr),
@@ -575,10 +641,12 @@ etharp_add_static_entry(const ip4_addr_t *ipaddr, struct eth_addr *ethaddr)
 
   netif = ip4_route(ipaddr);
   if (netif == NULL) {
-    return ERR_RTE;
+    err = ERR_RTE;
+  } else {
+    err = etharp_update_arp_entry(netif, ipaddr, ethaddr, ETHARP_FLAG_TRY_HARD | ETHARP_FLAG_STATIC_ENTRY);
   }
-
-  return etharp_update_arp_entry(netif, ipaddr, ethaddr, ETHARP_FLAG_TRY_HARD | ETHARP_FLAG_STATIC_ENTRY);
+  sys_core_unlock(locked);
+  return err;
 }
 
 /** Remove a static entry from the ARP table previously added with a call to
@@ -704,7 +772,7 @@ etharp_show_entries(void)
   for (i = 0; i < ARP_TABLE_SIZE; ++i) {
     struct etharp_entry *entry = &arp_table[i];
     if (entry->state != ETHARP_STATE_EMPTY) {
-      ip_addr_debug_print_val(LWIP_DBG_ON, entry->ipaddr);
+      ip4_addr_debug_print_val(LWIP_DBG_ON, entry->ipaddr);
       LWIP_DEBUGF(LWIP_DBG_ON, ("\t"));
       LWIP_DEBUGF(LWIP_DBG_ON, ("%02"X16_F":%02"X16_F":%02"X16_F":%02"X16_F":%02"X16_F":%02"X16_F"\t",
               (u16_t)entry->ethaddr.addr[0], (u16_t)entry->ethaddr.addr[1], (u16_t)entry->ethaddr.addr[2],
@@ -1330,6 +1398,30 @@ void etharp_store_to_ret_ipinfo(void)
 			ret_info->ip_info.arp_count++;
 		}
 	}
+}
+
+/* Packets waiting on an unresolved ARP; deep sleep would drop them (MACSW-1455) */
+int etharp_pending_queued(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < ARP_TABLE_SIZE; i++) {
+		if (arp_table[i].state == ETHARP_STATE_PENDING && arp_table[i].q != NULL)
+			n++;
+	}
+	return n;
+}
+
+/* A sleep gave up the ARP wait: drop the unresolved entries and their packets (MACSW-1487) */
+void etharp_pending_drop(void)
+{
+	int locked = sys_core_lock();
+
+	for (int i = 0; i < ARP_TABLE_SIZE; i++) {
+		if (arp_table[i].state == ETHARP_STATE_PENDING)
+			etharp_free_entry(i);
+	}
+	sys_core_unlock(locked);
 }
 
 void etharp_restore_from_ret_ipinfo(void)

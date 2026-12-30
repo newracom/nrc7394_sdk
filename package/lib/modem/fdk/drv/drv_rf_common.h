@@ -71,6 +71,7 @@ void drv_rf_singen_off();
 void rf_delay_us(uint32_t us);
 void drv_rf_trx_cal(cal_mode_t mode , bool dac_swap , int32_t *param0 , int32_t *param1 , bool debug , uint8_t tx_lo_tlpf);
 void drv_rf_set_cal_param(cal_mode_t mode , int32_t param0 , int32_t param1);
+void drv_rf_set_txcal_ctrl(void);
 void drv_rf_get_cal_param(cal_mode_t mode , int32_t *param0 , int32_t *param1);
 void drv_rf_cal_phy_setting(cal_mode_t mode , bool dac_swap);
 uint64_t drv_rf_cal_measure_point(cal_mode_t mode , int32_t param0 , int32_t param1 , uint32_t loop);

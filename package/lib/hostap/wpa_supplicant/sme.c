@@ -46,10 +46,287 @@ bool nrc_get_sa_query_noresp(void);
 #define SME_ASSOC_TIMEOUT 15
 #endif
 
+#ifndef CONFIG_SME_SAE_AUTH_TIMEOUT
+#define CONFIG_SME_SAE_AUTH_TIMEOUT SME_AUTH_TIMEOUT
+#endif
+
 static void sme_auth_timer(void *eloop_ctx, void *timeout_ctx);
 static void sme_assoc_timer(void *eloop_ctx, void *timeout_ctx);
 static void sme_obss_scan_timeout(void *eloop_ctx, void *timeout_ctx);
 static void sme_stop_sa_query(struct wpa_supplicant *wpa_s);
+
+#if defined(CONFIG_SAE) && defined(CONFIG_DRIVER_FREERTOS)
+#include "driver_nrc_comeback.h"
+
+static void sme_assoc_comeback_timeout(void *eloop_ctx, void *timeout_ctx);
+
+static void sme_cancel_assoc_comeback(struct wpa_supplicant *wpa_s)
+{
+	eloop_cancel_timeout(sme_assoc_comeback_timeout, wpa_s, NULL);
+	wpa_s->sme.assoc_comeback_pending = 0;
+	wpa_s->sme.assoc_comeback_retries = 0;
+	wpa_s->sme.assoc_comeback_ssid = NULL;
+}
+
+#ifdef CONFIG_NRC_PMF_FIX
+/*
+ * NRC: association comeback (status 30, as upstream wpa_supplicant 2.11 does
+ * it) for every PMF association, not only an SAE one. An AP that still holds
+ * a PMF association for us - we rebooted, it did not - answers the
+ * (re)association with status 30, the time its SA Query to the old
+ * association needs in a Timeout Interval element, and the SA Query. The
+ * authentication just done stands - Open System (WPA2-PSK(-SHA256) with PMF,
+ * SAE with PMKSA caching) or an accepted SAE - so associate again after that
+ * time, with the same authentication algorithm, instead of deauthenticating,
+ * scanning and authenticating once more. Up to SME_ASSOC_COMEBACK_MAX times:
+ * a retry that lands just before the AP's SA Query times out gets status 30
+ * again. OWE: sme_associate() would add a second DH element.
+ */
+#define SME_ASSOC_COMEBACK_MAX		3
+#endif /* CONFIG_NRC_PMF_FIX */
+
+static int sme_assoc_comeback_state(struct wpa_supplicant *wpa_s)
+{
+#ifdef CONFIG_NRC_PMF_FIX /* NRC: PMF comeback */
+	if (!wpa_s || wpa_s->wpa_state != WPA_ASSOCIATING ||
+	    !wpa_s->current_ssid ||
+	    wpa_s->current_ssid->mode != WPAS_MODE_INFRA ||
+	    wpa_s->key_mgmt == WPA_KEY_MGMT_OWE)
+		return 0;
+	if (wpa_s->sme.assoc_auth_type == WLAN_AUTH_SAE)
+		return wpa_s->sme.sae.state == SAE_ACCEPTED;
+	return wpa_s->sme.assoc_auth_type == WLAN_AUTH_OPEN;
+#else /* CONFIG_NRC_PMF_FIX */
+	return wpa_s && wpa_s->wpa_state == WPA_ASSOCIATING &&
+		wpa_s->current_ssid &&
+		wpa_s->current_ssid->mode == WPAS_MODE_INFRA &&
+		wpa_s->key_mgmt == WPA_KEY_MGMT_SAE &&
+		wpa_s->sme.auth_alg == WPA_AUTH_ALG_SAE &&
+		!wpa_s->sme.sae_pmksa_caching &&
+		wpa_s->sme.sae.state == SAE_ACCEPTED;
+#endif /* NRC: CONFIG_NRC_PMF_FIX */
+}
+
+static void sme_assoc_comeback_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+
+	if (!wpa_s->sme.assoc_comeback_pending)
+		return;
+	wpa_s->sme.assoc_comeback_pending = 0;
+	if (!sme_assoc_comeback_state(wpa_s) ||
+	    wpa_s->current_ssid != wpa_s->sme.assoc_comeback_ssid ||
+	    os_memcmp(wpa_s->pending_bssid, wpa_s->sme.assoc_comeback_bssid,
+		      ETH_ALEN) != 0)
+		return;
+
+	/* Keep the original timer while waiting, then use the normal SME
+	 * timeout for the single retry. No duplicate association timers.
+	 */
+	eloop_cancel_timeout(sme_assoc_timer, wpa_s, NULL);
+#ifdef CONFIG_NRC_PMF_FIX
+	wpa_printf(MSG_INFO, "NRC: comeback retry association (%u, auth %u)",
+		   wpa_s->sme.assoc_comeback_retries, wpa_s->sme.assoc_auth_type);
+	sme_associate(wpa_s, wpa_s->current_ssid->mode,
+		      wpa_s->sme.assoc_comeback_bssid, wpa_s->sme.assoc_auth_type);
+#else /* CONFIG_NRC_PMF_FIX */
+	wpa_printf(MSG_INFO, "NRC: SAE comeback retry association");
+	sme_associate(wpa_s, wpa_s->current_ssid->mode,
+		      wpa_s->sme.assoc_comeback_bssid, WLAN_AUTH_SAE);
+#endif /* NRC: CONFIG_NRC_PMF_FIX */
+}
+
+/* After some association rejects the supplicant restarts the connection
+ * itself (SAE PMKSA caching, OWE DH group and DPP fallbacks). The driver
+ * reads and clears this right after the reject, so that it does not report
+ * the reject to the app, whose nrc_wifi_connect() would stop the retry.
+ */
+void sme_set_assoc_reject_retry(struct wpa_supplicant *wpa_s)
+{
+	wpa_s->sme.assoc_reject_retry = 1;
+}
+
+int sme_assoc_reject_retrying(struct wpa_supplicant *wpa_s)
+{
+	int retry = wpa_s->sme.assoc_reject_retry;
+
+	wpa_s->sme.assoc_reject_retry = 0;
+	return retry;
+}
+
+int sme_try_assoc_comeback(struct wpa_supplicant *wpa_s,
+			   union wpa_event_data *data)
+{
+	uint32_t wait_us = 0;
+
+	if (!sme_assoc_comeback_state(wpa_s) || !data ||
+	    data->assoc_reject.status_code !=
+	    WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY ||
+	    data->assoc_reject.timed_out || !data->assoc_reject.bssid ||
+	    os_memcmp(data->assoc_reject.bssid, wpa_s->pending_bssid,
+		      ETH_ALEN) != 0 ||
+	    !nrc_assoc_comeback_delay(data->assoc_reject.resp_ies,
+				      data->assoc_reject.resp_ies_len, &wait_us))
+		return 0;
+
+	/* Ignore duplicate responses without moving the existing deadline. */
+	if (wpa_s->sme.assoc_comeback_pending)
+		return 1;
+#ifdef CONFIG_NRC_PMF_FIX
+	if (wpa_s->sme.assoc_comeback_retries >= SME_ASSOC_COMEBACK_MAX) {
+		wpa_printf(MSG_INFO, "NRC: comeback: %u tries, giving up",
+			   wpa_s->sme.assoc_comeback_retries);
+		return 0;
+	}
+#else /* CONFIG_NRC_PMF_FIX */
+	if (wpa_s->sme.assoc_comeback_retries != 0)
+		return 0;
+#endif /* NRC: CONFIG_NRC_PMF_FIX */
+	if (eloop_register_timeout(wait_us / 1000000u, wait_us % 1000000u,
+				   sme_assoc_comeback_timeout, wpa_s, NULL) < 0)
+		return 0;
+	wpa_s->sme.assoc_comeback_pending = 1;
+	wpa_s->sme.assoc_comeback_retries++;
+	wpa_s->sme.assoc_comeback_ssid = wpa_s->current_ssid;
+	os_memcpy(wpa_s->sme.assoc_comeback_bssid, wpa_s->pending_bssid,
+		  ETH_ALEN);
+	wpa_printf(MSG_INFO, "NRC: SAE comeback wait_us=%u", (unsigned) wait_us);
+	return 1;
+}
+#else
+static void sme_cancel_assoc_comeback(struct wpa_supplicant *wpa_s)
+{
+}
+#endif
+
+/*
+ * NRC: the SAE timeout at run time (nrc_wifi_set_sae_auth_timeout()); 0 keeps
+ * CONFIG_SME_SAE_AUTH_TIMEOUT. A root busy with a join storm answers a commit
+ * later than 8 s, and the retry the timeout starts is one more commit for it.
+ */
+extern unsigned int nrc_sme_sae_auth_timeout_s;	/* driver_nrc.c */
+
+static unsigned int sme_auth_timeout(const struct wpa_supplicant *wpa_s)
+{
+#ifdef CONFIG_SAE
+	if (wpa_s->sme.auth_alg == WPA_AUTH_ALG_SAE)
+		return nrc_sme_sae_auth_timeout_s ? nrc_sme_sae_auth_timeout_s :
+		       CONFIG_SME_SAE_AUTH_TIMEOUT;
+#endif
+
+	return SME_AUTH_TIMEOUT;
+}
+
+
+/* NRC: the STA's SAE frames sent again (below, sme_nrc_sae_rt_arm()) */
+#if defined(CONFIG_SAE) && defined(CONFIG_NRC_SAE_RETRANS)
+static void sme_nrc_sae_rt_arm(struct wpa_supplicant *wpa_s,
+			       const struct wpa_driver_auth_params *params);
+static void sme_nrc_sae_rt_cancel(struct wpa_supplicant *wpa_s);
+#define SME_NRC_SAE_RT_ARM(wpa_s, params)	sme_nrc_sae_rt_arm(wpa_s, params)
+#define SME_NRC_SAE_RT_CANCEL(wpa_s)		sme_nrc_sae_rt_cancel(wpa_s)
+#else
+#define SME_NRC_SAE_RT_ARM(wpa_s, params)	do { } while (0)
+#define SME_NRC_SAE_RT_CANCEL(wpa_s)		do { } while (0)
+#endif
+
+#if defined(INCLUDE_AUTH_CONTROL_PS) && defined(INCLUDE_AUTH_CONTROL_DEFER)
+/*
+ * NRC: the distributed auth control delay as an eloop timer. The LMAC held
+ * the first Authentication frame in its sender's task, this one, for the
+ * whole delay (lmac_add_task_delay(), up to ~135 s): a relay's hostapd (the
+ * same task) and its subtree's SAE, EAPOL and rekeys would stop with it, so
+ * a STA next to a SoftAP got no delay at all (umac_scan.c) and a relay's
+ * rejoin went with no spread. The frame now waits here, the
+ * task runs on, and the LMAC holds nothing (the precomputed delay is taken:
+ * wpas_nrc_auth_control_defer()). Only the attempt's first frame: an SAE
+ * confirm or commit again goes at once.
+ */
+u32 wpas_nrc_auth_control_defer(struct wpa_supplicant *wpa_s); /* ctrl_iface_freeRTOS.c */
+#include "system_common.h"	/* system_printf() */
+
+struct sme_nrc_auth_defer {
+	struct wpa_driver_auth_params params;
+	u8 bssid[ETH_ALEN];
+	u8 auth_data[];
+};
+
+static void sme_nrc_auth_defer_cancel(struct wpa_supplicant *wpa_s);
+
+static void sme_nrc_auth_deferred(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+	struct sme_nrc_auth_defer *d = wpa_s->sme.nrc_auth_defer;
+
+	if (!d)
+		return;
+	wpa_s->sme.nrc_auth_defer = NULL;
+	/* what it waited for is still on: a disconnect, an abort or a new
+	 * attempt meanwhile left this state or took another BSS */
+	if (wpa_s->wpa_state != WPA_AUTHENTICATING ||
+	    os_memcmp(wpa_s->pending_bssid, d->bssid, ETH_ALEN) != 0) {
+		os_free(d);
+		return;
+	}
+	wpa_printf(MSG_INFO, "NRC: auth control delay over, Authentication to " MACSTR,
+		   MAC2STR(d->bssid));
+	if (wpa_drv_authenticate(wpa_s, &d->params) < 0) {
+		wpa_msg(wpa_s, MSG_INFO, "SME: Authentication request to the "
+			"driver failed");
+		wpas_connection_failed(wpa_s, d->bssid);
+		wpa_supplicant_mark_disassoc(wpa_s);
+		wpas_connect_work_done(wpa_s);
+	} else {
+		SME_NRC_SAE_RT_ARM(wpa_s, &d->params);
+	}
+	os_free(d);
+}
+
+/* 0: the frame waits delay_ms (the auth timer is the caller's) */
+static int sme_nrc_auth_defer(struct wpa_supplicant *wpa_s,
+			      const struct wpa_driver_auth_params *params,
+			      u32 delay_ms)
+{
+	struct sme_nrc_auth_defer *d;
+
+	sme_nrc_auth_defer_cancel(wpa_s);
+	d = os_zalloc(sizeof(*d) + params->auth_data_len);
+	if (!d)
+		return -1;
+	/* the driver takes the BSSID, the frequency, the algorithm and the
+	 * elements only (wpa_driver_nrc_authenticate()) */
+	d->params.freq = params->freq;
+	d->params.auth_alg = params->auth_alg;
+	d->params.local_state_change = params->local_state_change;
+	os_memcpy(d->bssid, params->bssid, ETH_ALEN);
+	d->params.bssid = d->bssid;
+	if (params->auth_data && params->auth_data_len) {
+		os_memcpy(d->auth_data, params->auth_data, params->auth_data_len);
+		d->params.auth_data = d->auth_data;
+		d->params.auth_data_len = params->auth_data_len;
+	}
+	if (eloop_register_timeout(delay_ms / 1000, (delay_ms % 1000) * 1000,
+				   sme_nrc_auth_deferred, wpa_s, NULL) < 0) {
+		os_free(d);
+		return -1;
+	}
+	wpa_s->sme.nrc_auth_defer = d;
+	/* on the console whatever the build's wpa_printf() (compiled out with
+	 * CONFIG_NO_STDOUT_DEBUG): the line a field check looks for */
+	system_printf("NRC: Authentication to " MACSTR " in %u ms (auth control)\n",
+		      MAC2STR(d->bssid), (unsigned) delay_ms);
+	return 0;
+}
+
+static void sme_nrc_auth_defer_cancel(struct wpa_supplicant *wpa_s)
+{
+	if (!wpa_s->sme.nrc_auth_defer)
+		return;
+	eloop_cancel_timeout(sme_nrc_auth_deferred, wpa_s, NULL);
+	os_free(wpa_s->sme.nrc_auth_defer);
+	wpa_s->sme.nrc_auth_defer = NULL;
+}
+#endif /* INCLUDE_AUTH_CONTROL_PS && INCLUDE_AUTH_CONTROL_DEFER */
 
 
 #ifdef CONFIG_SAE
@@ -65,10 +342,40 @@ static int index_within_array(const int *array, int idx)
 }
 
 
+static int sme_sae_group_rejected(struct wpa_supplicant *wpa_s, int group)
+{
+	const int *rej = wpa_s->sme.sae_rejected_groups;
+
+	while (rej && *rej) {
+		if (*rej++ == group)
+			return 1;
+	}
+	return 0;
+}
+
+
+/*
+ * NRC: the rejected-groups list (the groups the AP answered with status 77)
+ * was cleared only for another ESS and select_network: after one status 77,
+ * real or forged (a Commit in our name with a group the AP does not support,
+ * from anyone), every Commit to that ESS carried the element and an AP that
+ * supports the group refused it with status 1 for as long as we ran.
+ * Clearing it never offers a weaker group: we start over from the first one.
+ */
+static void sme_clear_sae_rejected(struct wpa_supplicant *wpa_s,
+				   const char *why)
+{
+	if (!wpa_s->sme.sae_rejected_groups)
+		return;
+	wpa_msg(wpa_s, MSG_INFO, "SME: Clear SAE rejected groups (%s)", why);
+	wpa_s_clear_sae_rejected(wpa_s);
+}
+
+
 static int sme_set_sae_group(struct wpa_supplicant *wpa_s)
 {
 	int *groups = wpa_s->conf->sae_groups;
-	int default_groups[] = { 19, 20, 21, 0 };
+	int default_groups[] = DEFAULT_SAE_GROUPS;
 
 	if (!groups || groups[0] <= 0)
 		groups = default_groups;
@@ -81,7 +388,11 @@ static int sme_set_sae_group(struct wpa_supplicant *wpa_s)
 		int group = groups[wpa_s->sme.sae_group_index];
 		if (group <= 0)
 			break;
-		if (sae_set_group(&wpa_s->sme.sae, group) == 0) {
+		/* NRC: from hostap 2.11, skip a group the AP rejected: it went
+		 * into our Commit's Rejected Groups element as well, and the
+		 * AP answered that contradiction with status 1. */
+		if (!sme_sae_group_rejected(wpa_s, group) &&
+		    sae_set_group(&wpa_s->sme.sae, group) == 0) {
 			wpa_dbg(wpa_s, MSG_DEBUG, "SME: Selected SAE group %d",
 				wpa_s->sme.sae.group);
 			return 0;
@@ -144,8 +455,22 @@ static struct wpabuf * sme_auth_build_sae_commit(struct wpa_supplicant *wpa_s,
 		goto reuse_data;
 	}
 	if (sme_set_sae_group(wpa_s) < 0) {
-		wpa_printf(MSG_DEBUG, "SAE: Failed to select group");
-		return NULL;
+		if (!wpa_s->sme.sae_rejected_groups) {
+			wpa_printf(MSG_DEBUG, "SAE: Failed to select group");
+			return NULL;
+		}
+		/* NRC: every enabled group is on the list (kept from an
+		 * attempt that did not fail in sme_event_auth(), or
+		 * sae_groups changed since). Without a group no Commit goes
+		 * out and nothing would clear the list: wpa_supplicant 2.11
+		 * locks a one-group STA (ours: DEFAULT_SAE_GROUPS) out here.
+		 * No weaker group is left to be pushed to: start over. */
+		sme_clear_sae_rejected(wpa_s, "every group rejected");
+		wpa_s->sme.sae_group_index = 0;
+		if (sme_set_sae_group(wpa_s) < 0) {
+			wpa_printf(MSG_DEBUG, "SAE: Failed to select group");
+			return NULL;
+		}
 	}
 
 	bss = wpa_bss_get_bssid_latest(wpa_s, bssid);
@@ -269,6 +594,157 @@ static struct wpabuf * sme_auth_build_sae_confirm(struct wpa_supplicant *wpa_s,
 
 #endif /* CONFIG_SAE */
 
+#if defined(CONFIG_SAE) && defined(CONFIG_NRC_SAE_RETRANS)
+/*
+ * NRC: the STA's SAE frames again while the AP's answer is out, within the
+ * SAE timeout (sme_auth_timeout(), 8 s). wpa_supplicant's SME sends each
+ * commit and confirm once (the retransmissions of IEEE 802.11-2020
+ * 12.4.8.6.3, dot11RSNASAERetransPeriod, are hostapd's for the side that
+ * runs the protocol instance - mesh) and on a lost answer waits the whole
+ * timeout, then scans and starts over: two SAE attempts in a 40 s join on a
+ * lossy link (a relay's rejoin: half of the root's commit answers and none
+ * of its confirm answers reached it).
+ *  - commit: the same frame (the same scalar and element; the AP answers a
+ *    commit it holds again without the ECC work, ieee802_11.c
+ *    auth_sae_resend_same_commit()) 2 and 4 s after it went out;
+ *  - confirm: a new one with send-confirm one higher (sae_write_confirm();
+ *    an Accepted AP answers it with its confirm again,
+ *    ieee802_11.c sae_sm_step() -> the confirm resend) 1, 2 and 4 s after.
+ * Each ends at the first SAE frame from the AP (sme_event_auth()), a state
+ * other than Authenticating, another BSS, or its schedule's end. Run time:
+ * nrc_sme_set_sae_retrans() (nrc_wifi_set_sae_retransmit()), each kind on its
+ * own. The confirm's needs an AP that answers it in Accepted (sae.c
+ * sae_peer_scalar(), CONFIG_NRC_SAE_FIX): an older one fails it (status 1) or
+ * reads a NULL scalar - a node for a tree whose root is not updated yet turns
+ * it off at run time (nrc_wifi_set_sae_retransmit(true, false)).
+ */
+#include "system_common.h"	/* system_printf() */
+struct sme_nrc_sae_rt {
+	struct wpa_supplicant *wpa_s;
+	u8 kind;		/* 1 commit, 2 confirm */
+	u8 n;			/* sent again so far */
+	u8 bssid[ETH_ALEN];
+	int freq;
+	struct wpabuf *commit;	/* the commit's auth data, sent again as it was */
+};
+/* on the heap while armed (sme.c is in no RAM of its own, but the image's
+ * RAM has ~160 B left on a 200-station root and these are linked there) */
+static struct sme_nrc_sae_rt *s_nrc_sae_rt;
+/* bit 0: the commit's, bit 1: the confirm's (kind 1, 2). Off by default
+ * (v1.3): Smart Connection turns both on while it runs unless the
+ * application chose (api_wifi.c nrc_wifi_set_sae_retransmit()) */
+static u8 nrc_sae_retrans_on;
+
+void nrc_sme_set_sae_retrans(int commit, int confirm)
+{
+	nrc_sae_retrans_on = (commit ? 1 : 0) | (confirm ? 2 : 0);
+}
+
+static void sme_nrc_sae_rt_timer(void *eloop_ctx, void *timeout_ctx);
+
+static void sme_nrc_sae_rt_cancel(struct wpa_supplicant *wpa_s)
+{
+	if (!s_nrc_sae_rt || s_nrc_sae_rt->wpa_s != wpa_s)
+		return;
+	eloop_cancel_timeout(sme_nrc_sae_rt_timer, wpa_s, NULL);
+	wpabuf_free(s_nrc_sae_rt->commit);
+	os_free(s_nrc_sae_rt);
+	s_nrc_sae_rt = NULL;
+}
+
+/* ms from the frame before to the next one: commit 2, 4 s; confirm 1, 2,
+ * 4 s after the first (0: no more) */
+static unsigned int sme_nrc_sae_rt_next_ms(u8 kind, u8 n)
+{
+	static const u16 commit_ms[] = { 2000, 2000 };
+	static const u16 confirm_ms[] = { 1000, 1000, 2000 };
+
+	if (kind == 1)
+		return n < ARRAY_SIZE(commit_ms) ? commit_ms[n] : 0;
+	return n < ARRAY_SIZE(confirm_ms) ? confirm_ms[n] : 0;
+}
+
+/* an SAE frame went out (the first of its kind): its resends armed */
+static void sme_nrc_sae_rt_arm(struct wpa_supplicant *wpa_s,
+			       const struct wpa_driver_auth_params *params)
+{
+	u8 kind;
+
+	sme_nrc_sae_rt_cancel(wpa_s);
+	if (params->auth_alg != WPA_AUTH_ALG_SAE || !params->bssid)
+		return;
+	kind = wpa_s->sme.sae.state == SAE_COMMITTED ? 1 :
+	       wpa_s->sme.sae.state == SAE_CONFIRMED ? 2 : 0;
+	if (!(nrc_sae_retrans_on & kind) || s_nrc_sae_rt)	/* one STA at a time */
+		return;
+	s_nrc_sae_rt = os_zalloc(sizeof(*s_nrc_sae_rt));
+	if (!s_nrc_sae_rt)
+		return;
+	if (kind == 1) {
+		s_nrc_sae_rt->commit = wpabuf_alloc_copy(params->auth_data,
+							 params->auth_data_len);
+		if (!s_nrc_sae_rt->commit) {
+			os_free(s_nrc_sae_rt);
+			s_nrc_sae_rt = NULL;
+			return;
+		}
+	}
+	s_nrc_sae_rt->wpa_s = wpa_s;
+	s_nrc_sae_rt->kind = kind;
+	s_nrc_sae_rt->freq = params->freq;
+	os_memcpy(s_nrc_sae_rt->bssid, params->bssid, ETH_ALEN);
+	eloop_register_timeout(0, sme_nrc_sae_rt_next_ms(kind, 0) * 1000,
+			       sme_nrc_sae_rt_timer, wpa_s, NULL);
+}
+
+static void sme_nrc_sae_rt_timer(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_supplicant *wpa_s = eloop_ctx;
+	struct wpa_driver_auth_params params;
+	struct wpabuf *confirm = NULL;
+	unsigned int next;
+
+	if (!s_nrc_sae_rt || s_nrc_sae_rt->wpa_s != wpa_s || wpa_s->wpa_state != WPA_AUTHENTICATING ||
+	    os_memcmp(wpa_s->pending_bssid, s_nrc_sae_rt->bssid, ETH_ALEN) != 0 ||
+	    wpa_s->sme.sae.state != (s_nrc_sae_rt->kind == 1 ? SAE_COMMITTED : SAE_CONFIRMED)) {
+		sme_nrc_sae_rt_cancel(wpa_s);
+		return;
+	}
+	os_memset(&params, 0, sizeof(params));
+	params.freq = s_nrc_sae_rt->freq;
+	params.bssid = s_nrc_sae_rt->bssid;
+	params.auth_alg = WPA_AUTH_ALG_SAE;
+	if (s_nrc_sae_rt->kind == 1) {
+		params.auth_data = wpabuf_head(s_nrc_sae_rt->commit);
+		params.auth_data_len = wpabuf_len(s_nrc_sae_rt->commit);
+	} else {
+		confirm = sme_auth_build_sae_confirm(wpa_s, 0);
+		if (!confirm) {
+			sme_nrc_sae_rt_cancel(wpa_s);
+			return;
+		}
+		params.auth_data = wpabuf_head(confirm);
+		params.auth_data_len = wpabuf_len(confirm);
+	}
+	s_nrc_sae_rt->n++;
+	system_printf("NRC: SAE %s again to " MACSTR " (%u)\n",
+		      s_nrc_sae_rt->kind == 1 ? "commit" : "confirm",
+		      MAC2STR(s_nrc_sae_rt->bssid), s_nrc_sae_rt->n);
+	if (wpa_drv_authenticate(wpa_s, &params) < 0) {
+		wpabuf_free(confirm);
+		sme_nrc_sae_rt_cancel(wpa_s);
+		return;
+	}
+	wpabuf_free(confirm);
+	next = sme_nrc_sae_rt_next_ms(s_nrc_sae_rt->kind, s_nrc_sae_rt->n);
+	if (next)
+		eloop_register_timeout(next / 1000, (next % 1000) * 1000,
+				       sme_nrc_sae_rt_timer, wpa_s, NULL);
+	else
+		sme_nrc_sae_rt_cancel(wpa_s);
+}
+#endif /* CONFIG_SAE && CONFIG_NRC_SAE_RETRANS */
+
 
 /**
  * sme_auth_handle_rrm - Handle RRM aspects of current authentication attempt
@@ -363,6 +839,7 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 		return;
 	}
 
+	sme_cancel_assoc_comeback(wpa_s);
 	skip_auth = wpa_s->conf->reassoc_same_bss_optim &&
 		wpa_s->reassoc_same_bss;
 	wpa_s->current_bss = bss;
@@ -784,11 +1261,19 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 	}
 
 	if (!skip_auth && params.auth_alg == WPA_AUTH_ALG_SAE) {
+		int reuse = start == 2;
+
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+		/* Retry after auth timeout: resend the commit the AP may hold. */
+		if (start == 1 && wpa_s->sme.sae.tmp &&
+		    wpa_s->sme.sae_reuse_ssid == ssid)
+			reuse = 1;
+#endif
 		wpa_msg(wpa_s, MSG_INFO, "SME: send auth-%s", start?"commit":"confirm");
 		if (start)
 			resp = sme_auth_build_sae_commit(wpa_s, ssid,
 							 bss->bssid, 0,
-							 start == 2, NULL,
+							 reuse, NULL,
 							 NULL);
 		else
 			resp = sme_auth_build_sae_confirm(wpa_s, 0);
@@ -796,6 +1281,10 @@ static void sme_send_authentication(struct wpa_supplicant *wpa_s,
 			wpas_connection_failed(wpa_s, bss->bssid);
 			return;
 		}
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+		/* Reuse until we send confirm. */
+		wpa_s->sme.sae_reuse_ssid = start ? ssid : NULL;
+#endif
 		params.auth_data = wpabuf_head(resp);
 		params.auth_data_len = wpabuf_len(resp);
 		wpa_s->sme.sae.state = start ? SAE_COMMITTED : SAE_CONFIRMED;
@@ -949,6 +1438,20 @@ no_fils:
 
 
 	wpa_s->sme.auth_alg = params.auth_alg;
+#if defined(INCLUDE_AUTH_CONTROL_PS) && defined(INCLUDE_AUTH_CONTROL_DEFER)
+	{
+		u32 delay_ms = wpas_nrc_auth_control_defer(wpa_s);
+
+		/* the auth timeout counts from the frame, as before */
+		if (delay_ms && sme_nrc_auth_defer(wpa_s, &params, delay_ms) == 0) {
+			delay_ms += sme_auth_timeout(wpa_s) * 1000;
+			eloop_register_timeout(delay_ms / 1000, (delay_ms % 1000) * 1000,
+					       sme_auth_timer, wpa_s, NULL);
+			wpabuf_free(resp);
+			return;
+		}
+	}
+#endif /* INCLUDE_AUTH_CONTROL_PS && INCLUDE_AUTH_CONTROL_DEFER */
 	if (wpa_drv_authenticate(wpa_s, &params) < 0) {
 		wpa_msg(wpa_s, MSG_INFO, "SME: Authentication request to the "
 			"driver failed");
@@ -959,8 +1462,9 @@ no_fils:
 		return;
 	}
 
-	eloop_register_timeout(SME_AUTH_TIMEOUT, 0, sme_auth_timer, wpa_s,
+	eloop_register_timeout(sme_auth_timeout(wpa_s), 0, sme_auth_timer, wpa_s,
 			       NULL);
+	SME_NRC_SAE_RT_ARM(wpa_s, &params);
 
 	/*
 	 * Association will be started based on the authentication event from
@@ -1249,7 +1753,7 @@ void sme_external_auth_trigger(struct wpa_supplicant *wpa_s,
 static int sme_sae_is_group_enabled(struct wpa_supplicant *wpa_s, int group)
 {
 	int *groups = wpa_s->conf->sae_groups;
-	int default_groups[] = { 19, 20, 21, 0 };
+	int default_groups[] = DEFAULT_SAE_GROUPS;
 	int i;
 
 	if (!groups)
@@ -1292,6 +1796,35 @@ static int sme_check_sae_rejected_groups(struct wpa_supplicant *wpa_s,
 }
 
 
+/*
+ * NRC: a status 77 names the group it refuses in its Finite Cyclic Group
+ * field (hostapd copies it from the Commit it answers). One for another group
+ * than the one we offered answers a Commit someone else sent in our name, and
+ * taking it put our group on the rejected list (see sme_clear_sae_rejected()).
+ * Drop it as if it never came: the caller checks this before it cancels the
+ * auth timer and the SAE resends, so our attempt goes on. A 77 without the
+ * field is taken as before.
+ */
+static int sme_sae_77_other_group(struct wpa_supplicant *wpa_s,
+				  u16 auth_transaction, u16 status_code,
+				  const u8 *data, size_t len)
+{
+	u16 group;
+
+	if (auth_transaction != 1 ||
+	    status_code != WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED ||
+	    wpa_s->sme.sae.state != SAE_COMMITTED || !data || len < 2)
+		return 0;
+	group = WPA_GET_LE16(data);
+	if (group == wpa_s->sme.sae.group)
+		return 0;
+	wpa_msg(wpa_s, MSG_INFO,
+		"SME: Ignore SAE status 77 for group %u (offered %d)",
+		group, wpa_s->sme.sae.group);
+	return 1;
+}
+
+
 static int sme_sae_auth(struct wpa_supplicant *wpa_s, u16 auth_transaction,
 			u16 status_code, const u8 *data, size_t len,
 			int external, const u8 *sa)
@@ -1305,7 +1838,7 @@ static int sme_sae_auth(struct wpa_supplicant *wpa_s, u16 auth_transaction,
 	    status_code == WLAN_STATUS_ANTI_CLOGGING_TOKEN_REQ &&
 	    wpa_s->sme.sae.state == SAE_COMMITTED &&
 	    (external || wpa_s->current_bss) && wpa_s->current_ssid) {
-		int default_groups[] = { 19, 20, 21, 0 };
+		int default_groups[] = DEFAULT_SAE_GROUPS;
 		u16 group;
 		const u8 *token_pos;
 		size_t token_len;
@@ -1486,6 +2019,8 @@ static int sme_sae_auth(struct wpa_supplicant *wpa_s, u16 auth_transaction,
 			return -1;
 		wpa_s->sme.sae.state = SAE_ACCEPTED;
 		sae_clear_temp_data(&wpa_s->sme.sae);
+		/* NRC: from hostap 2.11 */
+		sme_clear_sae_rejected(wpa_s, "SAE done");
 
 		if (external) {
 			/* Report success to driver */
@@ -1550,12 +2085,19 @@ void sme_external_auth_mgmt_rx(struct wpa_supplicant *wpa_s,
 	if (le_to_host16(header->u.auth.auth_alg) == WLAN_AUTH_SAE) {
 		int res;
 
+		if (sme_sae_77_other_group(
+			    wpa_s, le_to_host16(header->u.auth.auth_transaction),
+			    le_to_host16(header->u.auth.status_code),
+			    header->u.auth.variable, len - auth_length))
+			return;
 		res = sme_sae_auth(
 			wpa_s, le_to_host16(header->u.auth.auth_transaction),
 			le_to_host16(header->u.auth.status_code),
 			header->u.auth.variable,
 			len - auth_length, 1, header->sa);
 		if (res < 0) {
+			/* NRC: as in sme_event_auth() */
+			sme_clear_sae_rejected(wpa_s, "SAE failed");
 			/* Notify failure to the driver */
 			sme_send_external_auth_status(
 				wpa_s, WLAN_STATUS_UNSPECIFIED_FAILURE);
@@ -1602,7 +2144,17 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 	wpa_hexdump(MSG_MSGDUMP, "SME: Authentication response IEs",
 		    data->auth.ies, data->auth.ies_len);
 
+#ifdef CONFIG_SAE
+	/* NRC: before the timers below go: this frame is dropped */
+	if (data->auth.auth_type == WLAN_AUTH_SAE &&
+	    sme_sae_77_other_group(wpa_s, data->auth.auth_transaction,
+				   data->auth.status_code, data->auth.ies,
+				   data->auth.ies_len))
+		return;
+#endif /* CONFIG_SAE */
+
 	eloop_cancel_timeout(sme_auth_timer, wpa_s, NULL);
+	SME_NRC_SAE_RT_CANCEL(wpa_s);
 
 #ifdef CONFIG_SAE
 	if (data->auth.auth_type == WLAN_AUTH_SAE) {
@@ -1611,6 +2163,17 @@ void sme_event_auth(struct wpa_supplicant *wpa_s, union wpa_event_data *data)
 				   data->auth.status_code, data->auth.ies,
 				   data->auth.ies_len, 0, data->auth.peer);
 		if (res < 0) {
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+			wpa_s->sme.sae_reuse_ssid = NULL;
+#endif
+			/* NRC: the next attempt starts from the first group
+			 * with no Rejected Groups element. wpa_supplicant
+			 * 2.11 waits until the network got temporarily
+			 * disabled (four failures in a row). A group left to
+			 * try after a 77 is tried within this attempt (no
+			 * failure here). The commit is not reused (above): it
+			 * carries the old element. */
+			sme_clear_sae_rejected(wpa_s, "SAE failed");
 			wpas_connection_failed(wpa_s, wpa_s->pending_bssid);
 			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
 
@@ -1796,6 +2359,9 @@ void sme_associate(struct wpa_supplicant *wpa_s, enum wpas_mode mode,
 	struct ieee80211_s1g_capabilities s1gcaps_mask;
 #endif /* CONFIG_VHT_OVERRIDES */
 	os_memset(&params, 0, sizeof(params));
+#ifdef CONFIG_NRC_PMF_FIX /* NRC: PMF comeback */
+	wpa_s->sme.assoc_auth_type = auth_type;	/* for an association comeback */
+#endif /* CONFIG_NRC_PMF_FIX */
 
 #ifdef CONFIG_FILS
 	if (auth_type == WLAN_AUTH_FILS_SK ||
@@ -2288,6 +2854,7 @@ void sme_event_assoc_reject(struct wpa_supplicant *wpa_s,
 					       WLAN_REASON_DEAUTH_LEAVING);
 			wpas_connect_work_done(wpa_s);
 			wpa_supplicant_mark_disassoc(wpa_s);
+			sme_set_assoc_reject_retry(wpa_s);
 			wpa_supplicant_connect(wpa_s, bss, ssid);
 			return;
 		}
@@ -2316,6 +2883,7 @@ void sme_event_assoc_reject(struct wpa_supplicant *wpa_s,
 				"DPP: Try network introduction again");
 			wpas_connect_work_done(wpa_s);
 			wpa_supplicant_mark_disassoc(wpa_s);
+			sme_set_assoc_reject_retry(wpa_s);
 			wpa_supplicant_connect(wpa_s, bss, ssid);
 			return;
 		}
@@ -2393,10 +2961,17 @@ static void sme_assoc_timer(void *eloop_ctx, void *timeout_ctx)
 void sme_state_changed(struct wpa_supplicant *wpa_s)
 {
 	/* Make sure timers are cleaned up appropriately. */
-	if (wpa_s->wpa_state != WPA_ASSOCIATING)
+	if (wpa_s->wpa_state != WPA_ASSOCIATING) {
 		eloop_cancel_timeout(sme_assoc_timer, wpa_s, NULL);
-	if (wpa_s->wpa_state != WPA_AUTHENTICATING)
+		sme_cancel_assoc_comeback(wpa_s);
+	}
+	if (wpa_s->wpa_state != WPA_AUTHENTICATING) {
 		eloop_cancel_timeout(sme_auth_timer, wpa_s, NULL);
+#if defined(INCLUDE_AUTH_CONTROL_PS) && defined(INCLUDE_AUTH_CONTROL_DEFER)
+		sme_nrc_auth_defer_cancel(wpa_s);
+#endif
+		SME_NRC_SAE_RT_CANCEL(wpa_s);
+	}
 }
 
 
@@ -2417,13 +2992,14 @@ void sme_disassoc_while_authenticating(struct wpa_supplicant *wpa_s,
 	 * Re-arm authentication timer in case auth fails for whatever reason.
 	 */
 	eloop_cancel_timeout(sme_auth_timer, wpa_s, NULL);
-	eloop_register_timeout(SME_AUTH_TIMEOUT, 0, sme_auth_timer, wpa_s,
+	eloop_register_timeout(sme_auth_timeout(wpa_s), 0, sme_auth_timer, wpa_s,
 			       NULL);
 }
 
 
 void sme_clear_on_disassoc(struct wpa_supplicant *wpa_s)
 {
+	sme_cancel_assoc_comeback(wpa_s);
 	wpa_s->sme.prev_bssid_set = 0;
 #ifdef CONFIG_SAE
 	wpabuf_free(wpa_s->sme.sae_token);
@@ -2449,6 +3025,10 @@ void sme_deinit(struct wpa_supplicant *wpa_s)
 	eloop_cancel_timeout(sme_assoc_timer, wpa_s, NULL);
 	eloop_cancel_timeout(sme_auth_timer, wpa_s, NULL);
 	eloop_cancel_timeout(sme_obss_scan_timeout, wpa_s, NULL);
+#if defined(INCLUDE_AUTH_CONTROL_PS) && defined(INCLUDE_AUTH_CONTROL_DEFER)
+	sme_nrc_auth_defer_cancel(wpa_s);
+#endif
+	SME_NRC_SAE_RT_CANCEL(wpa_s);
 }
 
 

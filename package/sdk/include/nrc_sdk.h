@@ -60,6 +60,7 @@
 #include "lmac_rate_control.h"
 
 #include "api_wifi.h"
+#include "api_smart_conn.h"
 #include "api_system.h"
 #include "api_uart.h"
 #include "api_gpio.h"
@@ -85,7 +86,13 @@
 #define nrc_mem_malloc	pvPortMalloc
 #define nrc_mem_free	vPortFree
 
-#define nrc_usr_print	hal_uart_printf
+#if defined(CONFIG_APP_LOG_ONLY)
+#define nrc_usr_print(fmt, ...)		hal_user_printf(fmt, ##__VA_ARGS__)
+#define nrc_usr_vprint(fmt, ap)		hal_user_vprintf(fmt, ap)
+#else
+#define nrc_usr_print(fmt, ...)		hal_log_printf(SDK_LOG_INFO, fmt, ##__VA_ARGS__)
+#define nrc_usr_vprint(fmt, ap)		hal_log_vprintf(SDK_LOG_INFO, fmt, ap)
+#endif
 
 /* delay in millisecond */
 #define _delay_ms(x)   vTaskDelay(pdMS_TO_TICKS(x))

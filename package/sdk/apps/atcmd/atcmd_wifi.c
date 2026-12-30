@@ -36,8 +36,10 @@ extern int _atcmd_basic_timeout_get (int argc, char *argv[]);
 extern int _atcmd_basic_timeout_set (int argc, char *argv[]);
 
 static void _atcmd_wifi_connect_update_ap_info (void);
+#if defined(SUPPORT_LWIP)
 static int _atcmd_wifi_dhcp_run (int argc, char *argv[]);
 static void _atcmd_wifi_dhcp_task_resume (void);
+#endif
 
 /**********************************************************************************************/
 
@@ -269,7 +271,9 @@ static void _atcmd_wifi_event_connect_success (int vif_id, void *data, int len)
 					connect->bssid, connect->ssid, connect->security);
 		}
 
+#if defined(SUPPORT_LWIP)
 		_atcmd_wifi_dhcp_task_resume();
+#endif
 	}
 }
 
@@ -377,12 +381,14 @@ static void _atcmd_wifi_event_sta_disconnect (int vif_id, void *data, int len)
 			return;
 		}
 
+#if defined(SUPPORT_LWIP)
 		if (wifi_api_get_sta_ip4_address(macaddr, str_ip4addr) == 0)
 		{
 			_atcmd_info("[%d] sta_disconnect: %s %s", vif_id, str_macaddr, str_ip4addr);
 			ATCMD_MSG_WEVENT("\"STA_DISCONNECT\",\"%s\",\"%s\"", str_macaddr, str_ip4addr);
 		}
 		else
+#endif
 		{		
 			_atcmd_info("[%d] sta_disconnect: %s", vif_id, str_macaddr);
 			ATCMD_MSG_WEVENT("\"STA_DISCONNECT\",\"%s\"", str_macaddr);
@@ -547,7 +553,13 @@ static int _atcmd_wifi_country_set (int argc, char *argv[])
 			int i;
 
 			for (len = i = 0 ; len < sizeof(buf) && g_wifi_country_list[i].cc_index < COUNTRY_CODE_MAX ; i++)
+			{
+				/* only the codes SET can apply (T2 is a deprecated slot the API does not know) */
+				if (nrc_wifi_country_from_string(g_wifi_country_list[i].alpha2_cc) == WIFI_CC_UNKNOWN)
+					continue;
+
 				len += snprintf(buf + len, sizeof(buf) - len, "%s|", g_wifi_country_list[i].alpha2_cc);
+			}
 
 			buf[--len] = '\0';
 
@@ -564,7 +576,8 @@ static int _atcmd_wifi_country_set (int argc, char *argv[])
 			if (!atcmd_param_to_str(param_country, country, sizeof(country)))
 				return ATCMD_ERROR_FAIL;
 
-			if (!wifi_api_valid_country(country))
+			/* only the codes the API can apply (T2 is a deprecated slot it does not know) */
+			if (!wifi_api_valid_country(country) || nrc_wifi_country_from_string(country) == WIFI_CC_UNKNOWN)
 				return ATCMD_ERROR_INVAL;
 
 			if (strcmp(country, "KR") == 0)
@@ -1057,6 +1070,404 @@ static atcmd_info_t g_atcmd_wifi_mcs =
 
 /**********************************************************************************************/
 
+/*
+ * AT+WBCMCMCS?: +WBCMCMCS:<mcs>,<3addr skipped> - the SoftAP's group MCS
+ * (-1: the robust default) and nrc_wifi_get_bcmc_3addr_skipped(), always 0:
+ * the 3-address copy is no longer left out (field kept for the format).
+ */
+static int _atcmd_wifi_bcmc_mcs_get (int argc, char *argv[])
+{
+	int8_t mcs = -1;
+
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+
+	nrc_wifi_get_bcmc_mcs(&mcs);
+	ATCMD_MSG_INFO("WBCMCMCS", "%d,%u", mcs, (unsigned)nrc_wifi_get_bcmc_3addr_skipped());
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WBCMCMCS=<mcs>: the MCS of the SoftAP's group data frames - 0..7 at the
+ * operating bandwidth, 10 at 1 MHz, -1 the robust default (MCS 10; a frame
+ * too long for its MCS goes at the lowest MCS of the narrowest bandwidth it
+ * fits). Modem-global, not saved.
+ */
+static int _atcmd_wifi_bcmc_mcs_set (int argc, char *argv[])
+{
+	int8_t mcs;
+
+	switch (argc)
+	{
+		case 0:
+			ATCMD_MSG_HELP("AT+WBCMCMCS={-1|0..7|10}");
+			return ATCMD_SUCCESS;
+
+		case 1:
+			if (atcmd_param_to_int8(argv[0], &mcs) != 0 ||
+			    !(mcs == -1 || (mcs >= 0 && mcs <= 7) || mcs == 10))
+				return ATCMD_ERROR_INVAL;
+			if (nrc_wifi_set_bcmc_mcs(mcs) != WIFI_SUCCESS)
+				return ATCMD_ERROR_FAIL;
+			return ATCMD_SUCCESS;
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+}
+
+static atcmd_info_t g_atcmd_wifi_bcmc_mcs =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "BCMCMCS",
+	.id = ATCMD_WIFI_BCMC_MCS,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_bcmc_mcs_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_bcmc_mcs_set,
+};
+
+/**********************************************************************************************/
+
+/*
+ * AT+WBCMCBUF?: +WBCMCBUF:<0|1> - whether the SoftAP holds its group data
+ * frames for the DTIM beacon (1, the driver's default) or sends them at once.
+ */
+static int _atcmd_wifi_bcmc_buf_get (int argc, char *argv[])
+{
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+
+	ATCMD_MSG_INFO("WBCMCBUF", "%d", nrc_wifi_get_bcmc_buffering() ? 1 : 0);
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WBCMCBUF=<0|1>: the SoftAP's DTIM buffering of group data frames
+ * (nrc_wifi_set_bcmc_buffering()). Modem-global, not saved.
+ */
+static int _atcmd_wifi_bcmc_buf_set (int argc, char *argv[])
+{
+	int8_t on;
+
+	switch (argc)
+	{
+		case 0:
+			ATCMD_MSG_HELP("AT+WBCMCBUF={0|1}");
+			return ATCMD_SUCCESS;
+
+		case 1:
+			if (atcmd_param_to_int8(argv[0], &on) != 0 || (on != 0 && on != 1))
+				return ATCMD_ERROR_INVAL;
+			nrc_wifi_set_bcmc_buffering(on == 1);
+			return ATCMD_SUCCESS;
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+}
+
+static atcmd_info_t g_atcmd_wifi_bcmc_buf =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "BCMCBUF",
+	.id = ATCMD_WIFI_BCMC_BUF,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_bcmc_buf_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_bcmc_buf_set,
+};
+
+/**********************************************************************************************/
+
+/*
+ * AT+WSCANSPREAD?: +WSCANSPREAD:<on>,<n>,<boot_s>,<rejoin_s>,<tries_ie> - the
+ * active-scan spread settings (nrc_wifi_scan_get_spread()).
+ */
+static int _atcmd_wifi_scan_spread_get (int argc, char *argv[])
+{
+	nrc_scan_spread_t s;
+
+	if (argc != 0 || nrc_wifi_scan_get_spread(&s) != WIFI_SUCCESS)
+		return ATCMD_ERROR_INVAL;
+
+	ATCMD_MSG_INFO("WSCANSPREAD", "%d,%u,%u,%u,%d", s.on ? 1 : 0, s.n, s.d_boot_s,
+					s.d_rejoin_s, s.tries_ie ? 1 : 0);
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WSCANSPREAD=<on>[,<n>[,<boot_s>,<rejoin_s>[,<tries_ie>]]]: the
+ * active-scan spread settings (nrc_wifi_scan_set_spread()); what is left out
+ * stays. Not saved. A WSIO node sets them at its start and n again at a
+ * change of N (nrc_wsio_tree_node_tick()).
+ */
+static int _atcmd_wifi_scan_spread_set (int argc, char *argv[])
+{
+	nrc_scan_spread_t s;
+	int8_t on, ie = -1;
+
+	if (argc == 0)
+	{
+		ATCMD_MSG_HELP("AT+WSCANSPREAD={0|1}[,<n>[,<boot_s 0..%u>,<rejoin_s 0..%u>[,<tries_ie 0|1>]]]",
+						NRC_SCAN_SPREAD_D_BOOT_MAX_S, NRC_SCAN_SPREAD_D_REJOIN_MAX_S);
+		return ATCMD_SUCCESS;
+	}
+	if (argc > 5 || argc == 3 || nrc_wifi_scan_get_spread(&s) != WIFI_SUCCESS ||
+			atcmd_param_to_int8(argv[0], &on) != 0 || (on != 0 && on != 1) ||
+			(argc >= 2 && atcmd_param_to_uint16(argv[1], &s.n) != 0) ||
+			(argc >= 4 && (atcmd_param_to_uint16(argv[2], &s.d_boot_s) != 0 ||
+						   atcmd_param_to_uint16(argv[3], &s.d_rejoin_s) != 0)) ||
+			(argc == 5 && (atcmd_param_to_int8(argv[4], &ie) != 0 || (ie != 0 && ie != 1))))
+		return ATCMD_ERROR_INVAL;
+	s.on = on == 1;
+	if (ie >= 0)
+		s.tries_ie = ie == 1;
+
+	switch (nrc_wifi_scan_set_spread(&s))
+	{
+		case WIFI_SUCCESS:
+			return ATCMD_SUCCESS;
+		case WIFI_INVALID:
+			return ATCMD_ERROR_INVAL;
+		default:
+			return ATCMD_ERROR_FAIL;
+	}
+}
+
+static atcmd_info_t g_atcmd_wifi_scan_spread =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "SCANSPREAD",
+	.id = ATCMD_WIFI_SCAN_SPREAD,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_scan_spread_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_scan_spread_set,
+};
+
+/**********************************************************************************************/
+
+/*
+ * AT+WPRESP?: +WPRESP:<mode>,<k>,<n>,<growth>,<t_full>,<rate_cap>,<ssid_filter> -
+ * the SoftAP's probe response policy (nrc_wifi_softap_get_presp_policy()).
+ */
+static int _atcmd_wifi_presp_get (int argc, char *argv[])
+{
+	nrc_presp_policy_t p;
+
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+	if (nrc_wifi_softap_get_presp_policy(vif_id_ap, &p) != WIFI_SUCCESS)
+		return ATCMD_ERROR_FAIL;
+
+	ATCMD_MSG_INFO("WPRESP", "%u,%u,%u,%u,%u,%u,%u", p.mode, p.k, p.n, p.growth, p.t_full,
+					p.rate_cap, p.ssid_filter);
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WPRESP=<mode>[,<k>,<n>]: the SoftAP's probe response policy - mode 0
+ * legacy (the default), 1 always, 2 prob (p = min(1, k/n x growth^tries));
+ * k and n for prob, the rest as it was (nrc_wifi_softap_set_presp_policy()).
+ * Not saved. A WSIO relay sets its own at a spread or N change
+ * (nrc_wsio_tree_node_tick()).
+ */
+static int _atcmd_wifi_presp_set (int argc, char *argv[])
+{
+	nrc_presp_policy_t p;
+	uint8_t mode;
+
+	if (argc == 0)
+	{
+		ATCMD_MSG_HELP("AT+WPRESP=<mode 0:legacy|1:always|2:prob>[,<k>,<n>]");
+		return ATCMD_SUCCESS;
+	}
+	if ((argc != 1 && argc != 3) ||
+			nrc_wifi_softap_get_presp_policy(vif_id_ap, &p) != WIFI_SUCCESS ||
+			atcmd_param_to_uint8(argv[0], &mode) != 0 || mode > NRC_PRESP_MODE_PROB ||
+			(argc == 3 && (atcmd_param_to_uint8(argv[1], &p.k) != 0 ||
+						   atcmd_param_to_uint16(argv[2], &p.n) != 0)))
+		return ATCMD_ERROR_INVAL;
+	p.mode = mode;
+
+	return nrc_wifi_softap_set_presp_policy(vif_id_ap, &p) == WIFI_SUCCESS ?
+			ATCMD_SUCCESS : ATCMD_ERROR_INVAL;
+}
+
+static atcmd_info_t g_atcmd_wifi_presp =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "PRESP",
+	.id = ATCMD_WIFI_PRESP,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_presp_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_presp_set,
+};
+
+/**********************************************************************************************/
+
+/*
+ * AT+WAUTHCTRL?: +WAUTHCTRL:<on>,<slot>,<ti_min>,<ti_max>,<scale> - the
+ * distributed auth control the SoftAP advertises (its own setting; a
+ * station's own, heard from its AP, is not shown)
+ */
+static int _atcmd_wifi_auth_ctrl_get (int argc, char *argv[])
+{
+	uint8_t on = 0, slot = 0, ti_min = 0, ti_max = 0, scale = 0;
+
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+
+	if (nrc_wifi_get_enable_auth_control(vif_id_ap, &on) == WIFI_SUCCESS && on)
+	{
+		nrc_wifi_get_auth_control_param(&slot, &ti_min, &ti_max);
+		nrc_wifi_get_auth_control_scale(&scale);
+	}
+	ATCMD_MSG_INFO("WAUTHCTRL", "%u,%u,%u,%u,%u", on, slot, ti_min, ti_max, scale);
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WAUTHCTRL=<slot>,<ti_min>,<ti_max>[,<scale>]: the SoftAP's distributed
+ * auth control - on, slot TU, the interval in beacon intervals (x scale, 1
+ * or 10); AT+WAUTHCTRL=0: off. Not saved: a SoftAP (re)start applies the
+ * build's (SOFTAP_AUTH_CONTROL_*).
+ */
+static int _atcmd_wifi_auth_ctrl_set (int argc, char *argv[])
+{
+	uint8_t slot, ti_min, ti_max, scale = 1;
+
+	if (argc == 0)
+	{
+		ATCMD_MSG_HELP("AT+WAUTHCTRL=<slot TU>,<ti_min>,<ti_max>[,<scale 1|10>] (0: off)");
+		return ATCMD_SUCCESS;
+	}
+	if (argc == 1 && strcmp(argv[0], "0") == 0)
+		return nrc_wifi_set_enable_auth_control(vif_id_ap, false) == WIFI_SUCCESS ?
+				ATCMD_SUCCESS : ATCMD_ERROR_FAIL;
+	if ((argc != 3 && argc != 4) || atcmd_param_to_uint8(argv[0], &slot) != 0 ||
+			atcmd_param_to_uint8(argv[1], &ti_min) != 0 ||
+			atcmd_param_to_uint8(argv[2], &ti_max) != 0 ||
+			(argc == 4 && atcmd_param_to_uint8(argv[3], &scale) != 0) ||
+			!slot || slot > 127 || !ti_min || ti_min > 127 || ti_max < ti_min ||
+			(scale != 1 && scale != 10))
+		return ATCMD_ERROR_INVAL;
+
+	if (nrc_wifi_set_enable_auth_control(vif_id_ap, true) != WIFI_SUCCESS ||
+			nrc_wifi_set_auth_control_param(slot, ti_min, ti_max) != WIFI_SUCCESS ||
+			nrc_wifi_set_auth_control_scale(scale) != WIFI_SUCCESS)
+		return ATCMD_ERROR_FAIL;
+
+	return ATCMD_SUCCESS;
+}
+
+static atcmd_info_t g_atcmd_wifi_auth_ctrl =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "AUTHCTRL",
+	.id = ATCMD_WIFI_AUTH_CTRL,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_auth_ctrl_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_auth_ctrl_set,
+};
+
+/**********************************************************************************************/
+
+/*
+ * AT+WGRPREKEY?: +WGRPREKEY:<s> - the running SoftAP's group key (GTK) rekey
+ * period
+ */
+static int _atcmd_wifi_grp_rekey_get (int argc, char *argv[])
+{
+	uint32_t sec;
+
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+	if (!atcmd_wifi_softap_active())
+		return ATCMD_ERROR_NOTSUPP;
+	if (nrc_wifi_softap_get_group_rekey_period(vif_id_ap, &sec) != WIFI_SUCCESS)
+		return ATCMD_ERROR_FAIL;
+
+	ATCMD_MSG_INFO("WGRPREKEY", "%lu", (unsigned long)sec);
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WGRPREKEY=<s>: the running SoftAP's group key (GTK) rekey period - the
+ * next round s from now, then every s; s >= 60, 0: 86400. Not saved: a
+ * SoftAP (re)start has 86400.
+ */
+static int _atcmd_wifi_grp_rekey_set (int argc, char *argv[])
+{
+	uint32_t sec;
+
+	if (argc == 0)
+	{
+		ATCMD_MSG_HELP("AT+WGRPREKEY=<s, 60 or more; 0: 86400>");
+		return ATCMD_SUCCESS;
+	}
+	if (argc != 1 || atcmd_param_to_uint32(argv[0], &sec) != 0 || (sec && sec < 60))
+		return ATCMD_ERROR_INVAL;
+	if (!atcmd_wifi_softap_active())
+		return ATCMD_ERROR_NOTSUPP;
+
+	switch (nrc_wifi_softap_set_group_rekey_period(vif_id_ap, sec))
+	{
+		case WIFI_SUCCESS:
+			return ATCMD_SUCCESS;
+		case WIFI_INVALID:
+			return ATCMD_ERROR_INVAL;
+		default:
+			return ATCMD_ERROR_FAIL;
+	}
+}
+
+static atcmd_info_t g_atcmd_wifi_grp_rekey =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "GRPREKEY",
+	.id = ATCMD_WIFI_GRP_REKEY,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_grp_rekey_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_grp_rekey_set,
+};
+
+/**********************************************************************************************/
+
 static int _atcmd_wifi_duty_cycle_get (int argc, char *argv[])
 {
 	switch (argc)
@@ -1424,8 +1835,15 @@ static int _atcmd_wifi_tx_time_set (int argc, char *argv[])
 			if (atcmd_param_to_uint16(argv[0], &cs_time) != 0)
 				return ATCMD_ERROR_INVAL;
 
-			if (wifi_api_set_tx_time(cs_time, pause_time) != 0)
-				return ATCMD_ERROR_FAIL;
+			switch (wifi_api_set_tx_time(cs_time, pause_time))
+			{
+				case 0:
+					break;
+				case -EINVAL:	/* out of range */
+					return ATCMD_ERROR_INVAL;
+				default:
+					return ATCMD_ERROR_FAIL;
+			}
 
 			break;
 
@@ -1519,7 +1937,7 @@ static int _atcmd_wifi_beacon_interval_get (int argc, char *argv[])
 		{
 			uint16_t beacon_interval = 0;
 
-			if (wifi_api_get_beacon_interval(&beacon_interval) != 0)
+			if (wifi_api_get_beacon_interval(&beacon_interval, false) != 0)
 				return ATCMD_ERROR_FAIL;
 
 			_atcmd_info("beacon_interval_get: %uTU", beacon_interval);
@@ -1845,6 +2263,12 @@ static int __atcmd_wifi_scan_freq_set (atcmd_wifi_channels_t *channels)
 					channels->channel[i].s1g_freq, channels->channel[i].nons1g_freq); */
 
 			nons1g_freq[n_freq++] = channels->channel[i].nons1g_freq;
+
+			if (n_freq >= ATCMD_WIFI_SCAN_FREQ_LIST_MAX)
+			{
+				_atcmd_info("scan_freq_set: truncated to %d entries", ATCMD_WIFI_SCAN_FREQ_LIST_MAX);
+				break;
+			}
 		}
 	}
 
@@ -2423,8 +2847,10 @@ static int _atcmd_wifi_scan_background_set (int argc, char *argv[])
 				bgscan->short_interval = short_interval;
 				bgscan->long_interval = long_interval;
 				bgscan->signal_threshold = signal_threshold;
+				break;
 			}
-			break;
+
+			return ATCMD_ERROR_INVAL;
 		}
 
 		default:
@@ -2762,7 +3188,7 @@ static int _atcmd_wifi_connect (atcmd_wifi_bssid_t bssid, atcmd_wifi_ssid_t ssid
 	int sae_pwe;
 
 /*	_atcmd_debug("wifi_connect: event_poll=%d net_id=%d", event_poll, net_id); */
-
+	ATCMD_WIFI_FASTCONN_STA_MATCH(bssid, ssid, security, event_poll)
 	if (connect->connecting || connect->connected)
 	{
 		_atcmd_info("wifi_connect: %s", connect->connected ? "connected" : "connecting");
@@ -2785,6 +3211,8 @@ static int _atcmd_wifi_connect (atcmd_wifi_bssid_t bssid, atcmd_wifi_ssid_t ssid
 
 		wifi_api_set_scan_background(bgscan->short_interval, bgscan->signal_threshold, bgscan->long_interval);
 	}
+	else /* the network is kept across connects: clear what an earlier AT+WCONN set up */
+		wifi_api_set_scan_background(0, 0, 0);
 
 	if (wifi_api_is_relay_mode())
 		sae_pwe = g_atcmd_wifi_info->sae_pwe_relay_sta;
@@ -2797,7 +3225,8 @@ static int _atcmd_wifi_connect (atcmd_wifi_bssid_t bssid, atcmd_wifi_ssid_t ssid
 	if (strlen(ssid) > 0 && wifi_api_set_ssid(ssid) != 0)
 		goto wifi_connect_fail;
 
-	if (strlen(bssid) > 0 && wifi_api_set_bssid(bssid) != 0)
+	/* also without a BSSID: an empty one clears the BSSID an earlier AT+WCONN set on the kept network */
+	if (wifi_api_set_bssid(bssid) != 0)
 		goto wifi_connect_fail;
 
 	if (wifi_api_set_security(security, password, sae_pwe) != 0)
@@ -3214,7 +3643,9 @@ static int _atcmd_wifi_disconnect_run (int argc, char *argv[])
 			_atcmd_wifi_event_polled(ATCMD_WIFI_EVT_DISCONNECT);
 	}
 
+#if defined(SUPPORT_LWIP)
 	wifi_api_stop_dhcp_client();
+#endif
 
 /*	strcpy(connect->ssid, ATCMD_WIFI_INIT_SSID);
 	strcpy(connect->bssid, ATCMD_WIFI_INIT_BSSID);
@@ -3314,6 +3745,7 @@ static atcmd_info_t g_atcmd_wifi_hostname =
 
 /**********************************************************************************************/
 
+#if defined(SUPPORT_LWIP)
 static int _atcmd_wifi_ipaddr_get (int argc, char *argv[])
 {
 	switch (argc)
@@ -3350,6 +3782,16 @@ static int _atcmd_wifi_ipaddr_get (int argc, char *argv[])
 	}
 
 	return ATCMD_SUCCESS;
+}
+
+/* AT+WIPADDR? takes no parameter. The 3/4-argument form of _atcmd_wifi_ipaddr_get() writes the
+ * addresses into argv and is only for internal callers (DHCP server), never for AT input. */
+static int _atcmd_wifi_ipaddr_get_at (int argc, char *argv[])
+{
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+
+	return _atcmd_wifi_ipaddr_get(0, argv);
 }
 
 static int _atcmd_wifi_ipaddr_set (int argc, char *argv[])
@@ -3400,9 +3842,10 @@ static atcmd_info_t g_atcmd_wifi_ipaddr =
 	.id = ATCMD_WIFI_IPADDR,
 
 	.handler[ATCMD_HANDLER_RUN] = NULL,
-	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_ipaddr_get,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_ipaddr_get_at,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_ipaddr_set,
 };
+#endif /* SUPPORT_LWIP */
 
 /**********************************************************************************************/
 
@@ -3547,6 +3990,7 @@ static atcmd_info_t g_atcmd_wifi_ipaddr6 =
 
 /**********************************************************************************************/
 
+#if defined(SUPPORT_LWIP)
 static TaskHandle_t g_atcmd_wifi_dhcp_task_handle = NULL;
 
 static void _atcmd_wifi_dhcp_task_suspend (void)
@@ -3634,6 +4078,7 @@ static int _atcmd_wifi_dhcp_run (int argc, char *argv[])
 	bool task_run = (argc == 0) ? false : true;
 	atcmd_wifi_connect_t *connect = &g_atcmd_wifi_info->connect;
 	uint32_t timeout_msec = _atcmd_timeout_value("WDHCP");
+	int dhcp_ret;
 	int ret;
 
 	if (!connect->connected)
@@ -3649,7 +4094,20 @@ static int _atcmd_wifi_dhcp_run (int argc, char *argv[])
 	if (task_run)
 		ATCMD_MSG_WEVENT("\"DHCP_START\"");
 
-	switch (wifi_api_start_dhcp_client(timeout_msec, event_cb))
+	/* no timeout: wait without the lock, the other commands take it with a 60 s limit */
+	if (timeout_msec == 0)
+	{
+		ATCMD_WIFI_UNLOCK();
+	}
+
+	dhcp_ret = wifi_api_start_dhcp_client(timeout_msec, event_cb);
+
+	if (timeout_msec == 0)
+	{
+		ATCMD_WIFI_LOCK();
+	}
+
+	switch (dhcp_ret)
 	{
 		case DHCP_RECOVERY:
 			_atcmd_info("wifi_dhcp: recovery");
@@ -3778,10 +4236,12 @@ static atcmd_info_t g_atcmd_wifi_dhcp =
 	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_dhcp_get,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_dhcp_set,
 };
+#endif /* SUPPORT_LWIP */
 
 /**********************************************************************************************/
 
 #ifdef CONFIG_ATCMD_SOFTAP
+#if defined(SUPPORT_LWIP)
 static int _atcmd_wifi_dhcps_run (int argc, char *argv[])
 {
 	atcmd_wifi_softap_t *softap = &g_atcmd_wifi_info->softap;
@@ -3908,20 +4368,29 @@ static atcmd_info_t g_atcmd_wifi_dhcps =
 	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_dhcps_get,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_dhcps_set,
 };
+#endif /* SUPPORT_LWIP */
 #endif
 
 /**********************************************************************************************/
 
+#if defined(SUPPORT_LWIP)
 static void _atcmd_wifi_ping_report_callback (_lwip_ping_report_t *report)
 {
 	atcmd_wifi_ipaddr_t str_remote_ip;
+	bool ipv6 = IP_IS_V6(&report->remote_ip);
 
 	strcpy(str_remote_ip, ipaddr_ntoa(&report->remote_ip));
 
 	switch (report->status)
 	{
 		case _LWIP_PING_SUCCESS:
-			if (IP_IS_V6(&report->remote_ip))
+			if (report->background)
+			{
+				ATCMD_MSG_WEVENT("\"%s\",%u,\"%s\",%u,%u,%u",
+					ipv6 ? "PING6" : "PING", report->data_size, str_remote_ip,
+					report->icmp_seq, report->ttl, report->resp_time);
+			}
+			else if (ipv6)
 			{
 				ATCMD_MSG_INFO("WPING6", "%u,\"%s\",%u,%u,%u",
 					report->data_size, str_remote_ip,
@@ -3937,28 +4406,30 @@ static void _atcmd_wifi_ping_report_callback (_lwip_ping_report_t *report)
 
 		case _LWIP_PING_SEND_FAIL:
 		case _LWIP_PING_RECV_TIMEOUT:
-			if (IP_IS_V6(&report->remote_ip))
+		{
+			const char *reason = report->status == _LWIP_PING_SEND_FAIL ? "send_fail" : "recv_timeout";
+
+			if (report->background)
+			{
+				ATCMD_MSG_WEVENT("\"%s\",%u,\"%s\",%u,\"%s\"",
+					ipv6 ? "PING6" : "PING", report->data_size, str_remote_ip, report->icmp_seq, reason);
+			}
+			else if (ipv6)
 			{
 				ATCMD_MSG_INFO("WPING6", "%u,\"%s\",%u,\"%s\"",
-					report->data_size, str_remote_ip, report->icmp_seq,
-					report->status == _LWIP_PING_SEND_FAIL ? "send_fail" : "recv_timeout");
+					report->data_size, str_remote_ip, report->icmp_seq, reason);
 			}
 			else
 			{
 				ATCMD_MSG_INFO("WPING", "%u,\"%s\",%u,\"%s\"",
-					report->data_size, str_remote_ip, report->icmp_seq,
-					report->status == _LWIP_PING_SEND_FAIL ? "send_fail" : "recv_timeout");
+					report->data_size, str_remote_ip, report->icmp_seq, reason);
 			}
+		}
 	}
 }
 
-static int _atcmd_wifi_ping_run (int argc, char *argv[])
+static int _atcmd_wifi_ping_start (bool ipv6, bool background)
 {
-#ifdef CONFIG_ATCMD_IPV6
-	bool ipv6 = !!argc;
-#else
-	bool ipv6 = false;
-#endif
 
 	if (g_atcmd_wifi_info->connect.connected
 #ifdef CONFIG_ATCMD_SOFTAP
@@ -3981,11 +4452,22 @@ static int _atcmd_wifi_ping_run (int argc, char *argv[])
 		if (!params->report_cb)
 			params->report_cb = _atcmd_wifi_ping_report_callback;
 
-		if (_lwip_ping_start(params) == 0)
+		if (_lwip_ping_start(params, background) == 0)
 			return ATCMD_SUCCESS;
 	}
 
 	return ATCMD_ERROR_FAIL;
+}
+
+static int _atcmd_wifi_ping_run (int argc, char *argv[])
+{
+#ifdef CONFIG_ATCMD_IPV6
+	bool ipv6 = !!argc;
+#else
+	bool ipv6 = false;
+#endif
+
+	return _atcmd_wifi_ping_start(ipv6, false);
 }
 
 static int _atcmd_wifi_ping_get (int argc, char *argv[])
@@ -4036,7 +4518,17 @@ static int _atcmd_wifi_ping_set (int argc, char *argv[])
 	switch (argc)
 	{
 		case 0:
+#if 1
+			/*
+			 * AT+WPING="<remote_IP>"            : run in background until AT+WPING=0
+			 * AT+WPING="<remote_IP>",<count>    : <count> > 0, run in foreground
+			 *                                     <count> < 0, run in background with |count|
+			 * AT+WPING=0                        : stop ping running in background
+			 */
+			ATCMD_MSG_HELP("AT+WPING=\"<remote_IP>\"[,<count>]");
+#else
 			ATCMD_MSG_HELP("AT+WPING=\"<remote_IP>\"[,<count>[,<interval>[,<size>]]]");
+#endif
 			break;
 
 #ifdef CONFIG_ATCMD_IPV6
@@ -4064,9 +4556,23 @@ static int _atcmd_wifi_ping_set (int argc, char *argv[])
 		{
 			atcmd_wifi_ping_t *ping = &g_atcmd_wifi_info->ping;
 			_lwip_ping_params_t params;
+			bool background = false;
 			char str_remote_ip[ATCMD_STR_SIZE(ATCMD_WIFI_IPADDR_LEN_MAX)];
 
 			_lwip_ping_params_init(&params, ipv6);
+
+			/* AT+WPING=0 : stop ping running in background */
+			if (argc == 1)
+			{
+				int32_t zero;
+
+				if (atcmd_param_to_int32(argv[0], &zero) == 0 && zero == 0)
+				{
+					_atcmd_info("wifi_ping_set: stop");
+					_lwip_ping_stop();
+					return ATCMD_SUCCESS;
+				}
+			}
 
 			param_remote_ip = argv[0];
 
@@ -4102,10 +4608,33 @@ static int _atcmd_wifi_ping_set (int argc, char *argv[])
 					return ATCMD_ERROR_INVAL;
 			}
 
-			if (param_count && atcmd_param_to_uint32(param_count, &params.count) != 0)
+			if (!param_count)
 			{
-				_atcmd_info("wifi_ping_set: invalid count");
-				return ATCMD_ERROR_INVAL;
+				background = true;
+				params.count = UINT32_MAX; /* until stopped by AT+WPING=0 */
+			}
+			else
+			{
+				int32_t count;
+
+				if (atcmd_param_to_int32(param_count, &count) != 0)
+				{
+					_atcmd_info("wifi_ping_set: invalid count");
+					return ATCMD_ERROR_INVAL;
+				}
+
+				if (count < 0)
+				{
+					background = true;
+					params.count = (uint32_t)(-(int64_t)count);
+				}
+				else if (count == 0)
+				{
+					_atcmd_info("wifi_ping_set: invalid count");
+					return ATCMD_ERROR_INVAL;
+				}
+				else
+					params.count = count;
 			}
 
 			if (param_interval && atcmd_param_to_uint16(param_interval, &params.interval) != 0)
@@ -4126,7 +4655,7 @@ static int _atcmd_wifi_ping_set (int argc, char *argv[])
 
 			memcpy(ping->params + (ipv6 ? 1 : 0), &params, sizeof(_lwip_ping_params_t));
 
-			return _atcmd_wifi_ping_run(ipv6, NULL);
+			return _atcmd_wifi_ping_start(ipv6, background);
 		}
 
 		default:
@@ -4150,11 +4679,13 @@ static atcmd_info_t g_atcmd_wifi_ping =
 	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_ping_get,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_ping_set,
 };
+#endif /* SUPPORT_LWIP */
 
 /**********************************************************************************************/
 
 #ifdef CONFIG_ATCMD_IPV6
 
+#if defined(SUPPORT_LWIP)
 static int _atcmd_wifi_ping6_run (int argc, char *argv[])
 {
 	return _atcmd_wifi_ping_run(1, NULL);
@@ -4207,10 +4738,12 @@ static atcmd_info_t g_atcmd_wifi_ping6 =
 	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_ping6_get,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_ping6_set,
 };
+#endif /* SUPPORT_LWIP */
 #endif /* #ifdef CONFIG_ATCMD_IPV6 */
 
 /**********************************************************************************************/
 
+#if defined(SUPPORT_LWIP)
 #include "lwip/dns.h"
 
 static int _atcmd_wifi_dns_get (int argc, char *argv[])
@@ -4292,6 +4825,7 @@ static atcmd_info_t g_atcmd_wifi_dns =
 	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_dns_get,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_dns_set,
 };
+#endif /* SUPPORT_LWIP */
 
 /**********************************************************************************************/
 
@@ -4465,11 +4999,50 @@ static atcmd_info_t g_atcmd_wifi_fota =
 #include "ctrl_iface_freeRTOS.h"
 #include "nrc_ps_api.h"
 
+#if defined(SUPPORT_LWIP)
+/* The DNS servers are put back after a deep sleep as they were before it,
+ * 0.0.0.0 included: the system recovery cannot restore 0.0.0.0. */
+static void _atcmd_wifi_deep_sleep_save_dns (void)
+{
+	atcmd_wifi_retinfo_t *retinfo = atcmd_retinfo_wifi_addr();
+	int i;
+
+	for (i = 0 ; i < 2 ; i++)
+		retinfo->dns[i] = ip4_addr_get_u32(ip_2_ip4(dns_getserver(i)));
+
+	retinfo->dns_magic = ATCMD_WIFI_RETINFO_DNS_MAGIC;
+}
+
+static void _atcmd_wifi_deep_sleep_restore_dns (void)
+{
+	atcmd_wifi_retinfo_t *retinfo = atcmd_retinfo_wifi_addr();
+	int i;
+
+	if (retinfo->dns_magic != ATCMD_WIFI_RETINFO_DNS_MAGIC)
+		return;
+
+	retinfo->dns_magic = 0;
+
+	for (i = 0 ; i < 2 ; i++)
+	{
+		ip_addr_t ipaddr;
+
+		ip_addr_set_ip4_u32_val(ipaddr, retinfo->dns[i]);
+		dns_setserver(i, &ipaddr);
+	}
+}
+#else
+#define _atcmd_wifi_deep_sleep_save_dns()
+#define _atcmd_wifi_deep_sleep_restore_dns()
+#endif
+
 static void _atcmd_wifi_deep_sleep_recovery (void)
 {
 	ctrl_iface_recovery_t rconf;
 
 	nrc_ps_get_rconf(&rconf);
+
+	_atcmd_wifi_deep_sleep_restore_dns();
 
 	if (0)
 	{
@@ -4662,6 +5235,8 @@ static int _atcmd_wifi_deep_sleep_set (int argc, char *argv[])
 				return ATCMD_ERROR_NOTSUPP;
 			}
 
+			_atcmd_wifi_deep_sleep_save_dns();
+
 			ret = wifi_api_start_deep_sleep(timeout, gpio);
 			if (ret == 0)
 				return ATCMD_NO_RETURN;
@@ -4693,6 +5268,177 @@ static atcmd_info_t g_atcmd_wifi_deep_sleep =
 
 /**********************************************************************************************/
 
+#include "system_modem_api.h"	/* system_modem_api_fc_cold_boot() */
+
+/*
+ * AT+WTWT: TWT (Target Wake Time) of the station, one individual agreement
+ * with the AP.
+ *
+ *  - The request is kept over a deep sleep (retention), as the firmware keeps
+ *    its agreement; any other boot starts with TWT off.
+ *  - The firmware turns TWT off by itself when the interface stops being a
+ *    station: then the kept request is dropped here too.
+ */
+static atcmd_wifi_retinfo_t *_atcmd_wifi_twt_info (void)
+{
+#if defined(CONFIG_ATCMD_RECOVERY)
+	static atcmd_wifi_retinfo_t *info = NULL;
+
+	if (!info)
+	{
+		info = atcmd_retinfo_wifi_addr();
+
+		/* as atcmd_basic_enable(): a fast connect power-on is a cold boot */
+		if (!atcmd_boot_is_recovered() || system_modem_api_fc_cold_boot())
+		{
+			info->twt_interval = 0;
+			info->twt_flow_type = 0;
+		}
+	}
+#else
+	static atcmd_wifi_retinfo_t _info = { 0, };
+	atcmd_wifi_retinfo_t *info = &_info;
+#endif
+
+	return info;
+}
+
+static int _atcmd_wifi_twt_get (int argc, char *argv[])
+{
+	switch (argc)
+	{
+		case 0:
+		{
+			atcmd_wifi_retinfo_t *info = _atcmd_wifi_twt_info();
+			uint32_t interval, agreed, remain;
+			bool active;
+			int status;
+
+			if (wifi_api_get_twt(&interval, &active, &agreed, &remain) != 0)
+				return ATCMD_ERROR_NOTSUPP;
+
+			if (interval == 0)
+			{
+				info->twt_interval = 0;
+				info->twt_flow_type = 0;
+			}
+			else if (info->twt_interval > 0)
+				interval = info->twt_interval;
+
+			/*
+			 * status
+			 *  0: off
+			 *  1: on, no agreement (not connected, the AP has not answered or has rejected)
+			 *  2: on, agreement running
+			 */
+			status = (interval == 0) ? 0 : (active ? 2 : 1);
+
+			ATCMD_MSG_INFO("WTWT", "%u,%u,%d,%u,%u", interval, info->twt_flow_type,
+							status, agreed, remain);
+			break;
+		}
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	return ATCMD_SUCCESS;
+}
+
+static int _atcmd_wifi_twt_set (int argc, char *argv[])
+{
+#ifdef CONFIG_ATCMD_SOFTAP
+	atcmd_wifi_softap_t *softap = &g_atcmd_wifi_info->softap;
+
+	if (wifi_api_is_relay_mode() || softap->active)
+		return ATCMD_ERROR_NOTSUPP;
+#endif
+
+	switch (argc)
+	{
+		case 0:
+			/*
+			 *  interval (msec)
+			 *    - TWT wake interval to ask the AP for
+			 *    - 0 turns TWT off
+			 *
+			 *  flow_type
+			 *    - 0: announced (default), 1: unannounced
+			 */
+			ATCMD_MSG_HELP("AT+WTWT=<interval>[,<flow_type>]");
+			break;
+
+		case 2:
+		case 1:
+		{
+			atcmd_wifi_retinfo_t *info = _atcmd_wifi_twt_info();
+			uint32_t interval = 0;
+			uint8_t flow_type = 0;
+			int ret;
+
+			if (atcmd_param_to_uint32(argv[0], &interval) != 0)
+				return ATCMD_ERROR_INVAL;
+
+			if (interval > ATCMD_WIFI_TWT_INTERVAL_MAX)
+				return ATCMD_ERROR_INVAL;
+
+			if (argc == 2)
+			{
+				if (interval == 0 || atcmd_param_to_uint8(argv[1], &flow_type) != 0 || flow_type > 1)
+					return ATCMD_ERROR_INVAL;
+			}
+
+			_atcmd_info("wifi_twt: interval=%u flow_type=%u", interval, flow_type);
+
+			/* unannounced is not supported (MACSW-1412): leave TWT as it was */
+			if (flow_type == 1)
+				return ATCMD_ERROR_NOTSUPP;
+
+			ret = wifi_api_set_twt(interval, !!flow_type);
+			if (ret != 0)
+			{
+				_atcmd_info("wifi_twt: failed, ret=%d", ret);
+
+				info->twt_interval = 0;
+				info->twt_flow_type = 0;
+
+				if (ret == -ENOTSUP)
+					return ATCMD_ERROR_NOTSUPP;
+				else if (ret == -EINVAL)
+					return ATCMD_ERROR_INVAL;
+				else
+					return ATCMD_ERROR_FAIL;
+			}
+
+			info->twt_interval = interval;
+			info->twt_flow_type = flow_type;
+			break;
+		}
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	return ATCMD_SUCCESS;
+}
+
+static atcmd_info_t g_atcmd_wifi_twt =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "TWT",
+	.id = ATCMD_WIFI_TWT,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_twt_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_twt_set,
+};
+
+/**********************************************************************************************/
+
 #ifdef CONFIG_ATCMD_SOFTAP
 
 static void _atcmd_wifi_softap_init_info (void)
@@ -4708,11 +5454,18 @@ static void _atcmd_wifi_softap_init_info (void)
 
 	ASSERT(wifi_api_get_max_num_sta(&max_num_sta) == 0);
 
-	softap->max_num_sta.system = max_num_sta;
+	/* the boot's value is the SET bound: AT+WSOFTAP=0 after AT+WMAXSTA does not lower it */
+	if (!softap->max_num_sta.system)
+		softap->max_num_sta.system = max_num_sta;
 	softap->max_num_sta.current = max_num_sta;
+#if defined(CONFIG_ATCMD_WSIO)
+	/* the boot's value is the SDK default, not what the build can hold:
+	 * AT+WMAXSTA takes up to the WSIO root's ceiling (MAX_STA) */
+	softap->max_num_sta.system = atcmd_wsio_max_num_sta_ceiling();
+#endif
 
-	softap->bss_max_idle.period = 0;
-	softap->bss_max_idle.retry = ATCMD_WIFI_BSS_MAX_IDLE_RETRY_MIN;
+	softap->bss_max_idle.period = ATCMD_WIFI_INIT_BSS_MAX_IDLE_PERIOD;
+	softap->bss_max_idle.retry = ATCMD_WIFI_INIT_BSS_MAX_IDLE_RETRY;
 
 	softap->ssid_type = ATCMD_WIFI_SSID_FULL;
 	strcpy(softap->ssid, ATCMD_WIFI_INIT_SSID);
@@ -4777,10 +5530,19 @@ static int _atcmd_wifi_softap_run (int argc, char *argv[])
 	_atcmd_info("wifi_softap: bandwidth=%u freq=%u ssid=%s ssid_type=%d security=%s password=%s sae_pwe=%d",
 				softap->channel_bw, softap->channel_freq, 
 				softap->ssid, softap->ssid_type,
-				softap->security, softap->password, sae_pwe,
-				timeout_msec); 
+				softap->security, softap->password[0] ? "***" : "", sae_pwe,
+				timeout_msec);
 
-	if (wifi_api_start_softap(softap->channel_bw, softap->channel_freq, 
+#if defined(CONFIG_NRC_SOFTAP_BSS_MAX_IDLE_S)
+	/* the SoftAP starts with what AT+WBSSMAXIDLE? shows (the profile's
+	 * default or the host's), not what the driver kept from an earlier
+	 * start; the fast connect record takes it with the start */
+	if (wifi_api_set_bss_max_idle(softap->bss_max_idle.period, softap->bss_max_idle.retry) != 0)
+		_atcmd_info("wifi_softap: bss_max_idle %u x %u not set",
+					softap->bss_max_idle.period, softap->bss_max_idle.retry);
+#endif
+
+	if (wifi_api_start_softap(softap->channel_bw, softap->channel_freq,
 							softap->ssid, softap->ssid_type,
 							softap->security, softap->password, sae_pwe, 
 							timeout_msec) == 0)
@@ -4795,6 +5557,11 @@ static int _atcmd_wifi_softap_run (int argc, char *argv[])
 		}
 
 		softap->active = true;
+
+#if defined(CONFIG_ATCMD_WSIO)
+		/* the root's services, +WSIOEVENT:"ROOT_UP" before the OK */
+		atcmd_wsio_softap_started(vif_id_ap, softap->ssid, softap->security, softap->password);
+#endif
 		ATCMD_WIFI_UNLOCK();
 
 		_atcmd_info("wifi_softap: done");
@@ -4886,7 +5653,8 @@ static int _atcmd_wifi_softap_set (int argc, char *argv[])
 	switch (argc)
 	{
 		case 0:
-			ATCMD_MSG_HELP("AT+WSOFTAP=<frequency>[@<bandwidth][,\"<ssid>\"[,\"<security>\"[,\"<password>\"]]]");
+			ATCMD_MSG_HELP("AT+WSOFTAP=<frequency>[@<bandwidth>],\"<ssid>\"[,\"<security>\"[,\"<password>\"]]");
+			ATCMD_MSG_HELP("AT+WSOFTAP=0");
 			break;
 
 		case 4:
@@ -5123,6 +5891,86 @@ static atcmd_info_t g_atcmd_wifi_softap_ssid =
 	.handler[ATCMD_HANDLER_RUN] = NULL,
 	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_softap_ssid_get,
 	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_softap_ssid_set,
+};
+
+#endif /* #ifdef CONFIG_ATCMD_SOFTAP */
+
+/**********************************************************************************************/
+
+#ifdef CONFIG_ATCMD_SOFTAP
+
+static int _atcmd_wifi_softap_bi_get (int argc, char *argv[])
+{
+	switch (argc)
+	{
+		case 0:
+		{
+			uint16_t beacon_interval = 0;
+
+			if (wifi_api_get_beacon_interval(&beacon_interval, true) != 0)
+				return ATCMD_ERROR_FAIL;
+			else if (beacon_interval == 0)
+				beacon_interval = ATCMD_WIFI_SOFTAP_BI_INIT;
+
+			_atcmd_info("softap_bi_get: %uTU", beacon_interval);
+
+			ATCMD_MSG_INFO("WSOFTAPBI", "%u", beacon_interval);
+			break;
+		}
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	return ATCMD_SUCCESS;
+}
+
+static int _atcmd_wifi_softap_bi_set (int argc, char *argv[])
+{
+	switch (argc)
+	{
+		case 0:
+			ATCMD_MSG_HELP("AT+WSOFTAPBI=<beacon_interval>");
+			break;
+
+		case 1:
+		{
+			uint16_t beacon_interval = 0;
+
+			if (atcmd_param_to_uint16(argv[0], &beacon_interval) != 0)
+				return ATCMD_ERROR_INVAL;
+
+			if (beacon_interval < ATCMD_WIFI_SOFTAP_BI_MIN || beacon_interval > ATCMD_WIFI_SOFTAP_BI_MAX)
+				return ATCMD_ERROR_INVAL;
+
+			_atcmd_info("softap_bi_set: %uTU", beacon_interval);
+
+			if (wifi_api_set_beacon_interval(beacon_interval, true) != 0)
+				return ATCMD_ERROR_FAIL;
+
+			break;
+		}
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	return ATCMD_SUCCESS;
+}
+
+static atcmd_info_t g_atcmd_wifi_softap_bi =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "SOFTAPBI",
+	.id = ATCMD_WIFI_SOFTAP_BEACON_INTERVAL,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_softap_bi_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_softap_bi_set,
 };
 
 #endif /* #ifdef CONFIG_ATCMD_SOFTAP */
@@ -5390,7 +6238,7 @@ static int _atcmd_wifi_max_sta_set (int argc, char *argv[])
 			if (atcmd_param_to_uint8(argv[0], &max_num_sta) != 0)
 				return ATCMD_ERROR_INVAL;
 
-			if (max_num_sta < 0 || max_num_sta > softap->max_num_sta.system)
+			if (max_num_sta < 1 || max_num_sta > softap->max_num_sta.system)
 				return ATCMD_ERROR_INVAL;
 
 			_atcmd_info("max_sta_set: %u/%u", max_num_sta, softap->max_num_sta.system);
@@ -5399,6 +6247,10 @@ static int _atcmd_wifi_max_sta_set (int argc, char *argv[])
 				return ATCMD_ERROR_FAIL;
 
 			softap->max_num_sta.current = max_num_sta;
+#if defined(CONFIG_ATCMD_WSIO)
+			/* kept for the root's next start and a fast connect restore */
+			atcmd_wsio_max_num_sta_set(max_num_sta);
+#endif
 			break;
 		}
 
@@ -5541,6 +6393,7 @@ static int _atcmd_wifi_relay_set (int argc, char *argv[])
 	{
 		case 0:
 			ATCMD_MSG_HELP("AT+WRELAY=\"<ap_ssid>\",\"<sta_ssid>\"[,\"<sta_security>\"[,\"<sta_password>\"]]");
+			ATCMD_MSG_HELP("AT+WRELAY=0");
 			break;
 
 		case 1:
@@ -5604,7 +6457,16 @@ static int _atcmd_wifi_relay_set (int argc, char *argv[])
 				if (!_atcmd_wifi_security_valid(str_security, wpa3))
 					return ATCMD_ERROR_INVAL;
 
-				if (strcmp(str_security, "open") != 0)
+				if (strcmp(str_security, "wpa3-owe") == 0)
+				{
+					/* OWE takes no password: one given is ignored, as in AT+WCONN and AT+WSOFTAP */
+					params_ap.security = param_security;
+					params_ap.argc += 1;
+
+					params_sta.security = param_security;
+					params_sta.argc += 1;
+				}
+				else if (strcmp(str_security, "open") != 0)
 				{
 					if (!param_password)
 						return ATCMD_ERROR_INVAL;
@@ -5976,7 +6838,7 @@ static int _atcmd_wifi_continuous_tx_set (int argc, char *argv[])
 			}
 
 		case 4:
-			if (atcmd_param_to_uint8(argv[3], &txpwr) != 0 || (txpwr < TX_POWER_MIN || txpwr > TX_POWER_MAX))
+			if (atcmd_param_to_uint8(argv[3], &txpwr) != 0 || (txpwr < TX_POWER_MIN || txpwr > ATCMD_WIFI_TXPOWER_MAX))
 			{
 				_atcmd_info("cont_tx_set: invalid tx power (%u)", txpwr);
 				break;
@@ -6150,7 +7012,7 @@ static int _atcmd_wifi_sine_tx_set (int argc, char *argv[])
 			return ATCMD_SUCCESS;
 
 		case 3:
-			if (atcmd_param_to_uint8(argv[2], &txpwr) != 0 || (txpwr < TX_POWER_MIN || txpwr > TX_POWER_MAX))
+			if (atcmd_param_to_uint8(argv[2], &txpwr) != 0 || (txpwr < TX_POWER_MIN || txpwr > ATCMD_WIFI_TXPOWER_MAX))
 			{
 				_atcmd_info("sine_tx_set: invalid tx power (%u)", txpwr);
 				break;
@@ -6244,7 +7106,7 @@ static int _atcmd_wifi_tx_count_set (int argc, char *argv[])
 	switch (argc)
 	{
 		case 0:
-			ATCMD_MSG_HELP("AT+WTXCOUNT=0");
+			ATCMD_MSG_HELP("AT+WTXCNT=0");
 			break;
 
 		case 1:
@@ -6319,7 +7181,7 @@ static int _atcmd_wifi_rx_count_set (int argc, char *argv[])
 	switch (argc)
 	{
 		case 0:
-			ATCMD_MSG_HELP("AT+WRXCOUNT=0");
+			ATCMD_MSG_HELP("AT+WRXCNT=0");
 			break;
 
 		case 1:
@@ -6426,6 +7288,265 @@ static atcmd_group_t g_atcmd_group_wifi =
 	.cmd_list_head.prev = NULL,
 };
 
+/*
+ * Fast connect (AT+WFASTCONN), every ATCMD build: off by default. The NVS key
+ * "fast_connect" (wifi_common's NVS_WIFI_FAST_CONNECT) is the host's choice,
+ * saved: 1 on, 0 or absent off. The firmware reads it at the boot through
+ * nrc_get_nvs_fast_connect() (only 1 restores the records), and the STA join
+ * (AT+WCONN) and the SoftAP start (AT+WSOFTAP) arm fast connect with it.
+ * Without NVS (CONFIG_NVS_FLASH = n: the firmware's weak getter, -1) or
+ * without fast connect in the library the command answers ERROR NOTSUPP.
+ */
+#define ATCMD_NVS_FAST_CONNECT	"fast_connect"
+
+#if defined(SUPPORT_NVS_FLASH)
+#include "nvs.h"
+
+static bool _atcmd_wifi_fastconn_nvs_get (uint8_t *v)
+{
+	nvs_handle_t h = 0;
+	bool ok;
+
+	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READONLY, &h) != NVS_OK)
+		return false;
+	ok = nvs_get_u8(h, ATCMD_NVS_FAST_CONNECT, v) == NVS_OK;
+	nvs_close(h);
+
+	return ok;
+}
+
+/* written only when it changed */
+static bool _atcmd_wifi_fastconn_save (bool on)
+{
+	nvs_handle_t h = 0;
+	uint8_t cur, v = on ? 1 : 0;
+	bool ok;
+
+	if (_atcmd_wifi_fastconn_nvs_get(&cur) && cur == v)
+		return true;
+	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READWRITE, &h) != NVS_OK)
+		return false;
+	ok = nvs_set_u8(h, ATCMD_NVS_FAST_CONNECT, v) == NVS_OK && nvs_commit(h) == NVS_OK;
+	nvs_close(h);
+
+	if (!ok)
+		_atcmd_info("fast connect: %s not saved", ATCMD_NVS_FAST_CONNECT);
+
+	return ok;
+}
+
+/* the firmware's fast connect getter (weak in nrc_ps_api.c): 1 on, 0 off,
+ * absent off. Read before the scheduler starts. */
+int nrc_get_nvs_fast_connect (void);
+int nrc_get_nvs_fast_connect (void)
+{
+	uint8_t v;
+
+	if (!_atcmd_wifi_fastconn_nvs_get(&v))
+		return 0;
+
+	return v ? 1 : 0;
+}
+#endif /* SUPPORT_NVS_FLASH */
+
+static bool _atcmd_wifi_fastconn_wanted (void)
+{
+#if defined(SUPPORT_NVS_FLASH)
+	return nrc_get_nvs_fast_connect() == 1;
+#else
+	return false;
+#endif
+}
+
+/* the STA join (wifi_api_connect()) and the SoftAP start
+ * (wifi_api_start_softap()): fast connect armed when the host turned it on */
+void atcmd_wifi_fast_connect_arm (void)
+{
+	if (_atcmd_wifi_fastconn_wanted() && nrc_wifi_set_fast_connect(true) != WIFI_SUCCESS)
+		_atcmd_info("fast connect not armed");
+}
+
+/* this boot's link or SoftAP came from its fast connect record */
+static bool _atcmd_wifi_fastconn_restored (void)
+{
+#if defined(CONFIG_ATCMD_WSIO)
+	return atcmd_wsio_fast_connect_restored();
+#else
+	return nrc_wifi_get_recovered_by_fast_connect(vif_id_sta) ||
+		   nrc_wifi_get_recovered_by_fast_connect(vif_id_ap);
+#endif
+}
+
+/*
+ * AT+WFASTCONN?: +WFASTCONN:<enabled>,<restored> - restored: this boot's
+ * STA link or SoftAP came from its fast connect record (the WSIO root: its
+ * SoftAP runs, and AT+WSOFTAP? says so: the host does not start it again).
+ */
+static int _atcmd_wifi_fastconn_get (int argc, char *argv[])
+{
+	if (argc != 0)
+		return ATCMD_ERROR_INVAL;
+
+	ATCMD_MSG_INFO("WFASTCONN", "%d,%d", _atcmd_wifi_fastconn_wanted() ? 1 : 0,
+			_atcmd_wifi_fastconn_restored() ? 1 : 0);
+
+	return ATCMD_SUCCESS;
+}
+
+/*
+ * AT+WFASTCONN=0: off, saved; the records are erased now and none is
+ * written again. =1: on, saved; armed at the next STA join (AT+WCONN) or
+ * SoftAP start (AT+WSOFTAP, or a reset). =2: erase the records - the STA's
+ * (nrc_wifi_remove_fast_connect_sta()) and the SoftAP's - fast connect stays
+ * as it is (the running SoftAP writes none until it starts again).
+ * Both erases are explicit (nrc_wifi_set_fast_connect(false)): the records
+ * are erased from the flash also when fast connect was off at this boot.
+ * An erase that failed or could not be checked: =2 answers ERROR, =0 (whose
+ * setting is saved) OK; both say so in an info line.
+ */
+static int _atcmd_wifi_fastconn_set (int argc, char *argv[])
+{
+	switch (argc)
+	{
+		case 0:
+			ATCMD_MSG_HELP("AT+WFASTCONN=<0:off|1:on|2:clear>");
+			return ATCMD_SUCCESS;
+
+		case 1:
+			break;
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	if (strcmp(argv[0], "0") != 0 && strcmp(argv[0], "1") != 0 && strcmp(argv[0], "2") != 0)
+		return ATCMD_ERROR_INVAL;
+
+#if defined(SUPPORT_NVS_FLASH)
+	if (!nrc_wifi_fast_connect_supported())
+#endif
+	{
+		_atcmd_info("fast connect: not in this build (fast connect library and CONFIG_NVS_FLASH)");
+		return ATCMD_ERROR_NOTSUPP;
+	}
+
+#if defined(SUPPORT_NVS_FLASH)
+	if (strcmp(argv[0], "2") != 0)
+	{
+		bool on = argv[0][0] == '1';
+
+		if (!_atcmd_wifi_fastconn_save(on))
+			return ATCMD_ERROR_FAIL;
+		if (!on && nrc_wifi_set_fast_connect(false) != WIFI_SUCCESS)
+			_atcmd_info("fast connect: off, saved; the records NOT erased (an erase failed or not checked)");
+		else if (on && atcmd_wifi_softap_active())
+			_atcmd_info("fast connect: the running SoftAP is saved from its next start");
+		return ATCMD_SUCCESS;
+	}
+
+	if (!nrc_wifi_remove_fast_connect_sta())
+		_atcmd_info("fast connect: STA record not erased");
+	if (nrc_wifi_set_fast_connect(false) != WIFI_SUCCESS)
+	{
+		_atcmd_info("fast connect: the records NOT erased (an erase failed or not checked)");
+		return ATCMD_ERROR_FAIL;
+	}
+	return ATCMD_SUCCESS;
+#endif
+}
+
+static atcmd_info_t g_atcmd_wifi_fastconn =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "FASTCONN",
+	.id = ATCMD_WIFI_FAST_CONNECT,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_wifi_fastconn_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_fastconn_set,
+};
+
+/**********************************************************************************************/
+
+#if defined(CONFIG_ATCMD_WSIO)
+
+/*
+ * AT+WDEAUTH="<mac>": the root deauthenticates one station and drops its
+ * entry (hostapd "DEAUTHENTICATE <mac>": a deauth frame, the entry freed a
+ * few seconds later), whatever state it is in - also one that never got
+ * authorized. A group address is refused: it would drop the whole BSS.
+ */
+static int _atcmd_wifi_deauth_set (int argc, char *argv[])
+{
+	atcmd_wifi_macaddr_t mac;
+	int i;
+
+	switch (argc)
+	{
+		case 0:
+			ATCMD_MSG_HELP("AT+WDEAUTH=\"<macaddr>\"");
+			return ATCMD_SUCCESS;
+
+		case 1:
+			break;
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	/* quoted or not, as the <mac> parameters of the WSIO commands */
+	if (!atcmd_param_to_str(argv[0], mac, sizeof(mac)))
+	{
+		if (strlen(argv[0]) != ATCMD_WIFI_MACADDR_LEN)
+			return ATCMD_ERROR_INVAL;
+		strcpy(mac, argv[0]);
+	}
+	if (strlen(mac) != ATCMD_WIFI_MACADDR_LEN)
+		return ATCMD_ERROR_INVAL;
+
+	for (i = 0 ; i < ATCMD_WIFI_MACADDR_LEN ; i++)
+	{
+		if (i % 3 == 2 ? mac[i] != ':' : !isxdigit((unsigned char)mac[i]))
+			return ATCMD_ERROR_INVAL;
+	}
+
+	if (strtoul(mac, NULL, 16) & 0x01)
+		return ATCMD_ERROR_INVAL;
+
+	if (!atcmd_wifi_softap_active())
+		return ATCMD_ERROR_NOTSUPP;
+
+	_atcmd_info("wsio: deauth %s", mac);
+
+	if (nrc_wifi_softap_deauthenticate(vif_id_ap, mac) != WIFI_SUCCESS)
+		return ATCMD_ERROR_FAIL;
+
+	return ATCMD_SUCCESS;
+}
+
+static atcmd_info_t g_atcmd_wifi_deauth =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_WIFI,
+
+	.cmd = "DEAUTH",
+	.id = ATCMD_WIFI_DEAUTH,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = NULL,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_wifi_deauth_set,
+};
+
+#endif /* CONFIG_ATCMD_WSIO */
+
+/**********************************************************************************************/
+
 static atcmd_info_t *g_atcmd_info_wifi[] =
 {
 	&g_atcmd_wifi_macaddr,
@@ -6436,6 +7557,12 @@ static atcmd_info_t *g_atcmd_info_wifi[] =
 	&g_atcmd_wifi_rx_signal,
 	&g_atcmd_wifi_rate_control,
 	&g_atcmd_wifi_mcs,
+	&g_atcmd_wifi_bcmc_mcs,
+	&g_atcmd_wifi_bcmc_buf,
+	&g_atcmd_wifi_scan_spread,
+	&g_atcmd_wifi_presp,
+	&g_atcmd_wifi_auth_ctrl,
+	&g_atcmd_wifi_grp_rekey,
 	&g_atcmd_wifi_duty_cycle,
 	&g_atcmd_wifi_cca_threshold,
 	&g_atcmd_wifi_cca_scan,
@@ -6455,27 +7582,41 @@ static atcmd_info_t *g_atcmd_info_wifi[] =
 	&g_atcmd_wifi_connect,
 	&g_atcmd_wifi_disconnect,
 	&g_atcmd_wifi_hostname,
+#if defined(SUPPORT_LWIP)
 	&g_atcmd_wifi_ipaddr,
+#endif
 #ifdef CONFIG_ATCMD_IPV6
 	&g_atcmd_wifi_ipaddr6,
 #endif
+#if defined(SUPPORT_LWIP)
 	&g_atcmd_wifi_dhcp,
+#endif
 #ifdef CONFIG_ATCMD_SOFTAP
+#if defined(SUPPORT_LWIP)
 	&g_atcmd_wifi_dhcps,
 #endif
+#endif
+#if defined(SUPPORT_LWIP)
 	&g_atcmd_wifi_ping,
+#endif
 #ifdef CONFIG_ATCMD_IPV6
+#if defined(SUPPORT_LWIP)
 	&g_atcmd_wifi_ping6,
 #endif
+#endif
+#if defined(SUPPORT_LWIP)
 	&g_atcmd_wifi_dns,
+#endif
 #ifdef CONFIG_ATCMD_FOTA
 	&g_atcmd_wifi_fota,
 #endif	
 	&g_atcmd_wifi_deep_sleep,
+	&g_atcmd_wifi_twt,
 #ifdef CONFIG_ATCMD_SOFTAP
 	&g_atcmd_wifi_softap,
 	&g_atcmd_wifi_softap_ssid,
 	&g_atcmd_wifi_bss_max_idle,
+	&g_atcmd_wifi_softap_bi,
 	&g_atcmd_wifi_stainfo,
 	&g_atcmd_wifi_max_sta,
 
@@ -6496,6 +7637,10 @@ static atcmd_info_t *g_atcmd_info_wifi[] =
 #endif
 	&g_atcmd_wifi_timeout,
 
+	&g_atcmd_wifi_fastconn,
+#if defined(CONFIG_ATCMD_WSIO)
+	&g_atcmd_wifi_deauth,
+#endif
 	NULL
 };
 
@@ -6605,6 +7750,7 @@ static int _atcmd_wifi_init_info (atcmd_wifi_info_t *info)
 		strcpy(connect->password, ATCMD_WIFI_INIT_PASSWORD);
 	}
 
+#if defined(SUPPORT_LWIP)
 	if (1)
 	{
 		atcmd_wifi_ping_t *ping = &info->ping;
@@ -6614,6 +7760,7 @@ static int _atcmd_wifi_init_info (atcmd_wifi_info_t *info)
 		_lwip_ping_params_init(&ping->params[1], true);
 #endif
 	}
+#endif /* SUPPORT_LWIP */
 
 #ifdef CONFIG_ATCMD_SOFTAP
 	_atcmd_wifi_softap_init_info();
@@ -6679,6 +7826,27 @@ static int _atcmd_wifi_init (void)
 
 		if (wifi_api_register_event_callback(event_cb) == 0)
 		{
+#if defined(ATCMD_WIFI_SOFTAP_RESTORED)
+			/* A SoftAP the boot restored by fast connect runs with its stations
+			 * and its saved country and TX power: setting them again would
+			 * reconfigure it under the stations. Taken over as running before
+			 * the HIF opens, so the first AT+WSOFTAP? sees it; the WSIO root's
+			 * services follow with atcmd_wsio_start() (atcmd_wifi.h: the WSIO
+			 * root's atcmd_wsio_softap_restored(), elsewhere with fast connect
+			 * atcmd_wifi_fastconn_softap_adopt()). */
+			if (ATCMD_WIFI_SOFTAP_RESTORED(vif_id_ap))
+			{
+				_atcmd_info("wifi_init: softap restored by fast connect");
+				ATCMD_WIFI_SOFTAP_RESTORED_STA()	/* a relay's uplink too */
+				if (wifi_api_get_country(g_atcmd_wifi_info->country) != 0 ||
+						wifi_api_get_supported_channels(g_atcmd_wifi_info->country,
+							&g_atcmd_wifi_info->supported_channels) != 0)
+					_atcmd_info("wifi_init: failed to get supported channels");
+
+				return 0;
+			}
+#endif
+			ATCMD_WIFI_FASTCONN_STA_ADOPT()
 			if (!wifi_api_valid_country(g_atcmd_wifi_info->country))
 			{
 				_atcmd_info("wifi_init: no country");
@@ -6707,7 +7875,9 @@ static int _atcmd_wifi_init (void)
 			if (wifi_api_set_ndp_preq(g_atcmd_wifi_info->connect.ndp_preq) != 0)
 				_atcmd_info("wifi_init: failed to set ndp probe request");
 				
+#if defined(SUPPORT_LWIP)
 			wifi_api_set_hostname(g_atcmd_wifi_info->hostname);
+#endif
 
 			return 0;
 		}
@@ -6802,6 +7972,56 @@ int atcmd_wifi_deep_sleep_send_event (int wake_reason)
 	return _atcmd_wifi_deep_sleep_send_event(wake_reason);
 }
 
+#if defined(ATCMD_WIFI_SOFTAP_RESTORED)
+/* The boot restored the SoftAP from its fast connect record (with its
+ * stations): take it as one AT+WSOFTAP started, with the network it was
+ * saved for (NULL: not known, the defaults stay). The WSIO root's
+ * atcmd_wsio_softap_restored() and atcmd_wifi_fastconn_softap_adopt(). */
+void atcmd_wifi_softap_restored (const char *ssid, const char *security, const char *password,
+								uint8_t max_num_sta)
+{
+	atcmd_wifi_softap_t *softap = &g_atcmd_wifi_info->softap;
+	uint16_t freq;
+	uint8_t bw;
+
+	if (wifi_api_get_channel(&freq, &bw, true) == 0)
+	{
+		softap->channel_freq = freq;
+		softap->channel_bw = bw;
+	}
+
+	if (ssid && security && password)
+	{
+		snprintf(softap->ssid, sizeof(softap->ssid), "%s", ssid);
+		snprintf(softap->security, sizeof(softap->security), "%s", security);
+		snprintf(softap->password, sizeof(softap->password), "%s", password);
+	}
+
+	softap->max_num_sta.current = max_num_sta;
+	softap->active = true;
+
+	_atcmd_info("wifi_softap: restored by fast connect, ssid=%s freq=%u bw=%u",
+				softap->ssid, softap->channel_freq, softap->channel_bw);
+}
+#endif
+
+#if defined(CONFIG_ATCMD_SOFTAP) && defined(CONFIG_ATCMD_WSIO)
+/* The SoftAP's max_num_sta as set outside AT+WMAXSTA (the WSIO root's) */
+void atcmd_wifi_softap_max_num_sta_sync (uint8_t max_num_sta)
+{
+	g_atcmd_wifi_info->softap.max_num_sta.current = max_num_sta;
+}
+
+#if defined(CONFIG_NRC_SOFTAP_BSS_MAX_IDLE_S)
+/* The SoftAP's BSS max idle (s) and retry count as AT+WBSSMAXIDLE? shows them */
+void atcmd_wifi_softap_bss_max_idle (uint16_t *period, uint8_t *retry)
+{
+	*period = g_atcmd_wifi_info->softap.bss_max_idle.period;
+	*retry = g_atcmd_wifi_info->softap.bss_max_idle.retry;
+}
+#endif
+#endif
+
 bool atcmd_wifi_softap_active (void)
 {
 	atcmd_wifi_softap_t *softap = &g_atcmd_wifi_info->softap;
@@ -6809,3 +8029,145 @@ bool atcmd_wifi_softap_active (void)
 	return softap->active;
 }
 
+
+#if defined(INCLUDE_FAST_CONNECT)
+/*
+ * Fast connect: a STA link that is up when ATCMD starts on a boot that is
+ * not a deep-sleep wake came from the STA's fast connect record (a
+ * power-on, reset or WDT boot restored it; or the AP had dropped the
+ * station, ended the restored link and the supplicant rejoined before
+ * ATCMD started). Its connect event went before ATCMD registered for it,
+ * so ATCMD takes the link over here as after a deep-sleep wake
+ * (_atcmd_wifi_deep_sleep_recovery(): connected, its SSID, BSSID and
+ * security), before the HIF opens: the first command sees it connected
+ * (AT+WCONN? "connected", AT+WCONN=... to it OK, AT+WDEEPSLEEP=0 accepted).
+ * ATCMD's country is the one the recovery compares with (the retention's,
+ * which the link runs with), so the recovery leaves the country alone and
+ * the init that follows sets that same country. After the boot event the
+ * host gets the event of a link that came up by itself, as for a rejoin
+ * (atcmd_wifi_fastconn_sta_event(): +WEVENT:"CONNECT_SUCCESS").
+ */
+static bool s_atcmd_fastconn_sta_adopted;	/* until ATCMD joins on its own */
+
+void atcmd_wifi_fastconn_sta_adopt (void)
+{
+	const uint8_t *country = nrc_ps_get_retention_info()->sta_info.country;
+
+	if (system_modem_api_ps_event_user_get(PS_EVT_WAKEUP_DEEPSLEEP) == 1 ||
+			!wifi_api_connected())
+		return;
+
+	_atcmd_info("wifi_init: STA link up (fast connect%s)",
+			nrc_wifi_get_recovered_by_fast_connect(vif_id_sta) ? "" : ", rejoined");
+
+	memcpy(g_atcmd_wifi_info->country, country, 2);
+	g_atcmd_wifi_info->country[2] = '\0';
+	s_atcmd_fastconn_sta_adopted = true;
+
+	_atcmd_wifi_deep_sleep_recovery();
+}
+
+/*
+ * _atcmd_wifi_connect(), AT+WCONN (blocking forms): on the link taken over
+ * at init - or the supplicant's own rejoin of it - a join to that same
+ * target answers OK and keeps the link (no rejoin: its keys, the fast
+ * connect record and the first-sleep hold stay). The target is the
+ * command's: SSID (or BSSID alone), BSSID when given, security as the
+ * command means it (none given: "open"); the password is not compared (the
+ * record keeps a PMK). AT+WCONN alone joins the stored network, which is
+ * the link's. Any other target, or a link ATCMD joined itself, keeps the
+ * busy answer. Ends once ATCMD joins on its own (not connected then).
+ */
+bool atcmd_wifi_fastconn_sta_match (const char *bssid, const char *ssid,
+		const char *security, bool event_poll)
+{
+	atcmd_wifi_connect_t *connect = &g_atcmd_wifi_info->connect;
+
+	if (!s_atcmd_fastconn_sta_adopted)
+		return false;
+
+	if (_atcmd_wifi_disconnected())
+	{
+		s_atcmd_fastconn_sta_adopted = false;	/* the host's own join follows */
+		return false;
+	}
+
+	if (event_poll || !_atcmd_wifi_connected() ||
+			(ssid[0] && strcmp(ssid, connect->ssid) != 0) ||
+			(bssid[0] && strcasecmp(bssid, connect->bssid) != 0) ||
+			strcmp(security, connect->security) != 0)
+		return false;
+
+	_atcmd_info("wifi_connect: %s %s %s is the link fast connect restored: kept",
+				connect->ssid, connect->bssid, connect->security);
+
+	return true;
+}
+
+#if defined(CONFIG_ATCMD_SOFTAP) && !defined(CONFIG_ATCMD_WSIO)
+/*
+ * _atcmd_wifi_init(), before the HIF opens: a SoftAP the boot restored by
+ * fast connect (a power-on, reset or WDT boot; its stations restored with
+ * it, and with lwIP its address and, if it ran one, its DHCP server with
+ * the leases) is taken over as one AT+WSOFTAP started: its SSID, security,
+ * password and channel from the record and the running BSS, AT+WDHCPS?
+ * as the record had it. The init returns then: the country, TX power and
+ * NDP probe request setting are left as the SoftAP runs them.
+ */
+bool atcmd_wifi_fastconn_softap_adopt (int vif_id)
+{
+	const recovery_wpa_config_t *wpa = system_recovery_wifi_ap_get_wpa();
+	int state = nrc_wifi_get_state(vif_id);
+	const char *security = "open";	/* hostapd WPA_KEY_MGMT_NONE */
+	char ssid[sizeof(wpa->ssid) + 1];
+	char password[sizeof(wpa->password) + 1];
+
+	if ((state != WIFI_STATE_SOFTAP_START && state != WIFI_STATE_DHCPS_START) ||
+			!nrc_wifi_get_recovered_by_fast_connect(vif_id) || !wpa)
+		return false;
+
+	if (wpa->key_mgmt == (1 << 1))			/* WPA_KEY_MGMT_PSK */
+		security = "wpa2-psk";
+	else if (wpa->key_mgmt == (1 << 10))	/* WPA_KEY_MGMT_SAE */
+		security = "wpa3-sae";
+	else if (wpa->key_mgmt == (1 << 22))	/* WPA_KEY_MGMT_OWE */
+		security = "wpa3-owe";
+
+	snprintf(ssid, sizeof(ssid), "%.*s", (int)sizeof(wpa->ssid), (const char *)wpa->ssid);
+	snprintf(password, sizeof(password), "%.*s", (int)sizeof(wpa->password), wpa->password);
+	atcmd_wifi_softap_restored(ssid, security, password, wpa->max_num_sta);
+
+#if defined(SUPPORT_LWIP)
+	ip_recovery_t *ip = system_recovery_wifi_ip_get();
+
+	g_atcmd_wifi_info->softap.dhcp_server =
+			(state == WIFI_STATE_DHCPS_START && ip && ip->dhcps);
+#endif
+	return true;
+}
+#endif
+
+/* _atcmd_boot_done(), after the boot event: the link taken over at init
+ * is still up */
+void atcmd_wifi_fastconn_sta_event (void)
+{
+	atcmd_wifi_connect_t *connect = &g_atcmd_wifi_info->connect;
+
+	if (connect->recovery && _atcmd_wifi_connected())
+		ATCMD_MSG_WEVENT("\"CONNECT_SUCCESS\",\"%s\",\"%s\",\"%s\"",
+				connect->bssid, connect->ssid, connect->security);
+}
+
+/*
+ * wifi_api_start_dhcp_client() (ATCMD_WIFI_FASTCONN_IP_MODE_DHCP()), after its
+ * address reset: the link's IP mode is DHCP from now on, and the address of
+ * the link before (a static one) is not the record's any more - the record
+ * written at the bind takes the lease; without a lease no record carries the
+ * old address with the DHCP mode.
+ */
+void atcmd_wifi_fastconn_ip_mode_dhcp (void)
+{
+	nrc_ps_get_retention_info()->ip_info.ip_addr = 0;
+	system_modem_api_ps_set_ip_mode(1);
+}
+#endif /* INCLUDE_FAST_CONNECT */

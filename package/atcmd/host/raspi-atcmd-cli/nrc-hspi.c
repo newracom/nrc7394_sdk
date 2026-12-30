@@ -929,7 +929,13 @@ static int hspi_reopen (enum HSPI_EIRQ_MODE mode)
 	if (!HSPI_ACTIVE())
 		return -1;
 
-	if (hspi_status_update() != 0)
+	/*
+	 * The target booted again: its HSPI queues are new. Their geometry is
+	 * read again once its HSPI says it is up ("NRC-HSPI", up to 10 s), as
+	 * at the open - the counts alone, read too early after the boot, left
+	 * every later read failing (bench 11-09, a root-only reset).
+	 */
+	if (hspi_ready(&g_hspi_info) != 0 || hspi_status_update() != 0)
 		return -1;
 
 	switch (mode)

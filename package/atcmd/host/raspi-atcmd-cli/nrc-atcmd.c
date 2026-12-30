@@ -190,10 +190,41 @@ static void nrc_atcmd_set_return (int ret)
 	pthread_mutex_unlock(&g_atcmd_info.ret.mutex);
 }
 
+/*
+ * How long a command without a timeout of its own waits for OK / ERROR, in
+ * seconds; 0 (the default) waits for ever, as this CLI always did. A daemon
+ * (a gateway) sets one: a target that stops answering must not hang it.
+ */
+static int g_atcmd_timeout_sec = 0;
+
+/* the reply wait runs on CLOCK_MONOTONIC: a step of the wall clock (NTP on
+ * a Pi that booted without one) must not stretch or cut a timeout */
+__attribute__((constructor)) static void nrc_atcmd_init_cond (void)
+{
+	pthread_condattr_t attr;
+
+	pthread_condattr_init(&attr);
+	pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+	pthread_cond_destroy(&g_atcmd_info.ret.cond);
+	pthread_cond_init(&g_atcmd_info.ret.cond, &attr);
+	pthread_condattr_destroy(&attr);
+}
+
+int nrc_atcmd_set_timeout (int sec)
+{
+	int prev = g_atcmd_timeout_sec;
+
+	g_atcmd_timeout_sec = (sec > 0) ? sec : 0;
+
+	return prev;
+}
+
 static void nrc_atcmd_wait_return (char *cmd)
 {
 	static bool fw_update = false;
-	uint8_t timeout = 0;
+	int timeout = g_atcmd_timeout_sec;
+	struct timespec abstime;
+	bool timed_out = false;
 	int ret = 0;
 
 	if (strcmp(cmd, "ATZ\r\n") == 0)
@@ -218,21 +249,39 @@ static void nrc_atcmd_wait_return (char *cmd)
 	else if (strlen(cmd) > 14 && memcmp(cmd, "AT+WDEEPSLEEP=", 14) == 0)
 		nrc_atcmd_set_ready(false);
 
+	if (timeout > 0)
+	{
+		clock_gettime(CLOCK_MONOTONIC, &abstime);
+		abstime.tv_sec += timeout;
+	}
+
 	pthread_mutex_lock(&g_atcmd_info.ret.mutex);
 
-	if (timeout == 0)
-		ret = pthread_cond_wait(&g_atcmd_info.ret.cond, &g_atcmd_info.ret.mutex);
-	else
+	/*
+	 * Wait on the value, not on the signal alone: a reply the receive thread
+	 * took before this thread got here has already signalled (and nobody
+	 * was waiting), and a spurious wakeup is no reply.
+	 */
+	while (g_atcmd_info.ret.val == ATCMD_RET_WAIT)
 	{
-		struct timeval curtime;
-		struct timespec abstime;
+		if (timeout == 0)
+			ret = pthread_cond_wait(&g_atcmd_info.ret.cond, &g_atcmd_info.ret.mutex);
+		else
+			ret = pthread_cond_timedwait(&g_atcmd_info.ret.cond, &g_atcmd_info.ret.mutex, &abstime);
 
-		gettimeofday(&curtime, NULL);
+		if (ret == ETIMEDOUT)
+		{
+			/* a reply that came in with the timeout still counts */
+			if (g_atcmd_info.ret.val == ATCMD_RET_WAIT)
+			{
+				g_atcmd_info.ret.val = ATCMD_RET_TIMEOUT;
+				timed_out = true;
+			}
+			break;
+		}
 
-		abstime.tv_sec = curtime.tv_sec + timeout;
-		abstime.tv_nsec = curtime.tv_usec * 1000;
-
-		ret = pthread_cond_timedwait(&g_atcmd_info.ret.cond, &g_atcmd_info.ret.mutex, &abstime);
+		if (ret != 0)
+			break;
 	}
 
 	pthread_mutex_unlock(&g_atcmd_info.ret.mutex);
@@ -248,8 +297,8 @@ static void nrc_atcmd_wait_return (char *cmd)
 			break;
 
 		case ETIMEDOUT:
-			log_info("NO RETURN\n");
-			nrc_atcmd_set_return(ATCMD_RET_TIMEOUT);
+			if (timed_out)
+				log_info("NO RETURN (%d sec)\n", timeout);
 			break;
 
 		default:
@@ -374,6 +423,10 @@ static atcmd_rxd_t *nrc_atcmd_alloc_rxd (enum ATCMD_DATA_TYPE type)
 
 		switch (type)
 		{
+			case ATCMD_DATA_WSIO:
+				strcpy(rxd->wsio.src_mac, "00:00:00:00:00:00");
+				break;
+
 			case ATCMD_DATA_SOCKET:
 				rxd->id = -1;
 				strcpy(rxd->remote_addr, "0.0.0.0");
@@ -443,10 +496,16 @@ static int nrc_atcmd_recv_boot (char *msg, int len)
 	return 0;
 }
 
+/* the fields of one +<cmd>: line the callback gets: +WSIONODE has 13 (the
+ * tree's), 23 on a root built with the Canopy module (its 10 after); past
+ * this many the rest stays in the last field (argc never counts past the
+ * array) */
+#define ATCMD_INFO_ARGV_MAX	32
+
 static int nrc_atcmd_recv_info (char *msg, int len)
 {
 	char *cmd;
-	char *argv[10];
+	char *argv[ATCMD_INFO_ARGV_MAX];
 	int argc;
 	int i;
 
@@ -466,16 +525,15 @@ static int nrc_atcmd_recv_info (char *msg, int len)
 
 	len -= (1 + strlen(cmd) + 1); /* +<cmd>: */
 
-	for (i = 0 ; i < len ; i++)
+	/* argc counted every field but only 10 fit: the callback read past the
+	 * array for a longer line (a node's +WSIONODE answer printed with
+	 * pieces of other strings, non-UTF-8 bytes on the host's stdout) */
+	for (i = 0 ; i < len && argc < ATCMD_INFO_ARGV_MAX ; i++)
 	{
 		if (msg[i] == ',')
 		{
 			msg[i] = '\0';
-
-			if (argc < 10)
-				argv[argc] = &msg[i + 1];
-
-			argc++;
+			argv[argc++] = &msg[i + 1];
 		}
 	}
 
@@ -485,7 +543,7 @@ static int nrc_atcmd_recv_info (char *msg, int len)
 	return 0;
 }
 
-static int nrc_atcmd_recv_event (char *msg, int len)
+static int nrc_atcmd_recv_event (char *msg, int len, bool wsio)
 {
 	const char *name[ATCMD_EVENT_NUM] =
 	{
@@ -502,6 +560,9 @@ static int nrc_atcmd_recv_event (char *msg, int len)
 		/* Wi-Fi Events */
 		[ATCMD_WEVENT_CONNECT_SUCCESS] = "CONNECT_SUCCESS",
 		[ATCMD_WEVENT_DISCONNECT] = "DISCONNECT",
+
+		[ATCMD_WEVENT_STA_CONNECT] = "STA_CONNECT",
+		[ATCMD_WEVENT_STA_DISCONNECT] = "STA_DISCONNECT",
 
 		[ATCMD_WEVENT_DHCP_START] = "DHCP_START",
 		[ATCMD_WEVENT_DHCP_STOP] = "DHCP_STOP",
@@ -527,37 +588,53 @@ static int nrc_atcmd_recv_event (char *msg, int len)
 		[ATCMD_SEVENT_SEND_ERROR] = "SEND_ERROR",
 		[ATCMD_SEVENT_RECV_READY] = "RECV_READY",
 		[ATCMD_SEVENT_RECV_ERROR] = "RECV_ERROR",
+
+		/* WSIO Events */
+		[ATCMD_WSIOEVENT_ROOT_UP] = "ROOT_UP",
+		[ATCMD_WSIOEVENT_ROOT_FAIL] = "ROOT_FAIL",
+		[ATCMD_WSIOEVENT_SEND_DONE] = "SEND_DONE",
+		[ATCMD_WSIOEVENT_SEND_IDLE] = "SEND_IDLE",
+		[ATCMD_WSIOEVENT_SEND_DROP] = "SEND_DROP",
+		[ATCMD_WSIOEVENT_SEND_EXIT] = "SEND_EXIT",
+		[ATCMD_WSIOEVENT_SEND_ERROR] = "SEND_ERROR",
+		[ATCMD_WSIOEVENT_TX_RESULT] = "TX_RESULT",
+		[ATCMD_WSIOEVENT_RX_DROP] = "RX_DROP",
+		[ATCMD_WSIOEVENT_PING_DONE] = "PING_DONE",
+		[ATCMD_WSIOEVENT_TREE_FAIL] = "TREE_FAIL",
+		[ATCMD_WSIOEVENT_BC_DONE] = "BC_DONE",
 	};
-	char *argv[10];
+	/* +WSIOEVENT shares names with +SEVENT (SEND_DROP, ...): each prefix
+	 * looks in its own range */
+	int start = wsio ? ATCMD_WSIOEVENT_START : ATCMD_EVENT_START;
+	int end = wsio ? ATCMD_EVENT_END : ATCMD_WSIOEVENT_START;
+	int prefix = wsio ? 11 : 8;
+	char *argv[ATCMD_INFO_ARGV_MAX];
 	int argc;
 	int event;
 	int i;
 
-	if (!msg || !len)
+	if (!msg || len < prefix)
 		return -1;
 
-	msg += 8;
-	len -= 8;
+	msg += prefix;
+	len -= prefix;
 
 	argv[0] = msg;
 	argc = 1;
 
-	for (i = 0 ; i < len ; i++)
+	/* as nrc_atcmd_recv_info(): argc never counts past the array */
+	for (i = 0 ; i < len && argc < ATCMD_INFO_ARGV_MAX ; i++)
 	{
 		if (msg[i] == ',')
 		{
 			msg[i] = '\0';
-
-			if (argc < 10)
-				argv[argc] = &msg[i + 1];
-
-			argc++;
+			argv[argc++] = &msg[i + 1];
 		}
 	}
 
 	nrc_atcmd_param_to_str(argv[0], argv[0], strlen(argv[0]));
 
-	for (event = ATCMD_EVENT_START ; event < ATCMD_EVENT_END ; event++)
+	for (event = start ; event < end ; event++)
 	{
 		if (strcmp(argv[0], "TCP_ERROR") == 0)
 			strcpy(argv[0], "RECV_ERROR");
@@ -660,6 +737,76 @@ static atcmd_rxd_t *nrc_atcmd_recv_rxd (char *msg)
 	return rxd;
 
 invalid_rxd:
+
+	free(rxd);
+
+	return NULL;
+}
+
+/*
+ * +WSIORXD:<len>,"<mac>" and, with AT+WSIOPROTO,
+ * +WSIORXP:<proto>,<len>,"<mac>" - the data follows either the same way
+ */
+static atcmd_rxd_t *nrc_atcmd_recv_rxd_wsio (char *msg)
+{
+	atcmd_rxd_t *rxd = NULL;
+	char *argv[3];
+	int argc, want, a = 0;
+	int i;
+
+	if (!msg)
+		return NULL;
+
+	rxd = nrc_atcmd_alloc_rxd(ATCMD_DATA_WSIO);
+	if (!rxd)
+		return NULL;
+
+	if (memcmp(msg, "+WSIORXD:", 9) == 0)
+		want = 2;
+	else if (memcmp(msg, "+WSIORXP:", 9) == 0)
+		want = 3;
+	else
+		goto invalid_rxd_wsio;
+
+	msg += 9;
+
+	for (i = 0, argc = 0 ; msg[i] ; i++)
+	{
+		if (i == 0 || msg[i] == ',')
+		{
+			if (argc == want)
+				goto invalid_rxd_wsio;
+
+			argv[argc++] = msg + (i ? i + 1 : 0);
+
+			if (i)
+				msg[i] = '\0';
+		}
+	}
+
+	if (argc != want)
+		goto invalid_rxd_wsio;
+
+	if (want == 3)
+	{
+		rxd->wsio.proto = atoi(argv[a++]);
+		if (rxd->wsio.proto <= 0 || rxd->wsio.proto > 0xFFFF)
+			goto invalid_rxd_wsio;
+	}
+
+	rxd->length = atoi(argv[a]);
+	if (rxd->length < 0)
+		goto invalid_rxd_wsio;
+
+	if (!nrc_atcmd_param_to_str(argv[a + 1], rxd->wsio.src_mac, sizeof(rxd->wsio.src_mac)))
+		goto invalid_rxd_wsio;
+
+	if (strlen(rxd->wsio.src_mac) != ATCMD_MACADDR_LEN)
+		goto invalid_rxd_wsio;
+
+	return rxd;
+
+invalid_rxd_wsio:
 
 	free(rxd);
 
@@ -781,9 +928,11 @@ void nrc_atcmd_recv (char *buf, int len)
 		ATCMD_MSG_BEVENT,
 		ATCMD_MSG_WEVENT,
 		ATCMD_MSG_SEVENT,
+		ATCMD_MSG_WSIOEVENT,
 		ATCMD_MSG_DATA_SOCKET,
 		ATCMD_MSG_DATA_SFUSER,
 		ATCMD_MSG_DATA_SFSYSUSER,
+		ATCMD_MSG_DATA_WSIO,
 
 		ATCMD_MSG_NONE = 255,
 	};
@@ -793,7 +942,7 @@ void nrc_atcmd_recv (char *buf, int len)
 		int type;
 
 		int cnt;
-		char buf[ATCMD_MSG_LEN_MAX + 1];
+		char buf[ATCMD_RECV_MSG_LEN_MAX + 1];
 	}  msg =
 	{
 		.type = ATCMD_MSG_NONE,
@@ -813,6 +962,7 @@ void nrc_atcmd_recv (char *buf, int len)
 		.cnt = 0,
 		.buf = { 0, }
 	};
+	char c;
 	int i;
 
 	for (i = 0 ; i < len ; i++)
@@ -852,20 +1002,45 @@ void nrc_atcmd_recv (char *buf, int len)
 			}
 		}
 
-		if (msg.cnt >= ATCMD_MSG_LEN_MAX)
+		c = buf[i];
+
+		/*
+		 * A lone CR or a NUL ends a message too: the target's 128-byte
+		 * message buffer (atcmd.h ATCMD_MSG_LEN_MAX) turns the LF of a line
+		 * of 125 characters into a NUL ("...\r" NUL, then the next message
+		 * at once). Without this both ran into one message past the limit
+		 * and were dropped (+WSIONODE: answers of hop-2 nodes, whose path
+		 * makes the line that long). The CR / LF is made up here, the
+		 * byte read again in the next round.
+		 */
+		if (msg.type != ATCMD_MSG_NONE && msg.cnt > 0)
 		{
-			msg.buf[ATCMD_MSG_LEN_MAX] = '\0';
+			if (msg.buf[msg.cnt - 1] == '\r' && c != '\n')
+			{
+				c = '\n';
+				i--;
+			}
+			else if (c == '\0')
+			{
+				c = '\r';
+				i--;
+			}
+		}
+
+		if (msg.cnt >= ATCMD_RECV_MSG_LEN_MAX)
+		{
+			msg.buf[ATCMD_RECV_MSG_LEN_MAX] = '\0';
 			log_info("type: %d\n", msg.type);
 			log_info("message: %d, %s\n", msg.cnt, msg.buf);
 
 			if (msg.type != ATCMD_MSG_NONE)
-				log_error("message length (%d) > %d\n", msg.cnt, ATCMD_MSG_LEN_MAX);
+				log_error("message length (%d) > %d\n", msg.cnt, ATCMD_RECV_MSG_LEN_MAX);
 
 			msg.type = ATCMD_MSG_NONE;
 			msg.cnt = 0;
 		}
 
-		msg.buf[msg.cnt++] = buf[i];
+		msg.buf[msg.cnt++] = c;
 
 		switch (msg.type)
 		{
@@ -950,6 +1125,17 @@ void nrc_atcmd_recv (char *buf, int len)
 					msg.type = ATCMD_MSG_DATA_SOCKET;
 					continue;
 				}
+				else if (msg.cnt == 9 && (memcmp(msg.buf, "+WSIORXD:", msg.cnt) == 0 ||
+										  memcmp(msg.buf, "+WSIORXP:", msg.cnt) == 0))
+				{
+					msg.type = ATCMD_MSG_DATA_WSIO;
+					continue;
+				}
+				else if (msg.cnt == 11 && memcmp(msg.buf, "+WSIOEVENT:", msg.cnt) == 0)
+				{
+					msg.type = ATCMD_MSG_WSIOEVENT;
+					continue;
+				}
 				else if (msg.cnt == 12 && memcmp(msg.buf, "+RXD_SFUSER:", msg.cnt) == 0)
 				{
 					msg.type = ATCMD_MSG_DATA_SFUSER;
@@ -990,13 +1176,23 @@ void nrc_atcmd_recv (char *buf, int len)
 				case ATCMD_MSG_BEVENT:
 				case ATCMD_MSG_WEVENT:
 				case ATCMD_MSG_SEVENT:
-					nrc_atcmd_recv_event(msg.buf, msg.cnt);
+					nrc_atcmd_recv_event(msg.buf, msg.cnt, false);
+					break;
+
+				case ATCMD_MSG_WSIOEVENT:
+					nrc_atcmd_recv_event(msg.buf, msg.cnt, true);
 					break;
 
 				case ATCMD_MSG_DATA_SOCKET:
 					data.rxd = nrc_atcmd_recv_rxd(msg.buf);
 					if (!data.rxd)
 						atcmd_log_recv("!!! RXD FAIL !!!\n");
+					break;
+
+				case ATCMD_MSG_DATA_WSIO:
+					data.rxd = nrc_atcmd_recv_rxd_wsio(msg.buf);
+					if (!data.rxd)
+						atcmd_log_recv("!!! WSIORXD FAIL !!!\n");
 					break;
 
 				case ATCMD_MSG_DATA_SFUSER:

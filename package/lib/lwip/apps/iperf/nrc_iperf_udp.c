@@ -25,30 +25,25 @@
 
 #include <string.h>
 #include <stdbool.h>
-#include "lwip/etharp.h"
-
 #include "util_trace.h"
 
 #include "nrc_iperf.h"
 #include "nrc_iperf_tcp.h"
 
-#include "api_wifi.h"
-
-#if LWIP_BRIDGE
-extern struct netif br_netif;
-#endif
-
 struct udp_client_data {
 	iperf_opt_t *option;
 	struct udp_client_data *next;
+	int32_t base;		/* the client's first id: 0 (iperf 2.0.x) or 1 */
+	bool reported;		/* FIN answered; kept a while for FIN retransmits */
+	bool hdr16;		/* 16 B UDP header (iperf 2.0.10+): the report goes at 16, else 12 */
 };
 
 #define MAX_REPORT_LOG_SIZE 512
+/* iperf2 clients retransmit FIN for 2 s (2.0.x: 10 x 250 ms) until the report comes */
+#define IPERF_UDP_FIN_LINGER	3.0
 
 char iperf_udp_server_report_log[MAX_REPORT_LOG_SIZE];
 size_t iperf_udp_server_report_offset;
-
-static struct udp_client_data *udp_client_list = NULL;
 
 extern void sys_arch_msleep(u32_t delay_ms);
 extern bool wpa_driver_get_associate_status(uint8_t vif);
@@ -64,7 +59,7 @@ static void iperf_udp_client_init_payload (iperf_udp_datagram_t *datagram, int32
 
 	payload = (char *)&datagram->client_header;
 
-	if (datagram->client_header.flags & IPERF_FLAG_HDR_VER1)
+	if (ntohl(datagram->client_header.flags) & IPERF_FLAG_HDR_VER1)
 		payload += IPERF_CLIENT_HDR1_SIZE;
 	else
 		payload += IPERF_CLIENT_HDR0_SIZE;
@@ -84,6 +79,8 @@ static void iperf_udp_client_init_datagram (iperf_opt_t * option,
 											iperf_udp_datagram_t *datagram)
 {
 	bool client_header_ver1 = false;
+	int32_t amount = option->mAmountInBytes ? (int32_t)option->mAmount :
+											  -(int32_t)option->mAmount;
 
 	datagram->id = htonl(0);
 	datagram->tv_sec = htonl(0);
@@ -94,7 +91,7 @@ static void iperf_udp_client_init_datagram (iperf_opt_t * option,
 	datagram->client_header.mPort = htonl(option->mPort);
 	datagram->client_header.bufferlen = htonl(0);
 	datagram->client_header.mWindowSize = htonl(0);
-	datagram->client_header.mAmount = htonl(-(option->mAmount));
+	datagram->client_header.mAmount = htonl(amount);
 	if (client_header_ver1)
 	{
 		datagram->client_header.mRate = htonl(IPERF_DEFAULT_UDP_RATE);
@@ -111,12 +108,13 @@ static void iperf_udp_client_report(iperf_opt_t *option)
 	iperf_time_t end_time = option->client_info.end_time - option->client_info.start_time;
 	iperf_time_t interval = end_time;
 
-	uint64_t byte = option->client_info.datagram_cnt * option->mBufLen;
+	uint64_t byte = option->client_info.send_byte;
 	uint32_t bps = byte_to_bps(interval, byte);
 
 	float byte_disp = 0.0f, bps_disp = 0.0f;
 	char byte_unit_str[8];
 	char bps_unit_str[8];
+	char link_info[80];
 	char format = option->mFormat;
 
 	iperf_format_output(byte, bps, format,
@@ -124,51 +122,11 @@ static void iperf_udp_client_report(iperf_opt_t *option)
 					byte_unit_str, sizeof(byte_unit_str),
 					bps_unit_str, sizeof(bps_unit_str));
 
-	uint8_t snr = 0;
-	int8_t rssi = 0;
-	tWIFI_DEVICE_MODE mode;
-
-	nrc_wifi_get_device_mode(0, &mode);
-
-	if (mode == WIFI_MODE_STATION) {
-		nrc_wifi_get_snr(0, &snr);
-		nrc_wifi_get_rssi(0, &rssi);
-	} else {
-		const ip4_addr_t *ip_addr;
-		struct eth_addr *mac_addr;
-		STA_INFO info;
-
-		if (etharp_find_addr(nrc_netif[0], (const ip4_addr_t *) &option->addr, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-		} else if (etharp_find_addr(nrc_netif[1], (const ip4_addr_t *) &option->addr, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-#if LWIP_BRIDGE
-		} else if (etharp_find_addr(&br_netif, (const ip4_addr_t *) &option->addr, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else {
-				nrc_wifi_get_snr(1, &snr);
-				nrc_wifi_get_rssi(1, &rssi);
-			}
-#endif
-		} else {
-			CPA("##### [%s] etharp_find_addr failed\n", __func__);
-		}
-	}
+	iperf_format_wireless_link(&option->addr, link_info, sizeof(link_info));
 
 	nrc_iperf_spin_lock();
-	CPA("\n[iperf UDP Client Report for server %s, snr:%u, rssi:%d]\n",
-	    ipaddr_ntoa(&option->addr), snr, rssi);
+	CPA("\n[iperf UDP Client Report for server %s%s]\n",
+	    ipaddr_ntoa(&option->addr), link_info);
 	CPA("  Interval          Transfer      Bandwidth\n");
 	CPA("  %4.1f - %4.1f sec  %7.2f %6s  %7.2f %6s\n",
 	     start_time, end_time, byte_disp, byte_unit_str, bps_disp, bps_unit_str);
@@ -179,7 +137,8 @@ static void iperf_udp_client_report(iperf_opt_t *option)
 static void iperf_udp_client_report_from_server(iperf_server_header_t *header, char format)
 {
 	iperf_time_t time = ntohl(header->stop_sec) + (ntohl(header->stop_usec) / 1000000.0);
-	int32_t byte = ntohl(header->total_len2);
+	uint64_t byte = ((uint64_t)ntohl(header->total_len1) << 32) |
+						ntohl(header->total_len2);
 	int32_t datagrams = ntohl(header->datagrams);
 	int32_t errors = ntohl(header->error_cnt);
 	iperf_time_t jitter = ntohl(header->jitter1) + (ntohl(header->jitter2) / 1000000.0);
@@ -207,82 +166,67 @@ static void iperf_udp_client_report_from_server(iperf_server_header_t *header, c
 	nrc_iperf_spin_unlock();
 }
 
-static int iperf_await_server_fin_packet (iperf_opt_t * option, 	iperf_udp_datagram_t *datagram)
+static int iperf_await_server_fin_packet(iperf_opt_t *option,
+											iperf_udp_datagram_t *datagram,
+											uint32_t datagram_len,
+											const struct sockaddr *to,
+											socklen_t tolen)
 {
 	int rc;
 	fd_set readSet;
-	const int CLIENTHDRACK =  0x2;
 	struct timeval timeout;
 	int ack_success = 0;
-	int count = 20 ;
+	int count = 20;
 	int mySocket = option->mSock;
 	iperf_udp_datagram_t *buf = NULL;
+	struct sockaddr_storage from;
+	socklen_t fromlen;
+
 	buf = (iperf_udp_datagram_t *)mem_malloc(IPERF_DEFAULT_DATA_BUF_LEN);
 	if (!buf){
 		return 0;
 	}
-	memset(buf, 0, IPERF_DEFAULT_DATA_BUF_LEN);
 
 	while (--count >= 0) {
 		FD_ZERO(&readSet);
 		FD_SET(mySocket, &readSet);
 		timeout.tv_sec  = 0;
 		timeout.tv_usec = 100000; // 100 milliseconds
-		rc = select(mySocket+1, &readSet, NULL, NULL, &timeout);
+		rc = select(mySocket + 1, &readSet, NULL, NULL, &timeout);
 		if (rc == 0) {
-			rc = write(mySocket, datagram, option->mBufLen);
-		} else {
-			rc = read(mySocket, (char*)buf, IPERF_DEFAULT_DATA_BUF_LEN);
-			if (rc == sizeof(struct client_hdr_ack)) {
-				struct client_hdr_ack *ack =  (struct client_hdr_ack *)(buf);
-				if (ntohl(ack->typelen.type) == CLIENTHDRACK) {
-					continue;
-				}
-			}
-
-			if (rc > 0) {
-				ack_success = 1;
+			if (iperf_send(mySocket, (const char *)datagram, datagram_len,
+							to, tolen) < 0)
 				break;
-			}
+			continue;
 		}
+		if (rc < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+
+		fromlen = sizeof(from);
+		rc = recvfrom(mySocket, (char *)buf, IPERF_DEFAULT_DATA_BUF_LEN, 0,
+					  (struct sockaddr *)&from, &fromlen);
+		if (rc < (IPERF_UDP_DATAGRAM_HDR_SIZE + IPERF_SERVER_HDR0_SIZE))
+			continue;
+
+		ack_success = 1;
+		break;
 	}
-	if ((!ack_success))
+	if (!ack_success) {
 		CPA("Not received server fin packet\n");
-	else
-		iperf_udp_client_report_from_server((iperf_server_header_t *)&buf->server_header, option->mFormat);
-
-	if(buf) mem_free(buf);
-	return ack_success;
-}
-
-uint16_t iperf_udp_client_send_delay(u32_t bandwidth, u32_t data_size)
-{
-	u16_t time_delay = ((8*data_size* 1000) / bandwidth);
-
-	if(!time_delay)
-		time_delay = 1;
-	//CPA("packet delay = %d ms, bandwidth = %d  data_size = %d\n" , time_delay ,bandwidth, data_size);
-	return time_delay;
-}
-
-ATTR_NC __attribute__((optimize("O3"))) bool iperf_check_throttle(iperf_opt_t * option)
-{
-	iperf_time_t now;
-	iperf_time_t interval;
-	uint32_t byte;
-	uint32_t bps;
-
-	iperf_get_time(&now);
-
-	byte = option->client_info.datagram_cnt * option->mBufLen;
-	interval = now - option->client_info.start_time;
-	bps = byte_to_bps(interval, byte);
-
-	if (bps < option->mAppRate) {
-		return true;
 	} else {
-		return false;
+		/* the report at 12 (an older server) or 16 (2.0.10+, id2) */
+		iperf_server_header_t *sh = (iperf_server_header_t *)&buf->server_header;
+		if (!(ntohl(sh->flags) & IPERF_FLAG_HDR_VER1) &&
+			rc >= 16 + IPERF_SERVER_HDR0_SIZE)
+			sh = (iperf_server_header_t *)((char *)buf + 16);
+		iperf_udp_client_report_from_server(sh, option->mFormat);
 	}
+
+	mem_free(buf);
+	return ack_success;
 }
 
 ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_client(void *pvParameters)
@@ -292,14 +236,13 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_client(void *pvParameters
 	iperf_time_t start_time, now, duration;
 	struct sockaddr_storage to;
 	struct sockaddr_storage bind;
-	int count = 0;
 	int tosval;
 	uint8_t vif = 0;
-	uint16_t delay;
 	uint32_t packet_count = 0;
 	iperf_udp_datagram_t *datagram = NULL;
 	iperf_opt_t * option  = pvParameters;
 	TaskHandle_t task_handle = option->task_handle;
+	bool final_sent = false;
 
 	int alloc_size = (option->mBufLen < IPERF_DEFAULT_DATA_BUF_LEN) ? IPERF_DEFAULT_DATA_BUF_LEN : option->mBufLen;
 	const int multisend_num = 3;
@@ -322,10 +265,13 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_client(void *pvParameters
 		goto task_exit;
 	}
 
-#if LWIP_IPV4
-		if(IP_IS_V4(&option->addr)) {
-			struct sockaddr_in *to4 = (struct sockaddr_in*)&to;
-			struct sockaddr_in *bind4 = (struct sockaddr_in*)&bind;
+	#if LWIP_IPV4
+			if(IP_IS_V4(&option->addr)) {
+				struct sockaddr_in *to4 = (struct sockaddr_in*)&to;
+				struct sockaddr_in *bind4 = (struct sockaddr_in*)&bind;
+
+				memset(&to, 0, sizeof(to));
+				memset(&bind, 0, sizeof(bind));
 
 			sock = socket(AF_INET, SOCK_DGRAM, 0);
 			if (sock < 0) {
@@ -375,32 +321,37 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_client(void *pvParameters
 	CPA("------------------------------------------------------------\n");
 	CPA("Client connecting to %s, UDP port %d\n",
 		ipaddr_ntoa(&option->addr), option->mPort);
-	CPA("Sending %ld byte datagrams, Duration %4.1f sec\n",
-		option->mBufLen, option->mAmount / 100.0);
+	if (option->mAmountInBytes) {
+		CPA("Sending %lu bytes with up to %lu byte datagrams\n",
+			(unsigned long)option->mAmount, (unsigned long)option->mBufLen);
+	} else {
+		CPA("Sending %lu byte datagrams, Duration %4.1f sec\n",
+			(unsigned long)option->mBufLen, option->mAmount / 100.0);
+	}
 	CPA("------------------------------------------------------------\n");
 	nrc_iperf_spin_unlock();
 
 	iperf_get_time(&start_time);
-	duration = (option->mAmount / 100.);
+	duration = option->mAmountInBytes ? 0.0 : (option->mAmount / 100.0);
 
 	option->mSock = sock;
 	option->client_info.start_time = start_time;
 	option->client_info.duration= duration;
 
-	delay = iperf_udp_client_send_delay(option->mAppRate,option->mBufLen);
 	vif = wifi_get_vif_id(&option->addr);
 
 	if (option->mInterval > 0) {
-		xTaskCreate(nrc_iperf_periodic_report, "iperf_udp_client_report", 1024,
-			(void *) option, LWIP_IPERF_TASK_PRIORITY, &option->client_info.periodic_report_task);
+		if (xTaskCreate(nrc_iperf_periodic_report, "iperf_udp_client_report", 1024,
+				(void *) option, LWIP_IPERF_TASK_PRIORITY,
+				&option->client_info.periodic_report_task) != pdPASS) {
+			option->client_info.periodic_report_task = NULL;
+			CPA("%s periodic report task creation failed\n", __func__);
+		}
 	}
 
 	while (1)
 	{
 		iperf_get_time(&now);
-
-		datagram->tv_sec = htonl((uint32_t)now);
-		datagram->tv_usec = htonl((uint32_t)((now - ntohl(datagram->tv_sec)) * 1000000));
 
 		if (wpa_driver_get_associate_status(vif)== false){
 			option->client_info.end_time = now;
@@ -408,34 +359,83 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_client(void *pvParameters
 			break;
 		}
 
-		if (option->mForceStop || iperf_time_expried(start_time, duration) ){
+		if (option->mForceStop ||
+			(!option->mAmountInBytes && iperf_time_expried(start_time, duration)) ||
+			(option->mAmountInBytes &&
+			 option->client_info.send_byte >= option->mAmount)) {
+			int32_t last_id = packet_count ? ~(int32_t)(packet_count - 1) : -1;
+
 			option->client_info.end_time = now;
-			datagram->id = htonl(~(packet_count-1));
+			if (packet_count == 0)
+				break;
+
+			datagram->id = htonl(last_id);
+			datagram->tv_sec = htonl((uint32_t)now);
+			datagram->tv_usec = htonl((uint32_t)((now - (uint32_t)now) * 1000000));
 			if(iperf_send(sock, (const char *)datagram, option->mBufLen,
-				 (struct sockaddr*)&to, sizeof(to)) == -1)
+				 (struct sockaddr*)&to, sizeof(struct sockaddr_in)) == -1) {
 				CPA("[%s] iperf udp server report fail\n", __func__);
+			} else {
+				final_sent = true;
+			}
 
 			break;
 		}else{
 			for (multisend = 0; multisend < multisend_num; multisend++) {
-				if(iperf_check_throttle(option)){
-					datagram->id = htonl(packet_count);
-					if(iperf_send(sock, (const char *)datagram, option->mBufLen,
-						(struct sockaddr*)&to, sizeof(to)) != -1) {
-						option->client_info.datagram_cnt++;
-						packet_count++;
+				uint32_t send_len = option->mBufLen;
+
+				if (option->mAmountInBytes) {
+					uint64_t remaining = option->mAmount - option->client_info.send_byte;
+
+					if (remaining == 0)
+						break;
+					if (remaining <= send_len) {
+						send_len = (uint32_t)remaining;
+					} else if ((remaining - send_len) < IPERF_UDP_DATAGRAM_HDR_SIZE) {
+						send_len -= IPERF_UDP_DATAGRAM_HDR_SIZE -
+									(uint32_t)(remaining - send_len);
 					}
-				} else {
+				}
+
+				if ((packet_count == 0 && send_len < IPERF_UDP_CLIENT_HDR0_SIZE) ||
+					(packet_count > 0 && send_len < IPERF_UDP_DATAGRAM_HDR_SIZE)) {
+					CPA("%s cannot represent requested byte count with %lu byte datagrams\n",
+						__func__, (unsigned long)option->mBufLen);
+					option->mForceStop = true;
 					break;
 				}
+
+				iperf_get_time(&now);
+				datagram->id = htonl(packet_count);
+				datagram->tv_sec = htonl((uint32_t)now);
+				datagram->tv_usec = htonl((uint32_t)((now - (uint32_t)now) * 1000000));
+				if (iperf_send(sock, (const char *)datagram, send_len,
+						(struct sockaddr*)&to, sizeof(struct sockaddr_in)) < 0) {
+					CPA("%s UDP send failed: %s\n", __func__, strerror(errno));
+					option->mForceStop = true;
+					break;
+				}
+
+				option->client_info.datagram_cnt++;
+				option->client_info.send_byte += send_len;
+				packet_count++;
+
+				if (option->mAmountInBytes &&
+					option->client_info.send_byte >= option->mAmount)
+					break;
 			}
 
-			/* put a actual delay to calculate bandwidth exactly */
-			{
-				iperf_time_t dummy;
-				iperf_get_time(&dummy);
-				if ((dummy - now) < delay)
-					sys_arch_msleep(delay - (dummy-now));
+			if (option->mAppRate > 0) {
+				iperf_time_t after_send;
+				double expected_ms;
+				double elapsed_ms;
+
+				iperf_get_time(&after_send);
+				expected_ms = ((double)option->client_info.send_byte * 8.0 * 1000.0) /
+							  option->mAppRate;
+				elapsed_ms = (after_send - start_time) * 1000.0;
+				if (expected_ms - elapsed_ms >= 1.0)
+					sys_arch_msleep((uint32_t)(expected_ms - elapsed_ms));
 			}
 		}
 	}
@@ -448,9 +448,10 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_client(void *pvParameters
 
 	iperf_udp_client_report(option);
 
-	if (wpa_driver_get_associate_status(vif) == true &&
+	if (final_sent && wpa_driver_get_associate_status(vif) == true &&
 		!ip4_addr_ismulticast(ip_2_ip4(&option->addr))) {
-		iperf_await_server_fin_packet(option, datagram);
+		iperf_await_server_fin_packet(option, datagram, option->mBufLen,
+			(struct sockaddr *)&to, sizeof(struct sockaddr_in));
 	}
 
 exit:
@@ -471,7 +472,7 @@ task_exit:
 	vTaskDelete(NULL);
 }
 
-static struct udp_client_data *udp_new_client(iperf_opt_t *option)
+static struct udp_client_data *udp_new_client(struct udp_client_data **list, iperf_opt_t *option)
 {
 	struct udp_client_data *udp_c_data = NULL;
 
@@ -490,26 +491,26 @@ static struct udp_client_data *udp_new_client(iperf_opt_t *option)
 		return NULL;
 	}
 	memcpy(udp_c_data->option, option, sizeof(iperf_opt_t));
-	udp_c_data->next = udp_client_list;
-	udp_client_list = udp_c_data;
+	udp_c_data->next = *list;
+	*list = udp_c_data;
 
 	if (option->mInterval > 0) {
-		xTaskCreate(nrc_iperf_periodic_report, "iperf_udp_server_report", 1024,
-			(void *) udp_c_data->option, LWIP_IPERF_TASK_PRIORITY, &udp_c_data->option->server_info.periodic_report_task);
+		if (xTaskCreate(nrc_iperf_periodic_report, "iperf_udp_server_report", 1024,
+				(void *) udp_c_data->option, LWIP_IPERF_TASK_PRIORITY,
+				&udp_c_data->option->server_info.periodic_report_task) != pdPASS) {
+			udp_c_data->option->server_info.periodic_report_task = NULL;
+			CPA("%s periodic report task creation failed\n", __func__);
+		}
 	}
 	return udp_c_data;
 }
 
-ATTR_NC __attribute__((optimize("O3"))) static struct udp_client_data *find_matching_client(iperf_opt_t *option)
+ATTR_NC __attribute__((optimize("O3"))) static struct udp_client_data *find_matching_client(struct udp_client_data *list, iperf_opt_t *option)
 {
 	struct udp_client_data *client;
 	struct udp_client_data *next_client;
 
-	if (!udp_client_list) {
-		return NULL;
-	}
-
-	for (client = udp_client_list; client; client = next_client) {
+	for (client = list; client; client = next_client) {
 		next_client = client->next;
 		struct sockaddr_in *from_in_client = (struct sockaddr_in *) &client->option->server_info.clientaddr;
 		struct sockaddr_in *from = (struct sockaddr_in *) &option->server_info.clientaddr;
@@ -526,8 +527,15 @@ void iperf_udp_server_results_print(void)
 	CPA("%s", iperf_udp_server_report_log);
 }
 
+/* datagrams the client sent up to the last one seen (from its first id on) */
+static int32_t udp_client_total(struct udp_client_data *client)
+{
+	return client->option->server_info.datagram_seq - client->base;
+}
+
 static void iperf_udp_server_report(struct udp_client_data *client)
 {
+	int32_t total = udp_client_total(client);
 	iperf_time_t start_time = 0;
 	iperf_time_t stop_time = client->option->server_info.stop_time - client->option->server_info.start_time;
 	iperf_time_t interval = stop_time;
@@ -546,56 +554,20 @@ static void iperf_udp_server_report(struct udp_client_data *client)
 					bps_unit_str, sizeof(bps_unit_str));
 
 	struct sockaddr_in *from = (struct sockaddr_in*)&client->option->server_info.clientaddr;
-	uint8_t snr = 0;
-	int8_t rssi = 0;
-	tWIFI_DEVICE_MODE mode;
+	char link_info[80];
+	ip_addr_t client_addr;
+	ip4_addr_t client_ip;
 
-	nrc_wifi_get_device_mode(0, &mode);
-
-	if (mode == WIFI_MODE_STATION) {
-		nrc_wifi_get_snr(0, &snr);
-		nrc_wifi_get_rssi(0, &rssi);
-	} else {
-		ip4_addr_t client_ip;
-		const ip4_addr_t *ip_addr;
-		struct eth_addr *mac_addr;
-		STA_INFO info;
-
-		client_ip.addr = from->sin_addr.s_addr;
-		if (etharp_find_addr(nrc_netif[0], &client_ip, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-		} else if (etharp_find_addr(nrc_netif[1], &client_ip, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-#if LWIP_BRIDGE
-		} else if (etharp_find_addr(&br_netif, &client_ip, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else {
-				nrc_wifi_get_snr(1, &snr);
-				nrc_wifi_get_rssi(1, &rssi);
-			}
-#endif
-		} else {
-			CPA("##### [%s] etharp_find_addr failed\n", __func__);
-		}
-	}
+	client_ip.addr = from->sin_addr.s_addr;
+	ip_addr_copy_from_ip4(client_addr, client_ip);
+	iperf_format_wireless_link(&client_addr, link_info, sizeof(link_info));
 
 	nrc_iperf_spin_lock();
 	iperf_reset_report_log(iperf_udp_server_report_log, &iperf_udp_server_report_offset);
 
 	iperf_report_log_append(iperf_udp_server_report_log, &iperf_udp_server_report_offset, MAX_REPORT_LOG_SIZE,
-			"\n[iperf UDP Server Report for %s:%d, snr:%u, rssi:%d]\n",
-	     inet_ntoa(from->sin_addr), ntohs(from->sin_port), snr, rssi);
+			"\n[iperf UDP Server Report for %s:%d%s]\n",
+	     inet_ntoa(from->sin_addr), ntohs(from->sin_port), link_info);
 
 	iperf_report_log_append(iperf_udp_server_report_log, &iperf_udp_server_report_offset, MAX_REPORT_LOG_SIZE,
 			"  %4.1f - %4.1f sec  %7.2f %6s  %7.2f %6s  %6.3f ms  %4ld/%5ld (%.2g%%)",
@@ -604,9 +576,8 @@ static void iperf_udp_server_report(struct udp_client_data *client)
 		bps_disp, bps_unit_str,
 		client->option->server_info.jitter * 1000,
 		client->option->server_info.error_cnt,
-		client->option->server_info.datagram_seq,
-		(double)(client->option->server_info.error_cnt * 100.0) /
-		(client->option->server_info.datagram_seq ? client->option->server_info.datagram_seq : 1));
+		total,
+		(double)(client->option->server_info.error_cnt * 100.0) / (total > 0 ? total : 1));
 
 	if (client->option->server_info.outoforder_cnt > 0)
 		iperf_report_log_append(iperf_udp_server_report_log, &iperf_udp_server_report_offset, MAX_REPORT_LOG_SIZE,
@@ -619,7 +590,23 @@ static void iperf_udp_server_report(struct udp_client_data *client)
 }
 
 
-ATTR_NC __attribute__((optimize("O3"))) static void udp_free_client(struct udp_client_data *client)
+/* the flow is over: stop its interval reports, print its result */
+static void udp_client_finish(struct udp_client_data *client)
+{
+	if (client->reported)
+		return;
+	client->reported = true;
+	if(client->option->server_info.periodic_report_task) {
+		sys_arch_msleep(100);
+		xTaskNotifyGive(client->option->server_info.periodic_report_task);
+		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+		client->option->server_info.periodic_report_task = NULL;
+	}
+	if (client->option->server_info.start)
+		iperf_udp_server_report(client);
+}
+
+ATTR_NC __attribute__((optimize("O3"))) static void udp_free_client(struct udp_client_data **list, struct udp_client_data *client)
 {
 	struct udp_client_data *tmp;
 
@@ -627,19 +614,16 @@ ATTR_NC __attribute__((optimize("O3"))) static void udp_free_client(struct udp_c
 		return;
 	}
 
-	if (client == udp_client_list) {
-		udp_client_list = udp_client_list->next;
+	if (client == *list) {
+		*list = client->next;
 	} else {
-		for (tmp = udp_client_list; (tmp->next != client) && tmp; tmp = tmp->next);
+		for (tmp = *list; tmp && tmp->next != client; tmp = tmp->next);
+		if (!tmp)
+			return;
 		tmp->next = client->next;
 	}
 
-	if(client->option->server_info.periodic_report_task) {
-		sys_arch_msleep(100);
-		xTaskNotifyGive(client->option->server_info.periodic_report_task);
-		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-	}
-	iperf_udp_server_report(client);
+	udp_client_finish(client);
 	mem_free(client->option);
 	mem_free(client);
 }
@@ -669,8 +653,9 @@ static void iperf_udp_server_init_payload (iperf_udp_datagram_t *datagram)
 	}
 }
 
-static void iperf_udp_server_report_to_client (iperf_opt_t * option)
+static void iperf_udp_server_report_to_client (struct udp_client_data *client)
 {
+	iperf_opt_t *option = client->option;
 	const bool server_header_ver1 = true;
 	iperf_time_t total_time;
 	uint64_t total_len;
@@ -704,7 +689,7 @@ static void iperf_udp_server_report_to_client (iperf_opt_t * option)
 	datagram->server_header.stop_usec = htonl((int32_t)((total_time - ntohl(datagram->server_header.stop_sec)) * 1000000));
 	datagram->server_header.error_cnt = htonl(option->server_info.error_cnt) ;
 	datagram->server_header.outoforder_cnt = htonl(option->server_info.outoforder_cnt);
-	datagram->server_header.datagrams = htonl(option->server_info.datagram_seq);
+	datagram->server_header.datagrams = htonl(udp_client_total(client));
 	datagram->server_header.jitter1 = htonl((int32_t)option->server_info.jitter);
 	datagram->server_header.jitter2 = htonl((int32_t)((option->server_info.jitter - ntohl(datagram->server_header.jitter1)) * 1000000));
 
@@ -727,37 +712,45 @@ static void iperf_udp_server_report_to_client (iperf_opt_t * option)
 		datagram->server_header.vdTransit2 = htonl(0);
 		datagram->server_header.cntTransit = htonl(0);
 
-		datagram->server_header.IPGcnt = htonl(option->server_info.datagram_cnt / total_time);
+		datagram->server_header.IPGcnt = (total_time > 0.0) ?
+			htonl((uint32_t)(option->server_info.datagram_cnt / total_time)) : htonl(0);
 		datagram->server_header.IPGsum = htonl(1);
 	}
 
 	iperf_udp_server_init_payload(datagram);
-	sendto(option->mSock, datagram, IPERF_DEFAULT_UDP_DATAGRAM_SIZE, 0,
-		&client_addr, sizeof(struct sockaddr));
-	if(datagram) mem_free(datagram);
+	/* the report where the client reads it: after its 16 B header (2.0.10+) or 12 B */
+	if (client->hdr16) {
+		memmove((char *)datagram + 16, &datagram->server_header, sizeof(iperf_server_header_t));
+		memset((char *)datagram + 12, 0, 4);
+	}
+	if (iperf_send(option->mSock, (const char *)datagram,
+			IPERF_DEFAULT_UDP_DATAGRAM_SIZE, &client_addr,
+			sizeof(struct sockaddr_in)) < 0) {
+		CPA("%s failed to send server report: %s\n", __func__, strerror(errno));
+	}
+	mem_free(datagram);
 }
 
-static void iperf_udp_server_measure_jitter (int32_t id,
-											iperf_time_t tx_time, iperf_time_t rx_time,
-											iperf_time_t *jitter, iperf_time_t *transit)
+static void iperf_udp_server_measure_jitter (bool first_datagram,
+												iperf_time_t tx_time, iperf_time_t rx_time,
+												iperf_time_t *jitter, iperf_time_t *transit)
 {
-	iperf_time_t prev_jitter = *jitter;
-	iperf_time_t prev_transit = *transit;
-	iperf_time_t cur_transit, diff_transit;
+	iperf_time_t cur_transit = rx_time - tx_time;
+	iperf_time_t diff_transit;
 
-	if (id == 0) {
-		prev_jitter = 0;
-		prev_transit = 0;
+	if (first_datagram) {
+		*jitter = 0;
+		*transit = cur_transit;
+		return;
 	}
 
-	cur_transit = rx_time - tx_time;
-	diff_transit = cur_transit - prev_transit;
+	diff_transit = cur_transit - *transit;
 
 	if (diff_transit < 0)
 		diff_transit = -diff_transit;
 
 	*transit = cur_transit;
-	*jitter += (diff_transit - prev_jitter) / 16.0;
+	*jitter += (diff_transit - *jitter) / 16.0;
 }
 
 ATTR_NC __attribute__((optimize("O3"))) static void iperf_udp_server_recv (iperf_opt_t * option, char *buf, int len)
@@ -766,12 +759,16 @@ ATTR_NC __attribute__((optimize("O3"))) static void iperf_udp_server_recv (iperf
 
 	iperf_get_time(&now);
 
-	if (len > 0) {
+	if (len >= IPERF_UDP_DATAGRAM_HDR_SIZE) {
 		iperf_udp_datagram_t *datagram = (iperf_udp_datagram_t *)buf;
-
 		int32_t id = ntohl(datagram->id);
+		bool first_datagram = option->server_info.start == 0;
 
-		if (id == 0) {
+		if (first_datagram) {
+			if (len < IPERF_UDP_CLIENT_HDR0_SIZE) {
+				CPA("%s short client header: %d bytes\n", __func__, len);
+				return;
+			}
 			int32_t amount = ntohl(datagram->client_header.mAmount);
 			if (amount >= 0)
 				 option->server_info.send_byte = amount;
@@ -780,12 +777,15 @@ ATTR_NC __attribute__((optimize("O3"))) static void iperf_udp_server_recv (iperf
 
 			option->server_info.start_time = now;
 
-			option->server_info.datagram_cnt = 0;
-			option->server_info.datagram_seq = 0;
+			option->server_info.datagram_cnt = 1;
+			option->server_info.datagram_seq = id + 1;
 			option->server_info.error_cnt = 0;
+			option->server_info.outoforder_cnt = 0;
 
 			option->server_info.start = 1;
 			option->server_info.recv_byte = 0;
+			option->server_info.jitter = 0;
+			option->server_info.transit = 0;
 
 #if LWIP_IPV4
 			if(IP_IS_V4(&option->addr)) {
@@ -798,28 +798,42 @@ ATTR_NC __attribute__((optimize("O3"))) static void iperf_udp_server_recv (iperf
 #endif /* LWIP_IPV4 */
 		} else 	{
 			if (id < 0) {
+				/* FIN carries the client's next id: the ids up to it not seen
+				 * were lost at the end. Not a count: each FIN retransmit adds 1. */
+				int32_t next_id = -id;
+
 				option->server_info.last_id = id;
+				if (next_id > option->server_info.datagram_seq) {
+					option->server_info.error_cnt += next_id - option->server_info.datagram_seq;
+					option->server_info.datagram_seq = next_id;
+				}
 				option->server_info.done = 1;
 			} else {
 				option->server_info.datagram_cnt++;
-				option->server_info.datagram_seq++;
 
 				if (id < option->server_info.datagram_seq) {
 					/* CPA("out of order: %d -> %d\n", option->server_info.datagram_seq, id); */
 					option->server_info.outoforder_cnt++;
-					option->server_info.datagram_seq = id;
 					if(option->server_info.error_cnt>0)
 						option->server_info.error_cnt--;
 				} else if (id > option->server_info.datagram_seq) {
 					/* CPA("lost datagrams: %d, %d -> %d\n", id - option->server_info.datagram_seq,
-															option->server_info.datagram_seq, id); */
+													option->server_info.datagram_seq, id); */
 					option->server_info.error_cnt += id - option->server_info.datagram_seq;
-					option->server_info.datagram_seq = id;
 				}
+				if (id >= option->server_info.datagram_seq)
+					option->server_info.datagram_seq = id + 1;
 			}
 		}
 
-		option->server_info.recv_byte += len;
+		if (id >= 0) {
+			iperf_time_t tx_time = ntohl(datagram->tv_sec) +
+									(ntohl(datagram->tv_usec) / 1000000.0);
+
+			iperf_udp_server_measure_jitter(first_datagram, tx_time, now,
+				&option->server_info.jitter, &option->server_info.transit);
+			option->server_info.recv_byte += len;
+		}
 		option->server_info.stop_time = now;
 	}
 	else {
@@ -829,18 +843,92 @@ ATTR_NC __attribute__((optimize("O3"))) static void iperf_udp_server_recv (iperf
 	}
 }
 
-ATTR_NC __attribute__((optimize("O3"))) static void udp_free_all_clients(void)
+ATTR_NC __attribute__((optimize("O3"))) static void udp_free_all_clients(struct udp_client_data **list)
 {
-       struct udp_client_data *client = udp_client_list;
+       struct udp_client_data *client = *list;
        struct udp_client_data *next;
 
        while(client) {
                next = client->next;
-               udp_free_client(client);
+               udp_free_client(list, client);
                client = next;
        }
 
-       udp_client_list = NULL;
+       *list = NULL;
+}
+
+/* A new flow may start past its first datagrams (lost while ARP resolved,
+ * server started late): count those as lost, as iperf2's own server does.
+ * Its header size from the client header flags at 16, as iperf2's server:
+ * HEADER_SEQNO64B (2.0.10+) means a 16 B UDP header. */
+/* every datagram (FIN included) carries the client header flags at 16;
+ * unknown (too short) stays 12, the older layout */
+static void udp_client_hdr(struct udp_client_data *client, const uint8_t *dgram, int len)
+{
+	uint32_t flags;
+
+	if (len >= 20) {
+		memcpy(&flags, dgram + 16, 4);
+		client->hdr16 = (ntohl(flags) & IPERF_FLAG_SEQNO64B) != 0;
+	}
+}
+
+static void udp_flow_begin(struct udp_client_data *client, int32_t id,
+						   const uint8_t *dgram, int len)
+{
+	iperf_server_info_t *s = &client->option->server_info;
+
+	udp_client_hdr(client, dgram, len);
+
+	client->base = (id == 0 || id == 1) ? id : 1;
+	if (id > client->base) {
+		s->error_cnt += id - client->base;
+		nrc_iperf_spin_lock();
+		CPA("UDP server: first datagram id %ld, %ld earlier lost\n",
+			(long)id, (long)(id - client->base));
+		nrc_iperf_spin_unlock();
+	}
+}
+
+/* a flow silent for --rcv-timeout (or 4 of its mean datagram gaps if longer) ended without FIN */
+static iperf_time_t udp_idle_limit(iperf_opt_t *option)
+{
+	iperf_server_info_t *s = &option->server_info;
+	iperf_time_t limit = (option->mRcvTimeout ? option->mRcvTimeout :
+						  IPERF_DEFAULT_RCV_TIMEOUT_MS) / 1000.0;
+
+	if (s->datagram_cnt > 1) {
+		iperf_time_t gap = (s->stop_time - s->start_time) / (s->datagram_cnt - 1);
+		if (gap * 4 > limit)
+			limit = gap * 4;
+	}
+	return limit;
+}
+
+/* end flows whose FIN never came, drop finished ones past the FIN linger */
+static void udp_server_expire(struct udp_client_data **list, iperf_time_t now)
+{
+	struct udp_client_data *client = *list;
+	struct udp_client_data *next;
+
+	while (client) {
+		iperf_server_info_t *s = &client->option->server_info;
+
+		next = client->next;
+		if (client->reported) {
+			if (now - s->stop_time > IPERF_UDP_FIN_LINGER)
+				udp_free_client(list, client);
+		} else if (now - s->stop_time > udp_idle_limit(client->option)) {
+			struct sockaddr_in *from = (struct sockaddr_in *)&s->clientaddr;
+
+			nrc_iperf_spin_lock();
+			CPA("UDP server: no FIN from %s port %d (no datagram for %.1f s)\n",
+				inet_ntoa(from->sin_addr), ntohs(from->sin_port), now - s->stop_time);
+			nrc_iperf_spin_unlock();
+			udp_free_client(list, client);
+		}
+		client = next;
+	}
 }
 
 uint32_t g_delay = 0;
@@ -849,8 +937,8 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_server(void *pvParameters
 {
 	iperf_opt_t * option  = pvParameters;
 	int sock = -1;
-	int ret = -1;
 	int bytes_received;
+	int reuse = 1;
 	socklen_t sin_size;
 	char *buf = NULL;
 	struct sockaddr_storage server;
@@ -860,6 +948,8 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_server(void *pvParameters
 	/* Setup fd_set structure */
 	fd_set fds;
 
+	/* per server: only this task may end its flows (report task notifies it) */
+	struct udp_client_data *clients = NULL;
 	struct udp_client_data *client = NULL;
 
 #if DEBUG_IPERF_TASK_HANDLE
@@ -883,22 +973,29 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_server(void *pvParameters
 	if(IP_IS_V4(&option->addr)) {
 		struct sockaddr_in *bind4 = (struct sockaddr_in*)&server;
 
+		memset(&server, 0, sizeof(server));
+
 		sock = socket(AF_INET, SOCK_DGRAM, 0);
 		if (sock < 0) {
 			CPA("create socket failed!\n");
 			goto exit;
 		}
 
-		bind4->sin_len	= sizeof(bind4);
+		bind4->sin_len	= sizeof(*bind4);
 		bind4->sin_family = AF_INET;
 		bind4->sin_port = htons(option->mPort);
-		if (ip4_addr_isany_val(option->bindAddr)) {
+		if (ip_addr_isany(&option->bindAddr)) {
 			bind4->sin_addr.s_addr = htonl(INADDR_ANY);
 		} else {
-			bind4->sin_addr.s_addr = option->bindAddr.addr;
+			inet_addr_from_ip4addr(&bind4->sin_addr, ip_2_ip4(&option->bindAddr));
 		}
 
-		if (bind(sock, (struct sockaddr*)&server, sizeof(server)) < 0){
+		if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+			CPA("[%s] SO_REUSEADDR failed: %s\n", __func__, strerror(errno));
+			goto exit;
+		}
+
+		if (bind(sock, (struct sockaddr*)&server, sizeof(*bind4)) < 0){
 			int err = errno;
 			CPA("[%s] bind(%d) returned error: %d.\n", __func__, sock, -err);
 			goto exit;
@@ -914,11 +1011,6 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_server(void *pvParameters
 		CPA("setsockopt failed!!");
 		goto exit;
 	}
-	if (bind(sock, (struct sockaddr *)&server, sizeof(struct sockaddr_storage)) < 0) {
-		CPA("iperf server bind failed!! exit\n");
-		goto exit;
-	}
-
 	buf = mem_malloc(IPERF_UDP_MAX_RECV_SIZE);
 	if (buf == NULL) {
 		CPA("No memory\n");
@@ -930,59 +1022,82 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_server(void *pvParameters
 	timeout_recv.tv_sec = 0;
 	timeout_recv.tv_usec = 0;
 
+	iperf_time_t now, last_expire = 0;
+
 	while(!option->mForceStop){
-		int client_done = 0;
-		while (!client_done) {
-			if(option->mForceStop){
-				client_done = 1;
-				continue;
-			}
-
-			FD_ZERO(&fds);
-			FD_SET(sock, &fds);
-
-			if (select(sock + 1, &fds, NULL, NULL, &timeout_recv) == 0) {
-				sys_arch_msleep(5);
-				continue;
-			}
-
-			bytes_received = 0;
-			bytes_received = recvfrom(sock, buf, IPERF_UDP_MAX_RECV_SIZE, 0,
-				(struct sockaddr *) &option->server_info.clientaddr, &sin_size);
-
-			iperf_udp_datagram_t *datagram = (iperf_udp_datagram_t *)buf;
-			int32_t id = ntohl(datagram->id);
-
-			client = find_matching_client(option);
-
-			if (!client) {
-				if (id == 0) {
-					if ((client = udp_new_client(option)) == NULL) {
-						CPA("[%s] failed to create new client\n", __func__);
-						break;
-					}
-				} else {
-					break;
-				}
-			}
-
-			if(bytes_received < 0 ){	// disconnected
-				client->option->server_info.done = 1;
-			} else {
-				iperf_udp_server_recv(client->option, buf, bytes_received);
-			}
-
-			if (client->option->server_info.done) {
-				client_done = 1;
-			}
+		iperf_get_time(&now);
+		if (now - last_expire >= 0.5) {
+			last_expire = now;
+			udp_server_expire(&clients, now);
 		}
 
-		if (client) {
-			if(client->option->server_info.start == 1) {
-				iperf_udp_server_report_to_client(client->option);
-				udp_free_client(client);
-			}
+		FD_ZERO(&fds);
+		FD_SET(sock, &fds);
+
+		int select_ret = select(sock + 1, &fds, NULL, NULL, &timeout_recv);
+		if (select_ret == 0) {
+			sys_arch_msleep(5);
+			continue;
 		}
+		if (select_ret < 0) {
+			if (errno != EINTR)
+				CPA("%s select failed: %s\n", __func__, strerror(errno));
+			continue;
+		}
+
+		sin_size = sizeof(struct sockaddr_storage);
+		bytes_received = recvfrom(sock, buf, IPERF_UDP_MAX_RECV_SIZE, 0,
+			(struct sockaddr *) &option->server_info.clientaddr, &sin_size);
+		if (bytes_received < 0) {
+			if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+				CPA("%s recvfrom failed: %s\n", __func__, strerror(errno));
+			continue;
+		}
+		if (bytes_received < IPERF_UDP_DATAGRAM_HDR_SIZE) {
+			CPA("%s short datagram: %d bytes\n", __func__, bytes_received);
+			continue;
+		}
+
+		iperf_udp_datagram_t *datagram = (iperf_udp_datagram_t *)buf;
+		int32_t id = ntohl(datagram->id);
+
+		client = find_matching_client(clients, option);
+
+		if (client && client->reported) {
+			/* finished flow: a FIN retransmit means our report was lost */
+			if (id < 0) {
+				udp_client_hdr(client, (const uint8_t *)buf, bytes_received);
+				iperf_udp_server_report_to_client(client);
+			}
+			continue;
+		}
+		if (!client) {
+			/* a FIN without its flow is a leftover; anything else starts one */
+			if (id < 0)
+				continue;
+			if ((client = udp_new_client(&clients, option)) == NULL) {
+				CPA("[%s] failed to create new client\n", __func__);
+				continue;
+			}
+			client->option->server_info.stop_time = now;
+		}
+
+		bool first = !client->option->server_info.start;
+
+		iperf_udp_server_recv(client->option, buf, bytes_received);
+		if (first && client->option->server_info.start)
+			udp_flow_begin(client, id, (const uint8_t *)buf, bytes_received);
+
+		if (client->option->server_info.done) {
+			udp_client_hdr(client, (const uint8_t *)buf, bytes_received);
+			iperf_udp_server_report_to_client(client);
+			udp_client_finish(client);
+		}
+	}
+
+	for (client = clients; client; client = client->next) {
+		if (!client->reported && client->option->server_info.start)
+			iperf_udp_server_report_to_client(client);
 	}
 
 	nrc_iperf_spin_lock();
@@ -990,7 +1105,7 @@ ATTR_NC __attribute__((optimize("O3"))) void iperf_udp_server(void *pvParameters
 		(option->mThreadMode == kMode_Server)?"server":"client" );
 	nrc_iperf_spin_unlock();
 
-	udp_free_all_clients();
+	udp_free_all_clients(&clients);
 
 exit:
 	nrc_iperf_task_list_del(option);

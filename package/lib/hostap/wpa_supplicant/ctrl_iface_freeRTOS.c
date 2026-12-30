@@ -7,6 +7,7 @@
 #include "system_common.h"
 #include "driver_nrc.h"
 #include "eloop_freeRTOS.h"
+#include "system_modem_api.h"
 
 
 #ifdef CONFIG_NO_STDOUT_DEBUG
@@ -157,6 +158,12 @@ int wpa_cmd_receive(int vif_id, int argc, char *argv[])
 		return -1;
 	}
 
+	/* wpa_supplicant not started yet (early boot): its queue does not exist. */
+	if (eloop_message_queue_req == NULL)
+	{
+		return -3;
+	}
+
 	eloop_msg_t eloop_msg;
 	char *buf = os_zalloc(ELOOP_MESSAGE_BUF_SIZE);
 
@@ -205,8 +212,23 @@ ctrl_iface_resp_t *ctrl_iface_receive_response(int vif_id, const char *fmt, ...)
 			cmd_len = 256;
 		va_end(ap_copy);
 
-		cmd = os_malloc(cmd_len);
-		ASSERT(cmd);
+		/* NRC: out of heap (a join storm on a many-station SoftAP) is
+		 * no reason to stop: NULL, the caller's "no reply" */
+		cmd = os_malloc(cmd_len + 1);
+		if (!cmd) {
+			wpa_printf(MSG_ERROR, "ctrl_iface: no memory for a %d B command", cmd_len + 1);
+			va_end(ap);
+			return NULL;
+		}
+		/* the reply's struct before the command runs: a command that ran
+		 * is not reported as failed for the lack of it */
+		ctrl_iface_resp_t *r = os_malloc(sizeof(ctrl_iface_resp_t));
+		if (!r) {
+			wpa_printf(MSG_ERROR, "ctrl_iface: no memory for a reply");
+			os_free(cmd);
+			va_end(ap);
+			return NULL;
+		}
 
 		if (vsnprintf(cmd, cmd_len + 1, fmt, ap) > 0)
 		{
@@ -247,9 +269,8 @@ ctrl_iface_resp_t *ctrl_iface_receive_response(int vif_id, const char *fmt, ...)
 #endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
 #endif /* INCLUDE_TRACE_WAKEUP */
 
-				resp = os_malloc(sizeof(ctrl_iface_resp_t));
-				ASSERT(resp);
-
+				resp = r;
+				r = NULL;
 				resp->len = -1;
 				resp->msg = NULL;
 
@@ -280,10 +301,10 @@ ctrl_iface_resp_t *ctrl_iface_receive_response(int vif_id, const char *fmt, ...)
 						}
 				}
 			}
-
 			ASSERT(_ctrl_iface_unlock());
 		}
 
+		os_free(r);	/* no reply came */
 		os_free(cmd);
 		va_end(ap);
 	}
@@ -340,6 +361,34 @@ struct hostapd_iface * wpas_nrc_get_ap_iface(struct wpa_supplicant *wpa_s)
 }
 #endif
 
+/*
+ * The network's sae_pwe for the driver (driver_nrc.c, the retention's AP
+ * info): struct wpa_ssid is laid out by the hostap build options of the
+ * application, which the library is not compiled with (a 2 MB application
+ * has no DPP, its library has - members before sae_pwe; tool/abi_probe.py,
+ * LIB_USE_GROUPS), so the member is read here, on the application's side.
+ */
+int wpas_nrc_ssid_sae_pwe(const struct wpa_ssid *ssid)
+{
+	return ssid->sae_pwe;
+}
+
+/* Our (Re)Assoc Request waits for its response (driver_nrc_rx.c) */
+int wpas_nrc_assoc_pending(void *ctx)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+	return wpa_s && wpa_s->wpa_state == WPA_ASSOCIATING;
+}
+
+/* Neither connecting nor connected (driver_nrc.c scan) */
+int wpas_nrc_idle(void *ctx)
+{
+	struct wpa_supplicant *wpa_s = ctx;
+
+	return wpa_s && wpa_s->wpa_state < WPA_AUTHENTICATING;
+}
+
 int wpas_nrc_get_sae_state(struct wpa_supplicant *wpa_s)
 {
 	int state = -1;
@@ -347,6 +396,38 @@ int wpas_nrc_get_sae_state(struct wpa_supplicant *wpa_s)
 		state = wpa_s->sme.sae.state;
 #endif	
 	return state;
+}
+
+/*
+ * The auth control delay this STA's next Authentication frame waits, ms
+ * (sme.c sme_nrc_auth_defer(): an eloop timer), taken from the LMAC's
+ * precomputed delay (the scan's end) under the LMAC's own rules
+ * (lmac_check_and_do_auth_control_delay()); the LMAC then holds nothing.
+ * Published like the LMAC's own delay, for nrc_wifi_connect()'s timeout.
+ * 0: none - the frame goes now, as before.
+ */
+uint32_t wpas_nrc_auth_control_defer(struct wpa_supplicant *wpa_s)
+{
+	uint32_t delay_ms = 0;
+#if defined(INCLUDE_AUTH_CONTROL_PS) && defined(INCLUDE_AUTH_CONTROL_DEFER)
+	struct nrc_wpa_if *intf = wpa_s ? (struct nrc_wpa_if *)wpa_s->drv_priv : NULL;
+
+	if (!system_modem_api_auth_control_defer_on() ||
+	    !intf || intf->is_ap || !system_modem_api_auth_control_delay_on(intf->vif_id))
+		return 0;
+	delay_ms = system_modem_api_get_auth_control_precomputed_delay();
+	if (!delay_ms)
+		return 0;
+	system_modem_api_set_auth_control_precomputed_delay(0);
+	/* over the PS threshold the scan's end slept it out (driver_nrc.c
+	 * nrc_scan_done()); no threshold (0): waited awake here */
+	if (system_modem_api_get_auth_control_ps() &&
+	    delay_ms > system_modem_api_get_auth_control_ps())
+		return 0;
+	system_modem_api_set_auth_control_last_delay(xTaskGetTickCount() * portTICK_PERIOD_MS,
+						     delay_ms);
+#endif
+	return delay_ms;
 }
 
 /***********************************************************************************************************/

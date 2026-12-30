@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-default-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canopy</title>
+<script>
+/* apply the remembered theme before first paint (server sets data-default-theme from --theme) */
+(function () {
+  try {
+    var saved = localStorage.getItem('canopy-theme');
+    var t = (saved === 'light' || saved === 'dark') ? saved : document.documentElement.dataset.defaultTheme;
+    document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark';
+    var h = localStorage.getItem('canopy-map-h');
+    if (h && +h > 200) document.documentElement.style.setProperty('--map-h', (+h) + 'px');
+  } catch (e) { /* storage blocked: keep the server default */ }
+})();
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%235b93ff'/%3E%3Ccircle cx='8' cy='5' r='2' fill='%23fff'/%3E%3Ccircle cx='4' cy='11' r='2' fill='%23fff'/%3E%3Ccircle cx='12' cy='11' r='2' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="vendor/d3.v7.min.js"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="nav.skip">Skip to content</a>
+<div class="app">
+
+<!-- ======================================================== phone top bar (mobile.js; <= 768 px) -->
+<header class="mbar" id="mbar">
+  <span class="mark" aria-hidden="true"></span><span id="mbarTitle" class="mbar-title">Canopy</span>
+  <span class="spacer"></span>
+  <button type="button" id="mbSearch" class="btn icon" data-i18n-aria="pal.open" data-i18n-title="pal.open"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/></svg></button>
+  <button type="button" id="mbBell" class="btn icon bell" data-i18n-aria="evc.bell" data-i18n-title="evc.bell"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8.5 17a1.5 1.5 0 0 0 3 0"/></svg><span id="mbBellBadge" class="bell-badge" hidden></span></button>
+  <button type="button" id="mbMore" class="btn icon" aria-expanded="false" aria-controls="nav" data-i18n-aria="nav.more" data-i18n-title="nav.more">&#8943;</button>
+</header>
+<div id="mshade" class="mshade" hidden></div>
+
+<!-- ======================================================== navigation -->
+<nav class="nav" id="nav" data-i18n-aria="nav.label">
+  <div class="nav-brand">
+    <span class="mark" aria-hidden="true"></span><span class="brand-name">Canopy</span>
+    <span class="spacer"></span>
+    <span class="seg xs full" id="langSeg" role="group" data-i18n-aria="nav.language"><button type="button" data-lang="ko">KOR</button><button type="button" data-lang="en">ENG</button></span>
+  </div>
+  <div class="nav-prefs">
+    <span class="seg xs full" id="tzSeg" role="group" data-i18n-aria="nav.timezone"><button type="button" data-tz="local">Local</button><button type="button" data-tz="kst">KST</button></span>
+    <span class="spacer full"></span>
+    <button type="button" id="themeToggle" class="btn icon xs" data-i18n-title="nav.theme" data-i18n-aria="nav.theme">&#9681;</button>
+    <button type="button" id="bellBtn" class="btn icon xs bell" data-i18n-title="evc.bell" data-i18n-aria="evc.bell"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8.5 17a1.5 1.5 0 0 0 3 0"/></svg><span id="bellBadge" class="bell-badge" hidden></span></button>
+    <button type="button" id="langCompact" class="btn xs compact" data-i18n-title="nav.language">KO</button>
+    <button type="button" id="tzCompact" class="btn xs compact" data-i18n-title="nav.timezone">LOC</button>
+  </div>
+  <label class="nav-site" id="navSite" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 2.2 12 0 14M10 3c-2.2 2-2.2 12 0 14"/></svg><select id="siteSel" class="ctl sm" data-i18n-aria="site.label"></select></label>
+  <button type="button" class="nav-iface" id="navIface"><span id="navIfaceDot" class="dot idle" aria-hidden="true"></span><span id="navIfaceText" class="mono"></span></button>
+  <button type="button" class="nav-search" id="palBtn" data-i18n-title="pal.open" data-i18n-aria="pal.open"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.5 12.5 17 17"/></svg><span class="full" data-i18n="pal.title">Search</span><kbd class="full">Ctrl K</kbd></button>
+  <ul class="nav-menu">
+    <li><a href="#/map" data-route="map"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4" r="2.2"/><circle cx="4.5" cy="15" r="2.2"/><circle cx="15.5" cy="15" r="2.2"/><path d="M10 6.2v3.3M10 9.5 5.5 13M10 9.5l4.5 3.5"/></svg><span data-i18n="nav.map">Tree map</span></a></li>
+    <li><a href="#/nodes" data-route="nodes"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h7.5l5.5 5.5-6.5 6.5-6.5-6.5z"/><circle cx="7.5" cy="8" r="1.3"/></svg><span data-i18n="nav.nodes">Nodes</span></a></li>
+    <li><a href="#/control" data-route="control"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 15.5h12"/></svg><span data-i18n="nav.control">Control</span><span id="navFotaBadge" class="nav-badge" hidden></span></a></li>
+    <li><a href="#/events" data-route="events"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 13V9a5 5 0 0 1 10 0v4l1.5 1.5h-13zM8.5 16.5a1.5 1.5 0 0 0 3 0"/></svg><span data-i18n="nav.events">Events</span><span id="navEvBadge" class="nav-badge" hidden></span></a></li>
+    <li><a href="#/replay" data-route="replay"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10a5.5 5.5 0 1 0 1.6-3.9M4 3.5v3h3"/><path d="M10 6.5V10l2.5 1.8"/></svg><span data-i18n="nav.replay">Replay</span></a></li>
+    <li><a href="#/settings" data-route="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h9M15 5h2M3 10h3M9 10h8M3 15h7M13 15h4"/><circle cx="13.5" cy="5" r="1.6"/><circle cx="7.5" cy="10" r="1.6"/><circle cx="11.5" cy="15" r="1.6"/></svg><span data-i18n="nav.settings">Settings</span></a></li>
+  </ul>
+  <span class="spacer v"></span>
+  <div class="nav-root" id="navRoot">
+    <div class="nav-root-head"><span class="nav-root-lbl" data-i18n="map.root">ROOT</span><span id="navRootState" class="nav-root-st idle"></span></div>
+    <div class="nav-root-btns">
+      <button type="button" class="btn sm" data-root-action="stop"><span class="full" data-i18n="root.stop">Stop</span><span class="compact" aria-hidden="true">&#9632;</span></button>
+      <button type="button" class="btn sm" data-root-action="restart"><span class="full" data-i18n="root.restart">Restart</span><span class="compact" aria-hidden="true">&#8635;</span></button>
+    </div>
+  </div>
+  <button type="button" class="nav-tour" id="tourBtn"><span aria-hidden="true">?</span> <span class="full" data-i18n="nav.tour">Tour</span></button>
+  <button type="button" class="nav-user" id="navUser" hidden><span class="dot good" aria-hidden="true"></span><span id="navUserName" class="mono full"></span><span id="navUserRole" class="pill-mini idle full"></span></button>
+</nav>
+
+<main class="main" id="main" tabindex="-1">
+<nav class="subnav" id="subnav" data-i18n-aria="nav.sub" hidden></nav>
+
+<!-- ======================================================== tree map -->
+<section class="view view-map" data-view="map" hidden>
+  <section class="kpis" id="kpis" data-i18n-aria="kpi.label"></section>
+  <div id="rtStrip" class="rt-strip" aria-live="off"></div>
+  <div class="workspace" id="workspace">
+    <section class="map-wrap" id="mapWrap" data-i18n-aria="map.label">
+      <div class="map-toolbar">
+        <div class="seg" id="mapMode" role="group" data-i18n-aria="floor.mode" data-i18n-title="floor.mode_title">
+          <button type="button" data-mm="tree" class="on" aria-pressed="true" data-i18n="floor.mode_tree">Topology</button><button type="button" data-mm="floor" aria-pressed="false" data-i18n="floor.mode_floor">Floor plan</button>
+        </div>
+        <div class="seg tree-only" role="group" data-i18n-aria="map.layout">
+          <button type="button" data-layout="radial" class="on" aria-pressed="true" data-i18n="map.radial" data-i18n-title="map.radial_tip">Radial</button><button type="button" data-layout="tree" aria-pressed="false" data-i18n="map.tree">Tree</button>
+        </div>
+        <label class="check small tree-only" id="roomSplitWrap" data-i18n-title="map.rooms_tip"><input type="checkbox" id="roomSplit" checked> <span data-i18n="map.rooms">By room</span></label>
+        <div class="seg" id="lblMode" role="group" data-i18n-aria="map.text_mode" data-i18n-title="map.text_mode">
+          <button type="button" data-text="label" aria-pressed="true" data-i18n="map.text_label">Label</button><button type="button" data-text="mac" aria-pressed="false">MAC</button>
+        </div>
+        <label class="check small" data-i18n-title="map.hide_hop1_tip"><input type="checkbox" id="hideHop1"> <span data-i18n="map.hide_hop1">Hide hop-1 lines</span></label>
+        <label class="check small" data-i18n-title="map.edge_rssi_tip"><input type="checkbox" id="edgeRssi"> <span data-i18n="map.edge_rssi">RSSI line colours</span></label>
+        <button type="button" id="expandAll" class="btn sm tree-only" data-i18n="map.expand_all">Expand all</button>
+        <button type="button" id="resetView" class="btn sm tree-only" data-i18n="map.reset_view" data-i18n-title="map.reset_view_title">Reset view</button>
+        <label class="field sm tree-only"><span data-i18n="map.collapse_hop">Collapse to hop</span>
+          <select id="collapseHop" class="ctl sm"><option value="">—</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+        </label>
+        <span class="floor-only inline">
+          <label class="field sm"><span data-i18n="floor.floor">Floor</span><select id="flSel" class="ctl sm fl-sel"></select></label>
+          <button type="button" id="flAdd" class="btn sm" data-i18n="floor.add_btn" data-i18n-title="floor.add_title">+ Floor</button>
+          <label class="btn sm" id="flImgBtn" hidden><span data-i18n="floor.image">Image…</span><input id="flImg" type="file" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" class="sr-only"></label>
+          <span class="row-gap" id="flEditWrap" hidden><label class="check small"><input type="checkbox" id="flEdit"> <span data-i18n="floor.edit">Edit positions</span></label><button type="button" class="help" data-i18n-tip="floor.edit_help">?</button></span>
+          <span class="row-gap" id="flEditTools" hidden><button type="button" id="flRoomDraw" class="btn sm" aria-pressed="false" data-i18n="floor.room_draw" data-i18n-title="floor.room_draw_tip">+ Room</button><button type="button" id="flAuto" class="btn sm" data-i18n="floor.auto_btn" data-i18n-title="floor.auto_btn_tip">Auto-place by room</button><button type="button" id="flUndo" class="btn sm icon-txt" data-i18n-title="floor.undo_tip" data-i18n-aria="floor.undo">&#8630;</button><button type="button" id="flRedo" class="btn sm icon-txt" data-i18n-title="floor.redo_tip" data-i18n-aria="floor.redo">&#8631;</button></span>
+        </span>
+        <input id="search" class="ctl sm search" type="search" data-i18n-placeholder="map.search" data-i18n-aria="map.search" data-i18n-title="map.search_title">
+        <span id="focusChip" class="chip focus" hidden><span data-i18n="map.focus">Focus</span>: <b id="focusLabel"></b> <button type="button" id="focusExit" class="chip-x" data-i18n-title="map.focus_exit" data-i18n-aria="map.focus_exit">&times;</button></span>
+        <span id="diffChip" class="chip focus df-chip" hidden><span id="diffLabel"></span> <button type="button" id="diffExit" class="chip-x" data-i18n-title="diff.map_clear" data-i18n-aria="diff.map_clear">&times;</button></span>
+        <span class="spacer"></span>
+        <span class="legend" data-i18n-aria="map.legend" data-i18n-title="map.legend_tip">
+          <i class="sw good"></i>≥ −60<i class="sw ok"></i>−60…−70<i class="sw weak"></i>−70…−80<i class="sw bad"></i>&lt; −80
+        </span>
+        <button type="button" id="fitSel" class="btn sm" data-i18n="map.fit_sel">Fit selection</button>
+        <button type="button" id="fit" class="btn sm tree-only" data-i18n="map.fit">Fit</button>
+        <input id="zoomRange" class="tree-only" type="range" min="-3" max="2.08" step="0.01" value="0" data-i18n-aria="map.zoom">
+        <span class="floor-only inline">
+          <span id="flCount" class="muted small"></span>
+          <button type="button" id="flFit" class="btn sm" data-i18n="map.fit" hidden>Fit</button>
+          <details class="menu" id="flMore" hidden>
+            <summary class="btn sm" data-i18n-title="floor.more" data-i18n-aria="floor.more">⋯</summary>
+            <div class="menu-body">
+              <a id="flCsv" class="btn sm" href="#" download data-i18n="floor.export">Export CSV</a>
+              <label class="btn sm"><span data-i18n="floor.import_btn">Import CSV</span><input id="flCsvIn" type="file" accept=".csv,text/csv" class="sr-only"></label>
+              <button type="button" id="flDel" class="btn sm danger" data-i18n="floor.delete_btn">Delete floor</button>
+            </div>
+          </details>
+          <button type="button" class="help tip-left" data-i18n-tip="floor.help">?</button>
+        </span>
+        <button type="button" id="toggleRight" class="btn icon sm" aria-expanded="true" aria-controls="side" data-i18n-title="map.toggle_side" data-i18n-aria="map.toggle_side">&#9654;</button>
+      </div>
+      <div class="grpbar" id="grpBar" role="group" data-i18n-aria="grp.title" hidden></div>
+      <svg id="map" role="img" data-i18n-aria="map.label"><g id="viewport"><g id="links"></g><g id="gNodes"></g></g></svg>
+      <div id="floorWrap" class="floor-wrap" hidden>
+        <svg id="floorSvg" class="floor-svg" role="img" data-i18n-aria="floor.mode_floor"><g id="flVp"><rect id="flFrame" class="fl-frame" x="0" y="0"></rect><image id="flImgEl" x="0" y="0" preserveAspectRatio="none"></image><g id="flRoomsG"></g><g id="flLinksG"></g><g id="flRoomLblG"></g><g id="flNodesG"></g><g id="flTopG"></g><rect id="flBox" class="fl-box" display="none"></rect></g></svg>
+        <div id="flEmpty" class="floor-empty" hidden></div>
+        <aside id="flList" class="floor-list" hidden data-i18n-aria="floor.unplaced">
+          <div class="fl-head"><b data-i18n="floor.list_head">Nodes</b>
+            <input id="flQ" class="ctl sm" type="search" data-i18n-placeholder="floor.filter2" data-i18n-aria="floor.filter2">
+            <div class="fl-filters">
+              <select id="flPlace" class="ctl sm" data-i18n-aria="floor.f_place"><option value="out" data-i18n="floor.unplaced">Not on this floor</option><option value="here" data-i18n="floor.f_here">On this floor</option><option value="all" data-i18n="floor.f_all">All</option></select>
+              <select id="flRoom" class="ctl sm" data-i18n-aria="floor.f_room"></select>
+              <select id="flHop" class="ctl sm" data-i18n-aria="floor.f_hop"><option value="" data-i18n="floor.f_hop_all">Any hop</option><option value="0">hop 0</option><option value="1">hop 1</option><option value="2">hop 2</option><option value="3">hop 3</option><option value="4">hop 4+</option></select>
+            </div>
+            <label class="check small"><input type="checkbox" id="flAll"> <span id="flListCount"></span></label>
+          </div>
+          <ul id="flUnplaced" class="fl-ul"></ul>
+          <div class="muted small fl-tip" data-i18n="floor.list_tip2">Drag onto the plan (the ticked ones together) · drag here to take off</div>
+        </aside>
+      </div>
+      <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+      <div id="mapHint" class="map-hint tree-only" data-i18n="map.hint"></div>
+    </section>
+
+    <aside class="side" id="side" data-i18n-aria="side.label">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab on" data-side="summary" role="tab" aria-selected="true" data-i18n="side.summary">Summary</button>
+        <button type="button" class="tab" data-side="health" role="tab" aria-selected="false" data-i18n="side.health">Health</button>
+        <button type="button" class="tab" data-side="node" role="tab" aria-selected="false"><span data-i18n="side.node">Node</span> <span id="sideNodeLabel" class="tab-sub"></span></button>
+      </div>
+      <div class="side-body">
+        <div id="sideSummary" class="side-pane">
+          <h3 data-i18n="rt.title">Runtime</h3><div id="sumRuntime" class="small"></div>
+          <h3 data-i18n="sum.worst">Worst links</h3><ol id="worst" class="list"></ol>
+          <h3><span data-i18n="sum.roamers">Top roamers</span> <span class="muted" data-i18n="sum.last_hour">last hour</span></h3><ol id="roamers" class="list"></ol>
+          <h3 data-i18n="sum.longest">Longest path</h3><div id="longest" class="path"></div>
+          <h3 data-i18n="sum.versions">Versions</h3><div id="versions" class="chips"></div>
+        </div>
+        <div id="sideNode" class="side-pane" hidden>
+          <div class="node-head">
+            <div><div id="dLabel" class="node-title"></div><div id="dMac" class="mono muted small"></div>
+              <div id="dGroups" class="chips node-groups"></div><div id="dNote" class="small muted node-note" hidden></div></div>
+            <button type="button" id="dClose" class="btn icon" data-i18n-title="node.close" data-i18n-aria="node.close">&times;</button>
+          </div>
+          <div class="seg ntabs" id="dTabs" role="tablist" data-i18n-aria="side.node">
+            <button type="button" role="tab" data-ntab="info" class="on" aria-selected="true" data-i18n="node.tab_info">Overview</button><button type="button" role="tab" data-ntab="diag" aria-selected="false" data-i18n="node.tab_diag">Diagnose</button><button type="button" role="tab" data-ntab="hist" aria-selected="false" data-i18n="node.tab_hist">History</button>
+          </div>
+          <div id="dHist" class="diag" hidden>
+            <section class="diag-sec">
+              <div class="row-gap"><h3 data-i18n="hist.trend">Link over time</h3><button type="button" class="help" data-i18n-tip="hist.trend_help">?</button><span class="spacer"></span>
+                <span class="seg xs" id="hsDays" role="group" data-i18n-aria="hist.range"><button type="button" data-days="1" class="on" aria-pressed="true">1d</button><button type="button" data-days="7" aria-pressed="false">7d</button><button type="button" data-days="14" aria-pressed="false">14d</button></span></div>
+              <div id="hsChart" class="hs-wrap"></div>
+            </section>
+            <section class="diag-sec">
+              <div class="row-gap"><h3 data-i18n="hist.changes">Changes</h3><button type="button" class="help" data-i18n-tip="hist.changes_help">?</button><span class="spacer"></span>
+                <label class="field sm"><span data-i18n="hist.kind">Kind</span><select id="hsKind" class="ctl sm">
+                  <option value="" data-i18n="hist.kind_all">All</option><option value="parent" data-i18n="hist.kind_parent">Parent</option><option value="status" data-i18n="hist.kind_status">Status</option><option value="rssi">RSSI</option><option value="hop" data-i18n="hist.kind_hop">Hop</option><option value="event" data-i18n="hist.kind_event">Events</option></select></label></div>
+              <ul id="hsList" class="timeline"></ul>
+              <button type="button" id="hsMore" class="btn sm" data-i18n="hist.more" hidden>Load more</button>
+            </section>
+          </div>
+          <div id="dDiag" class="diag" hidden>
+            <section class="diag-sec">
+              <div class="row-gap"><h3 data-i18n="diag.ping">Ping</h3><button type="button" class="help" data-i18n-tip="diag.ping_help">?</button><span class="spacer"></span>
+                <label class="field sm"><span data-i18n="diag.count">Count</span><input id="dgCount" type="number" class="ctl sm num" min="1" max="20" value="5"></label>
+                <button type="button" id="dgPing" class="btn sm primary" data-i18n="diag.run">Run</button></div>
+              <div id="dgPingRes" class="diag-ping"></div>
+            </section>
+            <section class="diag-sec">
+              <div class="row-gap"><h3 data-i18n="diag.path">Path to root</h3><button type="button" class="help" data-i18n-tip="diag.path_help">?</button></div>
+              <ol id="dgPath" class="diag-path"></ol>
+            </section>
+            <section class="diag-sec">
+              <div class="row-gap"><h3 data-i18n="diag.link">Link quality</h3><button type="button" class="help" data-i18n-tip="diag.link_help">?</button><span class="spacer"></span>
+                <span class="seg xs" id="dgMin" role="group" data-i18n-aria="diag.window"><button type="button" data-min="15">15m</button><button type="button" data-min="30">30m</button><button type="button" data-min="60" class="on">60m</button></span></div>
+              <div id="dgLink" class="diag-link"></div>
+            </section>
+            <section class="diag-sec">
+              <div class="row-gap"><h3 data-i18n="diag.why">Why did it drop</h3><button type="button" class="help" data-i18n-tip="diag.why_help">?</button></div>
+              <ul id="dgWhy" class="timeline"></ul>
+            </section>
+          </div>
+          <div id="dInfo">
+          <details id="dLbl" class="lbl-edit">
+            <summary id="dLblSum" data-i18n="lbl.edit">Label · groups · note</summary>
+            <div class="lbl-form">
+              <label class="stack"><span data-i18n="lbl.label">Label</span><input id="dLblName" class="ctl" maxlength="64" autocomplete="off" spellcheck="false"></label>
+              <div class="row-gap loc-row"><label class="stack grow"><span data-i18n="lbl.room">Room</span><input id="dLblRoom" class="ctl" maxlength="32" autocomplete="off"></label>
+                <label class="stack"><span data-i18n="lbl.row">Row</span><input id="dLblRow" class="ctl loc-in" maxlength="8" autocomplete="off"></label>
+                <label class="stack"><span data-i18n="lbl.col">Col</span><input id="dLblCol" class="ctl loc-in" maxlength="8" autocomplete="off"></label></div>
+              <div class="stack"><span data-i18n="lbl.groups">Groups</span><div id="dLblGroups" class="chipinput"></div></div>
+              <label class="stack"><span data-i18n="lbl.note">Note</span><textarea id="dLblNote" class="ctl" rows="2" maxlength="500"></textarea></label>
+              <div class="row-gap"><label class="check"><input type="checkbox" id="dLblNoCanopy"> <span data-i18n="canopy.none_toggle">No Canopy (monitor only)</span></label><button type="button" class="help" data-i18n-tip="canopy.help">?</button></div>
+              <div class="row-gap"><span class="spacer"></span><button type="button" id="dLblClear" class="btn sm" data-i18n="lbl.clear">Clear</button><button type="button" id="dLblSave" class="btn sm" data-i18n="lbl.save">Save</button></div>
+            </div>
+          </details>
+          <div class="actions">
+            <button type="button" data-cmd="3" class="btn sm" data-i18n="node.ping">Ping</button>
+            <button type="button" id="dInfoRead" class="btn sm" data-i18n="send.a.info" data-i18n-title="node.info_read_tip" hidden>Read info</button>
+            <button type="button" data-cmd="2" class="btn sm danger" data-i18n="node.reset">Reset</button>
+            <button type="button" id="dFocus" class="btn sm" data-i18n="map.focus" data-i18n-title="node.focus_title">Focus</button>
+          </div>
+          <div class="actions">
+            <button type="button" id="dToSend" class="btn sm" data-i18n="node.to_send">Send…</button>
+            <button type="button" id="dToFota" class="btn sm" data-i18n="node.to_fota">FOTA…</button>
+            <button type="button" id="dUnpin" class="btn sm" data-i18n="node.pin_unpin" data-i18n-title="node.pin_unpin_tip" hidden>Unpin</button>
+          </div>
+          <div class="actions">
+            <label class="field sm"><span>MCS</span><select id="dMcs" class="ctl sm" data-i18n-title="send.mcs_pick" data-i18n-aria="send.mcs_pick"></select></label>
+            <button type="button" id="dMcsSet" class="btn sm" data-i18n="send.a.mcs">Set MCS</button>
+          </div>
+          <div id="dMcsResult" class="muted small" aria-live="polite"></div>
+          <div id="dResult" class="muted small mono" aria-live="polite"></div>
+          <h3 data-i18n="node.fields">Fields</h3><table id="dFields" class="kv"></table>
+          <h3 data-i18n="nbr.title">Neighbor parents</h3><div id="dNbr" class="small"></div>
+          <h3 data-i18n="ncfg.title">Settings</h3><div id="dCfg" class="small"></div>
+          <h3 data-i18n="node.events">Events</h3><ul id="dEvents" class="timeline"></ul>
+          </div>
+        </div>
+        <div id="sideHealth" class="side-pane" hidden>
+          <div class="row-gap"><span id="hlWindow" class="muted small"></span><span class="spacer"></span><button type="button" class="help" data-i18n-tip="health.help">?</button></div>
+          <h3 data-i18n="health.disconnects">Most disconnects</h3><ol id="hlDrops" class="list"></ol>
+          <h3 data-i18n="health.weak">Weakest links</h3><ol id="hlWeak" class="list"></ol>
+          <h3 data-i18n="health.reboots">Most reboots</h3><ol id="hlReboots" class="list"></ol>
+        </div>
+      </div>
+    </aside>
+
+    <div class="splitter" id="splitter" role="separator" aria-orientation="horizontal" data-i18n-aria="map.resize" tabindex="0"></div>
+
+    <section class="bottom" id="bottom" data-i18n-aria="bottom.label">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab on" data-bottom="nodes" role="tab" aria-selected="true"><span data-i18n="bottom.nodes">Nodes</span> <span id="cntNodes" class="count"></span></button>
+        <button type="button" class="tab" data-bottom="unconn" role="tab" aria-selected="false"><span data-i18n="bottom.unconn">Unconnected</span> <span id="cntUnconn" class="count"></span></button>
+        <span class="spacer"></span>
+        <span id="toolsNodes" class="tab-tools">
+          <span class="seg" id="macMode" role="group" data-i18n-aria="bottom.mac_shown"><button type="button" data-mode="sta" class="on" aria-pressed="true">STA</button><button type="button" data-mode="ap" aria-pressed="false">AP</button><button type="button" data-mode="br" aria-pressed="false">BR</button></span>
+          <button type="button" id="exportCsv" class="btn sm" data-i18n="bottom.export_csv">Export CSV</button>
+        </span>
+        <span id="toolsUnconn" class="tab-tools" hidden>
+          <label class="btn sm"><span data-i18n="bottom.wl_upload">Upload whitelist CSV</span><input id="wlFile" type="file" accept=".csv,text/csv" class="sr-only"></label>
+          <a class="btn sm" href="/api/whitelist?format=csv" download="whitelist.csv" data-i18n="bottom.wl_download">Download</a>
+        </span>
+      </div>
+      <div class="bottom-body">
+        <div id="paneNodes" class="pane scroll">
+          <table id="nodes" class="data">
+            <thead><tr>
+              <th data-k="mac">MAC</th><th data-k="label" data-i18n="col.label">Label</th><th data-k="groups" data-i18n="col.groups">Groups</th><th data-k="room" data-i18n="col.room" data-i18n-title="col.room_tip">Room</th>
+              <th data-k="hop" class="num" data-i18n="col.hop">Hop</th><th data-k="path" data-i18n="col.path">Path</th><th data-k="parent_label" data-i18n="col.parent">Parent</th>
+              <th data-k="rssi" class="num">RSSI</th><th data-k="snr" class="num">SNR</th><th data-k="root_rssi" class="num" data-i18n="col.root_link" data-i18n-title="col.root_link_tip">Root side</th>
+              <th data-k="chan" class="num" data-i18n="col.chan">Chan</th><th data-k="kids" class="num" data-i18n="col.kids">Kids</th>
+              <th data-k="roam" class="num" data-i18n="col.roam">Roam</th><th data-k="up" class="num" data-i18n="col.uptime">Uptime</th><th data-k="heap" class="num" data-i18n="col.heap">Heap</th><th data-k="mcs" class="num" data-i18n="col.mcs">MCS</th>
+              <th data-k="ver" data-i18n="col.ver">Ver</th><th data-k="age" class="num" data-i18n="col.last_seen">Last seen</th><th data-k="status" data-i18n="col.status">Status</th>
+            </tr></thead><tbody></tbody>
+          </table>
+        </div>
+        <div id="paneUnconn" class="pane scroll" hidden>
+          <table id="unconn" class="data">
+            <thead><tr><th data-i18n="col.label">Label</th><th>MAC</th><th data-i18n="col.room">Room</th><th data-i18n="col.status">Status</th><th data-i18n="col.last_seen">Last seen</th><th data-i18n="col.last_parent">Last parent</th></tr></thead><tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
+
+<!-- ======================================================== nodes (labels, groups) -->
+<section class="view page wide" data-view="nodes" hidden>
+  <div class="pagehead">
+    <h1 data-i18n="nav.nodes">Nodes</h1>
+    <span id="nlCount" class="pill-mini idle"></span>
+    <span class="spacer"></span>
+    <input id="nlSearch" class="ctl search" type="search" data-i18n-placeholder="nodes.search" data-i18n-aria="nodes.search">
+    <button type="button" id="nlHelp" class="help">?</button>
+    <a id="nlExport" class="btn" href="/api/labels/export.csv" download="canopy-labels.csv" data-i18n="nodes.export">Export CSV</a>
+    <label class="btn primary"><span data-i18n="nodes.import">Import CSV</span><input id="nlFile" type="file" accept=".csv,text/csv" class="sr-only"></label>
+  </div>
+  <div id="nlGroups" class="chips grpfilter" role="group" data-i18n-aria="grp.title"></div>
+  <div class="card flush scroll">
+    <table id="nlTable" class="data">
+      <thead><tr>
+        <th data-k="mac">MAC</th><th data-k="label" data-i18n="col.name">Name</th><th data-k="room" data-i18n="col.room">Room</th><th data-k="rowcol" data-i18n="col.rowcol">Row / col</th><th data-k="groups" data-i18n="col.groups">Groups</th>
+        <th data-k="note" data-i18n="col.note">Note</th><th data-k="status" data-i18n="col.status">Status</th><th data-k="canopy">Canopy</th><th data-k="hop" class="num" data-i18n="col.hop">Hop</th>
+        <th data-k="updated" data-i18n="col.updated">Updated</th>
+      </tr></thead><tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ======================================================== interface -->
+<section class="view page" data-view="iface" hidden>
+  <h1 data-i18n="nav.iface">Interface</h1>
+
+  <section class="block" aria-labelledby="ifH1">
+    <h2 id="ifH1" class="eyebrow" data-i18n="iface.h_link">Connection</h2>
+    <div class="ifcards" id="ifCards" role="radiogroup" data-i18n-aria="iface.h_link"></div>
+    <div class="formrow" id="ifConnectRow">
+      <label class="stack grow" id="ifPortWrap"><span data-i18n="iface.port">Port</span>
+        <span class="inline"><input id="ifPort" class="ctl lg mono" list="ifPortList" autocomplete="off" spellcheck="false" data-i18n-placeholder="iface.pick_port"><datalist id="ifPortList"></datalist><button type="button" id="ifRefresh" class="btn icon lg" data-i18n-title="iface.refresh" data-i18n-aria="iface.refresh">&#8635;</button></span></label>
+      <label class="stack" id="ifBaudWrap"><span data-i18n="iface.baud">Baud</span>
+        <select id="ifBaud" class="ctl lg mono"><option value="115200" selected>115200</option><option value="921600">921600</option></select></label>
+      <label class="stack grow" id="ifLogWrap" hidden><span data-i18n="iface.log_port">Log port</span>
+        <input id="ifLogPort" class="ctl lg mono" list="ifPortList" autocomplete="off" spellcheck="false" data-i18n-placeholder="iface.none"></label>
+      <label class="stack grow" id="ifSpiWrap" hidden><span data-i18n="iface.spi_dev">SPI device</span>
+        <select id="ifSpi" class="ctl lg mono"></select></label>
+      <label class="stack" id="ifSimWrap" hidden><span data-i18n="iface.sim_nodes">Nodes</span>
+        <input id="ifSimN" class="ctl lg mono" type="number" min="2" max="200" value="30"></label>
+      <label class="stack grow" id="ifReplayWrap" hidden><span data-i18n="iface.replay_file">Session</span>
+        <select id="ifReplay" class="ctl lg mono"></select></label>
+      <button type="button" id="ifConnect" class="btn primary lg" data-i18n="iface.connect">Connect</button>
+      <button type="button" id="ifDisconnect" class="btn lg" data-i18n="iface.disconnect">Disconnect</button>
+    </div>
+    <div class="ifstatus" id="ifStatus" aria-live="polite"></div>
+    <div id="ifRec" class="muted small"></div>
+  </section>
+
+  <section class="block" aria-labelledby="ifH2">
+    <h2 id="ifH2" class="eyebrow" data-i18n="iface.h_root">ROOT AP</h2>
+    <div class="card rootcard">
+      <div class="rootmain">
+        <div class="rootline"><span id="rootState" class="rootstate"></span><span id="rootDot" class="dot big idle" aria-hidden="true"></span><span id="rootUp" class="muted"></span></div>
+        <div id="rootInfo" class="mono muted"></div>
+        <div id="rootRuntime" class="small"></div>
+      </div>
+      <div class="rootbtns" id="rootBtns">
+        <button type="button" class="btn lg" data-root-action="start" data-i18n="root.start">Start</button>
+        <button type="button" class="btn lg danger" data-root-action="stop" data-i18n="root.stop">Stop</button>
+        <button type="button" class="btn lg" data-root-action="restart" data-i18n="root.restart">Restart</button>
+      </div>
+    </div>
+    <div class="radios">
+      <fieldset><legend data-i18n="root.stop">Stop</legend>
+        <label><input type="radio" name="stopMode" value="softap_only" checked> <span data-i18n="root.stop_softap_only">SoftAP only</span></label>
+        <label><input type="radio" name="stopMode" value="deauth_all"> <span data-i18n="root.stop_deauth_all">Deauth all</span></label>
+      </fieldset>
+      <fieldset><legend data-i18n="root.restart">Restart</legend>
+        <label><input type="radio" name="restartMode" value="softap" checked> <span data-i18n="root.restart_softap">SoftAP</span></label>
+        <label><input type="radio" name="restartMode" value="reset"> <span data-i18n="root.restart_reset">Module reset</span></label>
+      </fieldset>
+    </div>
+    <div id="rootResult" class="result" role="status" hidden></div>
+  </section>
+
+</section>
+
+<!-- ======================================================== settings -->
+<section class="view page" data-view="settings" hidden>
+  <div class="pagehead">
+    <h1 data-i18n="nav.settings">Settings</h1>
+    <span id="cfgCount" class="pill-mini warn" hidden></span>
+    <span id="cfgSource" class="pill-mini idle"></span>
+    <span class="spacer"></span>
+    <span class="inline" role="group" data-i18n-aria="cfg.profiles">
+      <select id="profSel" class="ctl" data-i18n-aria="cfg.profile"></select>
+      <button type="button" id="profLoad" class="btn" data-i18n="cfg.load" disabled>Load</button>
+      <button type="button" id="profSave" class="btn" data-i18n="cfg.save">Save</button>
+      <button type="button" id="profDel" class="btn icon danger" data-i18n-title="cfg.delete_profile" data-i18n-aria="cfg.delete_profile" disabled>&times;</button>
+    </span>
+    <button type="button" id="cfgReload" class="btn icon" data-i18n-title="cfg.reload" data-i18n-aria="cfg.reload">&#8635;</button>
+    <button type="button" id="cfgRevert" class="btn" data-i18n="cfg.revert" disabled>Revert</button>
+    <button type="button" id="cfgApply" class="btn primary" data-i18n="cfg.apply" disabled>Apply</button>
+  </div>
+  <div id="cfgError" class="result bad" hidden></div>
+  <div id="cfgOther" class="cfg-other" hidden></div>
+  <div class="cfg-layout"><nav id="cfgTabs" class="cfg-nav" data-i18n-aria="nav.settings"></nav><div class="cfg-main"><div id="cfgIntro" class="cfg-intro small muted" hidden></div><div id="cfgRows" class="cfg-rows"></div></div></div>
+  <div class="cmdbar"><span class="cmdbar-lbl" data-i18n="cfg.on_apply">On apply →</span><span id="cfgPreview" class="mono"></span></div>
+</section>
+
+<!-- ======================================================== control (FOTA) -->
+<section class="view page wide" data-view="control" hidden>
+  <div class="page-tabs" role="tablist" id="ctabs" data-i18n-aria="nav.control"><button type="button" role="tab" data-ctab="send" data-i18n="ctab.send">Send</button><button type="button" role="tab" data-ctab="chain" data-i18n="ctab.chain">Node FOTA</button><button type="button" role="tab" data-ctab="canopy" data-i18n="ctab.canopy" id="ctabCanopy">Root FOTA</button><button type="button" role="tab" data-ctab="poll" data-i18n="ctab.poll">Polling</button></div>
+  <div class="pagehead"><h1 id="ctabTitle" data-i18n="ctab.send">Send</h1></div>
+
+  <!-- FOTA chain (chain.js) -->
+  <div data-cpane="chain" hidden>
+    <div id="chCaps" class="result weak" data-i18n="chain.no_cap" hidden></div>
+    <div class="fota">
+      <div class="fota-left">
+        <section class="card" id="chSetup" aria-labelledby="chH1">
+          <div class="fota-row"><h2 id="chH1" class="eyebrow" data-i18n="chain.setup">Setup</h2><span class="spacer"></span><button type="button" class="help" data-i18n-tip="chain.help">?</button></div>
+          <div class="fota-row">
+            <label class="field sm"><span data-i18n="chain.image">Image</span><select id="chImage" class="ctl sm ch-image"></select></label>
+            <span id="chImageInfo" class="mono muted small"></span>
+            <span class="spacer"></span>
+          </div>
+          <div class="stack"><span data-i18n="chain.targets">Targets</span><div id="chTargets"></div></div>
+          <div id="chWsio">
+            <div class="fota-row">
+              <span class="field sm"><span data-i18n="chain.slots">Slots</span><span class="seg" id="chSlots" role="group" data-i18n-aria="chain.slots"><button type="button" data-s="relay" class="on" aria-pressed="true" data-i18n="chain.slots_relay">Relay</button><button type="button" data-s="level" aria-pressed="false" data-i18n="chain.slots_level">Level</button><button type="button" data-s="none" aria-pressed="false">—</button></span><button type="button" class="help" data-i18n-tip="chain.slots_help">?</button></span>
+              <label class="field sm" id="chLevelWrap" hidden><span>W</span><input id="chLevelW" type="number" class="ctl sm num" min="1" max="500" value="50"><span class="unit">ms</span></label>
+              <label class="field sm"><span data-i18n="chain.passes">Passes</span><input id="chPasses" type="number" class="ctl sm num" min="1" max="50" value="2"></label>
+              <label class="field sm"><span data-i18n="chain.spread">Reboot spread</span><input id="chSpread" type="number" class="ctl sm num" min="0" max="600" value="595"><span class="unit">s</span><button type="button" class="help" data-i18n-tip="chain.spread_help">?</button></label>
+            </div>
+            <details class="adv">
+              <summary data-i18n="chain.advanced">Advanced</summary>
+              <div class="fota-row">
+                <label class="check small"><input type="checkbox" id="chRelayGroup" checked> <span data-i18n="chain.relay_group">Relay group frames</span></label>
+                <label class="check small"><input type="checkbox" id="chLegacy"> <span data-i18n="chain.legacy">Legacy air time</span></label>
+                <label class="field sm"><span data-i18n="chain.until_med">Stop at median</span><input id="chUntil" type="number" class="ctl sm num" min="0" max="100" placeholder="0"><span class="unit">%</span></label>
+                <label class="field sm"><span data-i18n="chain.level_dup">Copies</span><input id="chLevelDup" type="number" class="ctl sm num" min="1" max="4" placeholder="2"></label>
+                <label class="field sm"><span>MCS</span><input id="chGroupMcs" type="number" class="ctl sm num" min="0" max="10" placeholder="—"></label>
+                <label class="field sm"><span>BW</span><select id="chChBw" class="ctl sm"><option value="4">4</option><option value="2">2</option><option value="1">1</option></select><span class="unit">MHz</span></label>
+                <label class="field sm"><span data-i18n="chain.pace">Pace</span><input id="chPace" type="number" class="ctl sm num" min="1" max="5000" placeholder="auto"><span class="unit">ms</span></label>
+                <label class="field sm"><span data-i18n="chain.erase_wait">Erase wait</span><input id="chErase" type="number" class="ctl sm num" min="0" max="600" placeholder="auto"><span class="unit">s</span></label>
+              </div>
+              <div class="fota-row">
+                <label class="field sm"><span data-i18n="chain.sweeps">Repair sweeps</span><input id="chSweeps" type="number" class="ctl sm num" min="1" max="10" placeholder="3"></label>
+                <label class="field sm"><span data-i18n="chain.queries">Queries</span><input id="chQueries" type="number" class="ctl sm num" min="1" max="20" placeholder="12"><button type="button" class="help" data-i18n-tip="chain.queries_help">?</button></label>
+                <label class="field sm"><span data-i18n="chain.delay">Reboot delay</span><input id="chDelay" type="number" class="ctl sm num" min="0" max="600" placeholder="5"><span class="unit">s</span></label>
+                <label class="field sm"><span data-i18n="chain.hop_step">Hop step</span><input id="chHopStep" type="number" class="ctl sm num" min="0" max="255" placeholder="0"><span class="unit">s</span></label>
+                <label class="field sm"><span data-i18n="chain.mode">Mode</span><select id="chMode" class="ctl sm"><option value="bcast">bcast</option><option value="copies">copies</option></select></label>
+                <label class="check small"><input type="checkbox" id="chApplyAll"> <span data-i18n="chain.apply_all">Apply to all</span></label>
+                <label class="check small"><input type="checkbox" id="chForce"> <span data-i18n="chain.force">Force</span></label>
+                <label class="check small"><input type="checkbox" id="chRestore" checked> <span data-i18n="chain.step.restore">Restore</span><button type="button" class="help" data-i18n-tip="chain.restore_help">?</button></label>
+              </div>
+            </details>
+          </div>
+          <div class="fota-row">
+            <label class="check small"><input type="checkbox" id="chApply" checked> <span data-i18n="chain.step.apply">Apply</span></label>
+            <label class="field sm"><span data-i18n="chain.apply_wait">Reboot watch</span><input id="chApplyWait" type="number" class="ctl sm num" min="0" max="7200" value="1200"><span class="unit">s</span></label>
+            <label class="check small"><input type="checkbox" id="chCensus" checked> <span data-i18n="chain.step.census">Census</span></label>
+            <span class="spacer"></span>
+            <button type="button" id="chPreview" class="btn sm" data-i18n="chain.preview">Preview</button>
+            <button type="button" id="chStart" class="btn primary" data-i18n="chain.start">Start</button>
+          </div>
+        </section>
+        <section class="card" aria-labelledby="chH2">
+          <div class="fota-row"><h2 id="chH2" class="eyebrow" data-i18n="chain.job">Job</h2><span id="chState" class="st idle"></span><span id="chJobId" class="mono muted small"></span><span class="spacer"></span><span id="chPct" class="bignum">—</span></div>
+          <div id="chSteps" class="fota-steps"></div>
+          <div class="progress lg"><div id="chBar" class="bar"></div></div>
+          <div class="fota-row small"><span id="chPass"></span><span id="chChunk" class="mono muted"></span></div>
+          <div id="chKv" class="fota-session"></div>
+          <table id="chHops" class="data compact">
+            <thead><tr><th class="num">hop</th><th class="num" data-i18n="chain.h_targets">Targets</th><th class="num" data-i18n="chain.h_answered">Answered</th><th class="num">med</th><th class="num">p25</th><th class="num">p75</th><th class="num" data-i18n="chain.complete">Complete</th></tr></thead><tbody></tbody>
+          </table>
+          <div id="chResult" class="small"></div>
+          <div id="chFailList" class="chips"></div>
+          <div class="fota-row"><button type="button" id="chFails" class="btn sm" hidden></button><span class="spacer"></span><button type="button" id="chSkip" class="btn sm" data-i18n="chain.skip" disabled>Skip step</button><button type="button" id="chAbort" class="btn sm danger" data-i18n="chain.abort" disabled>Abort</button></div>
+        </section>
+        <section class="card bk-card kc-card" id="chRbc" hidden></section>
+      </div>
+      <section class="card fota-right" aria-labelledby="chH3">
+        <div class="fota-row"><h2 id="chH3" class="eyebrow" data-i18n="chain.log">Job log</h2></div>
+        <pre id="chLog" class="log fota-log"></pre>
+      </section>
+    </div>
+    <section class="card fw-lib" id="fwLib" aria-labelledby="fwH">
+      <div class="fota-row">
+        <h2 id="fwH" class="eyebrow" data-i18n="nav.fw">Firmware</h2>
+        <span id="fwCount" class="pill-mini idle"></span>
+        <span class="spacer"></span>
+        <button type="button" id="fwHelp" class="help">?</button>
+        <label class="btn primary"><span data-i18n="fw.upload">Upload</span><input id="fwFile" type="file" accept=".bin" multiple class="sr-only"></label>
+      </div>
+      <div id="fwDrop" class="dropzone" role="button" tabindex="0" data-i18n-aria="fw.upload"><span data-i18n="fw.drop">.bin</span><span id="fwLimit" class="muted small"></span></div>
+      <div class="card flush scroll">
+        <table id="fwTable" class="data">
+          <thead><tr>
+            <th data-i18n="fw.name">Name</th><th class="num" data-i18n="fw.size">Size</th><th>FWID</th><th>MD5</th>
+            <th data-i18n="fw.ota">OTA</th><th data-i18n="fw.uploaded_at">Uploaded</th><th data-i18n="fw.note">Note</th><th></th>
+          </tr></thead><tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- send / poll (send.js) -->
+  <div data-cpane="send" hidden>
+    <div id="sdCaps" class="result weak" data-i18n="send.no_cap" hidden></div>
+    <div class="fota one">
+      <div class="fota-left">
+        <section class="card" aria-labelledby="sdH1">
+          <div class="fota-row"><h2 id="sdH1" class="eyebrow" data-i18n="send.title">Send</h2><span class="spacer"></span><button type="button" id="sdHelp" class="help">?</button></div>
+          <div class="stack"><span data-i18n="chain.targets">Targets</span><div id="sdTargets"></div></div>
+          <div class="fota-row">
+            <label class="field sm"><span data-i18n="send.action">Action</span><select id="sdAction" class="ctl sm"></select></label>
+            <button type="button" id="sdActHelp" class="help">?</button>
+            <label class="field sm" id="sdRebootWrap" hidden><span data-i18n="send.reboot_kind">How</span><select id="sdRebootKind" class="ctl sm"></select></label>
+            <span id="sdActionNa" class="pill-mini warn" data-i18n="send.na" hidden>n/a</span>
+            <span class="field sm"><span data-i18n="send.mode_lbl">Mode</span><span class="seg" id="sdMode" role="group" data-i18n-aria="send.mode_lbl"><button type="button" data-m="unicast" class="on" aria-pressed="true" data-i18n="send.mode.unicast">Unicast</button><button type="button" data-m="broadcast" aria-pressed="false" data-i18n="send.mode.broadcast">Broadcast</button></span></span>
+            <label class="field sm" id="sdResendWrap"><span data-i18n="send.resend">Resend</span><input id="sdResend" type="number" class="ctl sm num" min="0" max="5" step="1" value="0"><button type="button" class="help" data-i18n-tip="send.resend_help">?</button><span id="sdResendNa" class="pill-mini warn" data-i18n="send.resend_once" hidden>once</span></label>
+            <label class="field sm" id="sdCopiesWrap" hidden><span data-i18n="send.copies">Copies</span><input id="sdCopies" type="number" class="ctl sm num" min="1" max="4" step="1" value="" placeholder="2"><button type="button" class="help" data-i18n-tip="send.copies_help">?</button></label>
+            <label class="field sm" id="sdHexWrap" hidden><span>hex</span><input id="sdHex" class="ctl sm mono sd-hex" type="text" autocomplete="off" spellcheck="false" placeholder="05 13 xx xx 01"><button type="button" class="help" data-i18n-tip="send.hex_help">?</button></label>
+            <label class="field sm" id="sdRptWrap" hidden><span data-i18n="send.rpt_mode">Report</span><select id="sdRptMode" class="ctl sm"><option value="poll" data-i18n="send.rpt_mode.poll">poll</option><option value="periodic" data-i18n="send.rpt_mode.periodic">periodic</option><option value="query" data-i18n="send.rpt_mode.query">query</option></select><span data-i18n="send.rpt_period">Period</span><input id="sdRptPeriod" type="number" class="ctl sm num" min="30" max="3600" step="10" value="60"><span class="unit">s</span></label>
+            <label class="field sm" id="sdMcsWrap" hidden><span>MCS</span><select id="sdMcs" class="ctl sm"></select><span data-i18n="send.mcs_gap">Gap</span><input id="sdMcsGap" type="number" class="ctl sm num" min="0" max="10" step="0.5" value="1"><span class="unit">s</span></label>
+            <span class="spacer"></span>
+            <button type="button" id="sdPreview" class="btn sm" data-i18n="chain.preview">Preview</button>
+            <button type="button" id="sdSend" class="btn primary" data-i18n="send.send">Send</button>
+          </div>
+          <div id="sdPlanHead" class="small muted"></div>
+          <pre id="sdPlan" class="cmdlist" hidden></pre>
+        </section>
+        <section class="card" aria-labelledby="sdH2">
+          <div class="fota-row"><h2 id="sdH2" class="eyebrow" data-i18n="send.results">Results</h2><span id="sdState" class="st idle"></span><span id="sdCounts"></span><span class="spacer"></span><button type="button" id="sdRetry" class="btn sm" disabled></button></div>
+          <div class="sd-rows">
+            <table id="sdRows" class="data">
+              <thead><tr><th>MAC</th><th data-i18n="col.label">Label</th><th class="num" data-i18n="col.hop">Hop</th><th data-i18n="col.status">Status</th><th class="num" data-i18n="send.tries">Tries</th><th data-i18n="send.detail">Detail</th></tr></thead><tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- polling (send.js: the node poll; settings.js renderKeyCard: the offline rule, a settings key set here) -->
+  <div data-cpane="poll" hidden>
+    <div class="fota one"><div class="fota-left">
+    <section class="card sd-poll" id="pollCard" aria-labelledby="sdH3">
+    <div class="fota-row"><h2 id="sdH3" class="eyebrow" data-i18n="send.poll">Node poll</h2><span class="spacer"></span><button type="button" id="pollHelp" class="help">?</button></div>
+    <div class="fota-row">
+    <label class="field sm"><span data-i18n="send.interval">Interval</span><input id="pollIv" type="number" class="ctl sm num" min="0" max="86400"><span class="unit">s</span></label>
+    <label class="field sm poll-at"><span data-i18n="send.node_iv">Node info every</span><input id="pollNodeIv" type="number" class="ctl sm num" min="0" max="86400"><span class="unit">s</span></label>
+    <label class="field sm poll-at"><span data-i18n="send.node_delay">after a restart, wait</span><input id="pollNodeDelay" type="number" class="ctl sm num" min="0" max="3600"><span class="unit">s</span></label>
+    <label class="field sm poll-stat" data-i18n-title="send.root_stat_tip"><span data-i18n="send.root_stat_iv">Root counters every</span><input id="pollRootStat" type="number" class="ctl sm num" min="0" max="86400"><span class="unit">s</span></label>
+    <label class="field sm poll-stat" data-i18n-title="send.sta_info_tip"><span data-i18n="send.sta_info_iv">Root link signal every</span><input id="pollStaInfo" type="number" class="ctl sm num" min="0" max="86400"><span class="unit">s</span></label>
+    <button type="button" id="pollApply" class="btn sm" data-i18n="send.poll_apply">Set</button>
+    <button type="button" id="pollNow" class="btn sm" data-i18n="send.poll_now">Poll now</button>
+    </div>
+    <p id="pollNodeNote" class="small muted poll-at"></p>
+    <table class="kv"><tr><td data-i18n="send.command">Command</td><td id="pollCmd"></td></tr><tr><td data-i18n="send.last_poll">Last</td><td id="pollLast"></td></tr>
+    <tr class="poll-at"><td data-i18n="send.node_command">Node info</td><td id="pollNodeCmd"></td></tr><tr class="poll-at"><td data-i18n="send.last_nodes">Last node poll</td><td id="pollNodeLast"></td></tr>
+    <tr class="poll-stat"><td data-i18n="send.last_root_stat">Root counters</td><td id="pollRootStatLast"></td></tr><tr class="poll-stat"><td data-i18n="send.last_sta_info">Root link signal</td><td id="pollStaInfoLast"></td></tr></table>
+    </section>
+    <section class="card bk-card kc-card" id="pollKeys" hidden></section>
+    </div></div>
+  </div>
+
+  <!-- the ATCMD root's own firmware update (fota.js: AT+WSIOFWUP, GET/POST /api/rootfw) -->
+  <div data-cpane="canopy" hidden>
+  <div id="fotaCaps" class="result weak" data-i18n="fota.no_cap" hidden></div>
+  <div id="rfuHost"></div>
+  </div>
+</section>
+
+
+<!-- ======================================================== calculator -->
+<section class="view page wide" data-view="calc" hidden>
+  <div class="pagehead">
+    <h1 data-i18n="nav.calc">Planner</h1>
+    <span class="spacer"></span>
+    <button type="button" id="plFill" class="btn" data-i18n="plan.fill" data-i18n-title="plan.fill_title">Fill from the tree</button>
+    <button type="button" id="plReset" class="btn" data-i18n="plan.reset">Defaults</button>
+    <button type="button" class="help tip-left" data-i18n-tip="plan.help">?</button>
+    <button type="button" id="plSend" class="btn primary" data-i18n="plan.send" data-i18n-title="plan.send_title">Settings preview</button>
+  </div>
+  <div class="plan">
+    <section class="card plan-in" aria-labelledby="plH1"><h2 id="plH1" class="eyebrow" data-i18n="plan.inputs">Inputs</h2><div id="plInputs" class="plan-inputs"></div></section>
+    <div class="plan-out">
+      <div id="plWarn" aria-live="polite"></div>
+      <div id="plCards" class="plan-cards"></div>
+      <div id="plCardsMore"></div>
+      <div id="plFota"></div>
+      <section id="plTimeline" class="card plan-tl" aria-live="polite"></section>
+      <section class="card flush" aria-labelledby="plH2">
+        <div class="row-gap plan-rec-head"><h2 id="plH2" class="eyebrow" data-i18n="plan.recommend">Recommended settings</h2><button type="button" class="help" data-i18n-tip="plan.recommend_help">?</button></div>
+        <table id="plRec" class="data compact"><thead><tr><th data-i18n="plan.col_setting">Setting</th><th data-i18n="plan.col_key">Key</th><th class="num" data-i18n="plan.col_value">Value</th><th></th><th data-i18n="plan.col_why">Why</th></tr></thead><tbody></tbody></table>
+      </section>
+      <details class="card plan-misc"><summary data-i18n="plan.misc">Other figures (report slots, FOTA, rekey)</summary><div id="plMisc"></div></details>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================== event center (events.js) -->
+<section class="view page wide" data-view="events" hidden>
+  <div class="pagehead">
+    <h1 data-i18n="nav.events">Events</h1>
+    <span id="evUnread" class="pill-mini warn" hidden></span>
+    <span id="evTotal" class="pill-mini idle"></span>
+    <span class="spacer"></span>
+    <button type="button" id="evHelp" class="help" data-i18n-tip="evc.help">?</button>
+    <a id="evCsv" class="btn" href="/api/events/center?format=csv" download="canopy-events.csv" data-i18n="evc.csv">Export CSV</a>
+    <button type="button" id="evReadAll" class="btn primary" data-i18n="evc.read_all">Mark all read</button>
+  </div>
+  <div class="evfilters">
+    <span class="seg" id="evSev" role="group" data-i18n-aria="evc.severity"></span>
+    <label class="field sm"><span data-i18n="evc.kind">Kind</span><select id="evKind" class="ctl sm"></select></label>
+    <input id="evQ" class="ctl sm search" type="search" data-i18n-placeholder="evc.search" data-i18n-aria="evc.search">
+    <span id="evMacChip" class="chip focus" hidden><span class="mono" id="evMacTxt"></span> <button type="button" id="evMacX" class="chip-x" data-i18n-aria="common.clear">&times;</button></span>
+    <label class="check small"><input type="checkbox" id="evUnreadOnly"> <span data-i18n="evc.unread_only">Unread only</span></label>
+  </div>
+  <div class="card flush scroll">
+    <table id="evTable" class="data">
+      <thead><tr>
+        <th data-i18n="col.time">Time</th><th data-i18n="evc.severity">Severity</th><th data-i18n="evc.kind">Kind</th>
+        <th data-i18n="col.node">Node</th><th data-i18n="evc.what">What</th><th data-i18n="col.parent">Parent</th><th class="num">RSSI</th>
+      </tr></thead><tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ======================================================== replay + compare (replay.js, diff.js) -->
+<section class="view page wide view-replay" data-view="replay" hidden>
+  <div class="page-tabs" role="tablist" id="rpTabs" data-i18n-aria="nav.replay"><button type="button" role="tab" data-rtab="replay" class="on" aria-selected="true" data-i18n="replay.tab_replay">Replay</button><button type="button" role="tab" data-rtab="diff" aria-selected="false" data-i18n="replay.tab_diff">Compare</button></div>
+  <div class="pagehead">
+    <h1 id="rpTitle" data-i18n="replay.tab_replay">Replay</h1>
+    <span class="spacer"></span>
+    <span id="rpStore" class="muted small"></span>
+    <button type="button" class="help tip-left" data-i18n-tip="replay.help">?</button>
+  </div>
+
+  <div data-rpane="replay">
+    <section class="card rp-daily-card">
+      <div class="row-gap"><h2 class="eyebrow" data-i18n="hist.daily">Topology changes per day</h2><button type="button" class="help" data-i18n-tip="replay.daily_help">?</button></div>
+      <div id="rpDaily"></div>
+    </section>
+    <div class="rp-bar">
+      <label class="field sm"><span data-i18n="replay.source">Source</span><select id="rpSource" class="ctl sm rp-src"></select></label>
+      <label class="field sm"><span data-i18n="replay.from">From</span><input id="rpFrom" type="datetime-local" class="ctl sm"></label>
+      <label class="field sm"><span data-i18n="replay.to">To</span><input id="rpTo" type="datetime-local" class="ctl sm"></label>
+      <span class="seg xs" id="rpPresets" role="group" data-i18n-aria="replay.presets"><button type="button" data-p="h1" data-i18n="replay.p_h1">1 h</button><button type="button" data-p="d1" data-i18n="replay.p_d1">24 h</button><button type="button" data-p="all" data-i18n="replay.p_all">All</button></span>
+      <button type="button" id="rpLoad" class="btn primary sm" data-i18n="replay.load">Load</button>
+      <span id="rpMsg" class="muted small" aria-live="polite"></span>
+    </div>
+    <div class="rp-player">
+      <button type="button" id="rpBack" class="btn icon sm" data-i18n-title="replay.step_back" data-i18n-aria="replay.step_back">&#9198;</button>
+      <button type="button" id="rpPlay" class="btn icon sm">&#9654;</button>
+      <button type="button" id="rpFwd" class="btn icon sm" data-i18n-title="replay.step_fwd" data-i18n-aria="replay.step_fwd">&#9197;</button>
+      <span class="seg xs" id="rpSpeed" role="group" data-i18n-aria="replay.speed"><button type="button" data-x="1" aria-pressed="false">1×</button><button type="button" data-x="10" class="on" aria-pressed="true">10×</button><button type="button" data-x="60" aria-pressed="false">60×</button></span>
+      <input id="rpSlider" type="range" min="0" max="0" value="0" step="1" class="rp-slider" data-i18n-aria="replay.time">
+      <span id="rpTime" class="mono rp-time">—</span>
+    </div>
+    <section class="kpis rp-kpis" id="rpKpis" data-i18n-aria="kpi.label"></section>
+    <div class="rp-main">
+      <div class="rp-tree-wrap card flush">
+        <div class="rp-tree-bar"><span id="rpLegend" class="tv-legend small"></span><span class="spacer"></span><button type="button" id="rpFit" class="btn sm" data-i18n="map.fit">Fit</button></div>
+        <svg id="rpTree" class="tv" role="img" data-i18n-aria="replay.tree"></svg>
+      </div>
+      <section class="card rp-feed-card"><h2 class="eyebrow" data-i18n="replay.events">Events up to this time</h2><ul id="rpFeed" class="timeline rp-feed"></ul></section>
+    </div>
+  </div>
+  <div data-rpane="diff" hidden>
+    <section class="card df-setup">
+      <div class="df-row">
+        <div class="df-side inline" id="dfA"></div>
+        <span class="df-arrow" aria-hidden="true">→</span>
+        <div class="df-side inline" id="dfB"></div>
+        <label class="field sm"><span data-i18n="diff.rssi">RSSI change ≥</span><input id="dfRssi" type="number" class="ctl sm num" min="1" max="60" value="10"><span class="unit">dB</span><button type="button" class="help tip-left" data-i18n-tip="diff.rssi_help">?</button></label>
+        <span class="spacer"></span>
+        <button type="button" class="help tip-left" data-i18n-tip="diff.help">?</button>
+        <button type="button" id="dfRun" class="btn primary" data-i18n="diff.run">Compare</button>
+      </div>
+    </section>
+    <section class="card df-snaps-card">
+      <div class="row-gap"><h2 class="eyebrow" data-i18n="diff.snaps">Saved snapshots</h2><button type="button" class="help" data-i18n-tip="diff.snaps_help">?</button><span class="spacer"></span>
+        <input id="dfName" class="ctl sm" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="diff.name" data-i18n-aria="diff.name">
+        <input id="dfNote" class="ctl sm df-note" maxlength="500" autocomplete="off" data-i18n-placeholder="diff.note" data-i18n-aria="diff.note">
+        <button type="button" id="dfSave" class="btn sm" data-i18n="diff.save">Save the tree now</button></div>
+      <div class="df-snaps-wrap"><table id="dfSnaps" class="data compact">
+        <thead><tr><th data-i18n="diff.name">Name</th><th data-i18n="col.time">Time</th><th class="num" data-i18n="replay.total">Nodes</th><th data-i18n="replay.source">Source</th><th data-i18n="diff.note">Note</th><th></th></tr></thead><tbody></tbody>
+      </table></div>
+    </section>
+    <div id="dfOut" hidden>
+      <div class="row-gap df-head"><span id="dfHead" class="small mono"></span><span class="spacer"></span><a id="dfCsv" class="btn sm" href="#" download="canopy-diff.csv" data-i18n="diff.csv">Export CSV</a></div>
+      <div id="dfChips" class="chips df-chips" role="group" data-i18n-aria="diff.filter"></div>
+      <div class="rp-main">
+        <div class="rp-tree-wrap card flush">
+          <div class="rp-tree-bar"><span id="dfLegend" class="tv-legend small"></span><span class="spacer"></span><button type="button" id="dfMapBtn" class="btn sm" data-i18n="diff.to_map" data-i18n-title="diff.to_map_title" hidden>Show on map</button><button type="button" id="dfFit" class="btn sm" data-i18n="map.fit">Fit</button></div>
+          <svg id="dfTree" class="tv" role="img" data-i18n-aria="diff.tree"></svg>
+        </div>
+        <section class="card flush df-table-card">
+          <table id="dfTable" class="data compact">
+            <thead><tr><th data-i18n="diff.change">Change</th><th data-i18n="col.node">Node</th><th data-i18n="diff.before">Before (A)</th><th data-i18n="diff.after">After (B)</th><th class="num">Δ</th></tr></thead><tbody></tbody>
+          </table>
+        </section>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================== sites (sites.js) -->
+<section class="view page wide" data-view="sites" hidden>
+  <div class="pagehead">
+    <h1 data-i18n="nav.sites">Sites</h1>
+    <span id="stNow" class="pill-mini idle"></span>
+    <span class="spacer"></span>
+    <button type="button" class="help tip-left" data-i18n-tip="site.help">?</button>
+    <button type="button" id="stRefresh" class="btn" data-i18n="site.refresh">Refresh</button>
+    <button type="button" id="stAdd" class="btn primary" data-i18n="site.add">Add site</button>
+  </div>
+  <div id="stCards" class="st-cards"></div>
+</section>
+
+<!-- ======================================================== log -->
+<section class="view view-log" data-view="log" hidden>
+  <div class="pagehead">
+    <h1 data-i18n="nav.log">Log</h1>
+    <span class="spacer"></span>
+    <label class="check"><input type="checkbox" id="logOnlyC"> <span data-i18n="log.only_c">only @C</span></label>
+    <label class="check"><input type="checkbox" id="logPause"> <span data-i18n="log.pause">pause</span></label>
+    <button type="button" id="logClear" class="btn sm" data-i18n="common.clear">Clear</button>
+    <a id="logSave" class="btn sm" href="/api/log/export" download data-i18n="log.save" data-i18n-title="log.save_tip">Save log</a>
+    <select id="logRec" class="ctl sm mono" data-i18n-aria="log.recordings" data-i18n-title="log.recordings_tip"></select>
+  </div>
+  <section id="logPast" class="card log-past" hidden aria-labelledby="lpName">
+    <div class="fota-row">
+      <h2 class="eyebrow"><span data-i18n="log.past">Past session</span> · <span id="lpName" class="mono"></span></h2>
+      <span id="lpRange" class="muted small"></span><span class="spacer"></span>
+      <a id="lpDl" class="btn sm" href="#" download data-i18n="bottom.wl_download">Download</a>
+      <button type="button" id="lpClose" class="btn icon sm" data-i18n-aria="common.close" data-i18n-title="common.close">&times;</button>
+    </div>
+    <div class="fota-row">
+      <label class="field sm"><span data-i18n="log.past_from">From</span><input id="lpFrom" type="datetime-local" step="1" class="ctl sm"></label>
+      <label class="field sm"><span data-i18n="log.past_to">To</span><input id="lpTo" type="datetime-local" step="1" class="ctl sm"></label>
+      <input id="lpQ" type="search" class="ctl sm grow" data-i18n-placeholder="log.past_q" data-i18n-aria="log.past_q">
+      <button type="button" id="lpGo" class="btn sm primary" data-i18n="log.past_go">Show</button>
+    </div>
+    <pre id="lpBody" class="log log-past-body"></pre>
+    <div class="fota-row"><span id="lpState" class="muted small"></span><span class="spacer"></span><button type="button" id="lpMore" class="btn sm" data-i18n="hist.more" hidden>Load more</button></div>
+  </section>
+  <pre id="log" class="log card" tabindex="0" data-i18n-aria="nav.log"></pre>
+  <div id="consoleHelp" class="console-help card" hidden></div>
+  <div class="consolerow">
+    <span class="seg" id="consoleTarget" role="group" data-i18n-aria="log.target"><button type="button" data-t="root" class="on" aria-pressed="true" data-i18n="log.t_root">Root</button><button type="button" data-t="uart" aria-pressed="false" data-i18n="log.t_uart" data-i18n-title="log.t_uart_tip">Debug UART</button></span>
+    <span id="consoleDialect" class="pill-mini idle" data-i18n-title="log.dialect"></span>
+    <input id="consoleLine" class="ctl mono grow" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="log.console_ph" data-i18n-aria="log.console">
+    <label class="check" data-i18n-title="log.urc_tip"><input type="checkbox" id="consoleUrc" checked> <span data-i18n="log.urc">URCs 3 s</span></label>
+    <button type="button" id="consoleHelpBtn" class="btn icon" data-i18n-title="log.help_btn" data-i18n-aria="log.help_btn">?</button>
+    <button type="button" id="consoleSend" class="btn" data-i18n="log.send">Send</button>
+  </div>
+</section>
+
+</main>
+</div>
+
+<!-- ======================================================== overlays -->
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <div class="dlg-head"><h2 id="dlgTitle"></h2><button type="button" id="dlgX" class="btn icon sm" data-i18n-aria="common.close">&times;</button></div>
+  <div id="dlgBody" class="dlg-body"></div>
+  <div id="dlgFoot" class="dlg-foot"></div>
+</dialog>
+
+<div id="tour" class="tour" hidden>
+  <div id="tourSpot" class="tour-spot"></div>
+  <div id="tourCard" class="tour-card" role="dialog" aria-labelledby="tourTitle" aria-describedby="tourBody">
+    <div id="tourStep" class="tour-step"></div>
+    <div id="tourTitle" class="tour-title"></div>
+    <div id="tourBody" class="tour-body"></div>
+    <div class="tour-foot">
+      <button type="button" id="tourSkip" class="btn sm ghost" data-i18n="tour.skip">Skip</button>
+      <span class="spacer"></span>
+      <button type="button" id="tourPrev" class="btn sm ghost" data-i18n="tour.prev">Back</button>
+      <button type="button" id="tourNext" class="btn sm primary" data-i18n="tour.next">Next</button>
+    </div>
+  </div>
+</div>
+
+<div id="login" class="login" hidden>
+  <form id="loginForm" class="login-card" autocomplete="on">
+    <div class="login-brand"><span class="mark" aria-hidden="true"></span><span class="login-name">Canopy</span><span class="spacer"></span><button type="button" id="loginLang" class="btn xs">ENG</button></div>
+    <h1 id="loginTitle"></h1>
+    <p id="loginSub" class="muted small"></p>
+    <label class="stack"><span data-i18n="auth.user">User</span><input id="loginUser" class="ctl lg" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label class="stack"><span data-i18n="auth.password">Password</span><input id="loginPw" type="password" class="ctl lg" autocomplete="current-password" required></label>
+    <label class="stack" id="loginPw2Wrap" hidden><span data-i18n="auth.password2">Password again</span><input id="loginPw2" type="password" class="ctl lg" autocomplete="new-password"></label>
+    <label class="stack" id="loginTokWrap" hidden><span data-i18n="auth.setup_token">Setup token</span><input id="loginTok" class="ctl lg" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="muted small" data-i18n="auth.setup_token_tip">From another computer: the token the service printed at start (sudo journalctl -u nrc-canopy | grep "setup token"). On the Pi itself none is needed.</span></label>
+    <div id="loginErr" class="result bad" role="alert" hidden></div>
+    <button type="submit" id="loginBtn" class="btn primary lg"></button>
+  </form>
+</div>
+
+<div id="pal" class="pal" hidden>
+  <div class="pal-box" role="dialog" aria-modal="true" data-i18n-aria="pal.title">
+    <input id="palIn" class="pal-in" type="text" role="combobox" aria-autocomplete="list" aria-controls="palList" aria-expanded="false" autocomplete="off" spellcheck="false" data-i18n-placeholder="pal.placeholder" data-i18n-aria="pal.title">
+    <ul id="palList" class="pal-list" role="listbox" data-i18n-aria="pal.title"></ul>
+    <div class="pal-foot"><span><kbd>↑</kbd><kbd>↓</kbd> <span data-i18n="pal.k_move">Move</span></span><span><kbd>Enter</kbd> <span data-i18n="pal.k_open">Open</span></span><span><kbd>Esc</kbd> <span data-i18n="pal.k_close">Close</span></span><span class="spacer"></span><span class="mono" data-i18n="pal.k_filters">hop:2 · g:east · p:N03</span></div>
+  </div>
+</div>
+<datalist id="grpList"></datalist>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

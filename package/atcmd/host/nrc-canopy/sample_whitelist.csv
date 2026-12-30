@@ -1,0 +1,9 @@
+mac,label,location,group
+# the root never reports itself: key its row by its AP MAC (what hop-1 nodes report as bssid)
+02:ca:20:00:00:00,ROOT,Server room,core
+02:ca:10:00:00:01,N01,Aisle 1,aisle
+02:ca:10:00:00:02,N02,Cooler 1,cooler
+02:ca:10:00:00:03,N03,Yard 1,yard
+02:ca:10:00:00:04,N04,Office 1,office
+02:ca:10:00:00:05,N05,Dock 2,dock
+02:ca:10:00:00:c8,N200,Yard 9,yard

@@ -1,5 +1,7 @@
 #ifndef OLED96_H
 #define OLED96_H
+
+#include <stdint.h>
 //
 // OLED96
 // Library for accessing the 0.96" SSD1306 128x64 OLED display

@@ -39,6 +39,11 @@ ifneq ($(MAKEFILE), )
 	UMAKEFILE := $(USYSTEM).ucode
         #remove lib in ALIAS for UCODE Build
         UPARAM := $(subst lib,,$(UPARAM))
+	# The ucode shares struct retention_info with the image, and the image's makefile decides its
+	# layout (fast connect, its SoftAP record on the heap, MAX_STA): ask it, pass it to the ucode.
+	ifeq ($(UTARGET), $(filter $(UTARGET),standalone))
+		ULAYOUT = UCODE_LAYOUT_DEFINE="$$($(PREFIX).$(MAKEFILE) -s print-ucode-layout GENVER= $(PARAM) 2>/dev/null | sed -n 's/^UCODE_LAYOUT_DEFINE://p')"
+	endif
 endif
 
 ifneq ($(MAKEFILE), )
@@ -121,7 +126,7 @@ ifeq ($(USYSTEM), $(filter $(USYSTEM),nrc7292 nrc7394 nrc4791))
 ifeq ($(UTARGET), $(filter $(UTARGET),cspi standalone))
 ifeq ($(findstring noucode, $(ALIAS)), )
 ifeq ($(findstring halow, $(ALIAS)), )
-	$(PREFIX).$(UMAKEFILE) $(UPARAM)
+	$(PREFIX).$(UMAKEFILE) $(UPARAM) $(ULAYOUT)
 	@xxd --include $(UCODEBIN) > $(UCODEHDR)
 	@sed  -i '1i const' $(UCODEHDR)
 endif

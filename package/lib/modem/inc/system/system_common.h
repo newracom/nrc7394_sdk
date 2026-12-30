@@ -54,6 +54,7 @@ bool background_task_set_priority(unsigned long priority);
 
 void show_assert(const char *x, const char *file, const char *func, unsigned int line);
 void show_assert_v(const char *x, const char *file, const char *func, unsigned int line, int v);
+void system_fatal_stop(void) __attribute__((noreturn));
 
 uint16_t    mem_read_16(const uint8_t *ptr);
 uint32_t    mem_read_32(const uint8_t *ptr);
@@ -187,6 +188,7 @@ bw_t str_to_bw(const char *str);
 
 // -- UTIL Include --
 #if !(defined(NRC7394)&&defined(UCODE))
+#include "hal_log.h"	/* after the chip's hal_uart.h */
 #include "util_trace.h"
 #include "util_cmd.h"
 #endif
@@ -198,6 +200,10 @@ bw_t str_to_bw(const char *str);
 /**
  * Let's synchronize the order between
  * COUNTRY_CODE_INDEX below and COUNTRIES in bd file.
+ * One exception: TW (the NCC 920 MHz plan, formerly T2) keeps T2's board data
+ * group 15 - every earlier board data already holds these channels there -
+ * while its channel table is COUNTRY_CODE_TW's; group 13 (the dropped 8xx MHz
+ * plan) is not read.
  */
 typedef enum _COUNTRY_CODE_INDEX {
 	COUNTRY_CODE_US,
@@ -214,7 +220,7 @@ typedef enum _COUNTRY_CODE_INDEX {
 	COUNTRY_CODE_T9, // Deprecated. Don't use this.
 	COUNTRY_CODE_TW, //12
 	COUNTRY_CODE_SG,
-	COUNTRY_CODE_T2, //14, Taiwan NCC Band
+	COUNTRY_CODE_T2, //14, Deprecated (merged into TW; its BD group 15 is TW's). Don't use this.
 	COUNTRY_CODE_MAX,
 } COUNTRY_CODE_INDEX;
 
@@ -348,18 +354,41 @@ void system_notify_to_host (uint16_t msg);
 bool system_schedule_work_queue_from_isr( sys_task_func func , void* param , sys_task_func_cb cb );
 bool system_schedule_work_queue         ( sys_task_func func , void* param , sys_task_func_cb cb );
 
+/* FreeRTOS task starvation monitoring also uses this timeout without WDT. */
+#if defined (LMAC_WDT_RESET_TIME_MS)
+#define WDT_TIMEOUT_MS		 	LMAC_WDT_RESET_TIME_MS // in makefile
+#else
+#define WDT_TIMEOUT_MS		 	10000		 // 10000ms (10 sec)
+#endif
+
 #if defined (INCLUDE_NEW_TASK_ARCH)
 #if defined (INCLUDE_WDT)
 /* System WDT  */
 //define
 #define WDT_DEBUG			0
 #define WDT_TIMEOUT_RST			1	//System Reset by WDT timeout (1:Reset, 0:Print Log)
-#if defined (LMAC_WDT_RESET_TIME_MS)
-#define WDT_TIMEOUT_MS		 	LMAC_WDT_RESET_TIME_MS // in makefile
-#else
-#define WDT_TIMEOUT_MS		 	10000		 // 10000ms (10 sec)
-#endif
 #define WDT_RST_TRIGGER_CNT		5		// WDT RESET Threshold (waiting count)
+/* What the alive monitor prints when a major task misses its alive check past
+ * the threshold. 1: every task's stack history (several KB on the console UART,
+ * from the FAST task - seconds in which no task below it runs); 0: one line
+ * with the alive flags. An application that expects long CPU bursts at the
+ * MAC tasks' priority (a SAE join storm at a many-station SoftAP) sets 0.
+ * 2 (the 65-station base, make/Makefile.nrc7394.base): chosen at run time -
+ * the stack history until system_wdt_mon_one_line(true) (system_modem_api.h:
+ * the WSIO tree service starting), the one line after. */
+#ifndef WDT_MON_STACK_DUMP
+#define WDT_MON_STACK_DUMP		1
+#endif
+#if WDT_MON_STACK_DUMP == 2
+void system_wdt_mon_show(void);
+void system_wdt_mon_line(void);
+#define WDT_MON_SHOW()			system_wdt_mon_show()
+#elif WDT_MON_STACK_DUMP
+#define WDT_MON_SHOW()			util_trace_stack_display(true)
+#else
+void system_wdt_mon_line(void);
+#define WDT_MON_SHOW()			system_wdt_mon_line()
+#endif
 
 #if !defined (INCLUDE_WDT_INT)
 #define WDT_RST_MON_TIMER_CH		SYS_TIMER_0	// WDT Monitor Timer
@@ -388,9 +417,14 @@ void system_wdt_set_alive(uint16_t alive_flag);
 uint16_t system_wdt_get_alive();
 void system_wdt_init();
 void system_wdt_deinit();
+/* Balanced temporary pauses preserve the application's init/deinit policy. */
+void system_wdt_suspend(void);
+void system_wdt_resume(void);
 void system_wdt_reset_show();
 void system_wdt_log_enable(bool enable);
 #endif //#if defined (INCLUDE_WDT)
+
+bool system_debug_keep_awake(void);
 
 /* Fast Work Task */
 //struct

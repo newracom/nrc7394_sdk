@@ -32,6 +32,7 @@
 
 /**********************************************************************************************/
 #define IPERF_DEFAULT_SERVER_PORT			5001
+#define IPERF_DEFAULT_RCV_TIMEOUT_MS			10000
 #define IPERF_DEFAULT_SEND_TIME				10
 
 #define IPERF_DEFAULT_UDP_RATE				(1024 * 1024) // bps
@@ -39,16 +40,20 @@
 #define IPERF_DEFAULT_UDP_DATAGRAM_SIZE		IPERF_DEFAULT_DATA_BUF_LEN // byte
 #define IPERF_DEFAULT_TCP_DATAGRAM_SIZE		(TCP_MSS - 20) // byte
 
-#define IPERF_UDP_MAX_RECV_SIZE       (4*1024)        // 4KB
+#define IPERF_UDP_MAX_RECV_SIZE			(4 * 1024) // 4KB
+#define IPERF_MAX_DATA_BUF_LEN			IPERF_UDP_MAX_RECV_SIZE
 
 #define RECVFROM_WAITING_TIME_SEC			0 /* sec */
 #define RECVFROM_WAITING_TIME_USEC			500000 /* usec */
 
 #define IPERF_FLAG_HDR_VER1				0x80000000
+#define IPERF_FLAG_SEQNO64B				0x08000000	/* 2.0.10+ client: 16 B UDP header (id2) */
 #define IPERF_CLIENT_HDR0_SIZE		(4*6)
 #define IPERF_CLIENT_HDR1_SIZE		IPERF_CLIENT_HDR0_SIZE + (4*3)
 #define IPERF_SERVER_HDR0_SIZE		(4*10)
 #define IPERF_SERVER_HDR1_SIZE		IPERF_SERVER_HDR0_SIZE + (4*15)
+#define IPERF_UDP_DATAGRAM_HDR_SIZE	(4*3)
+#define IPERF_UDP_CLIENT_HDR0_SIZE	(IPERF_UDP_DATAGRAM_HDR_SIZE + IPERF_CLIENT_HDR0_SIZE)
 
 /*
  * Definitions for IP type of service (ip_tos)
@@ -232,7 +237,7 @@ struct client_hdr_ack {
 
 typedef struct iperf_opt
 {
-	uint32_t mAmount;         // Duration in 0.01s units (-t)
+	uint32_t mAmount;         // Duration in 0.01s units (-t) or bytes (-n)
 	uint32_t mInterval;       // Interval in milliseconds (-i)
 	uint32_t mBufLen;         // Buffer length (-l)
 	uint32_t mAppRate;        // Application rate in bps (-b)
@@ -254,10 +259,12 @@ typedef struct iperf_opt
 	enum ThreadMode mThreadMode; // Thread mode: client or server (-c / -s)
 
 	bool mUDP;                // UDP mode flag (-u)
-	bool mForceStop;         // Stop current session (stop)
+	volatile bool mForceStop; // Stop current session (stop), shared between tasks
 	bool mNodelay;           // Disable delay (-N)
+	bool mAmountInBytes;     // mAmount is a byte count (-n), not duration (-t)
 
 	TaskHandle_t task_handle; // RTOS task handle (internal)
+	uint32_t mRcvTimeout;     // UDP server: ms without data that ends a flow (--rcv-timeout), 0: default
 } iperf_opt_t;
 
 iperf_opt_t * iperf_option_alloc(void);
@@ -273,13 +280,14 @@ void nrc_iperf_spin_unlock(void);
 
 int iperf_get_time (iperf_time_t *time);
 bool iperf_time_expried(iperf_time_t start_time, iperf_time_t duration);
-uint32_t byte_to_bps (iperf_time_t time, uint32_t byte);
+uint32_t byte_to_bps (iperf_time_t time, uint64_t byte);
 char *byte_to_string (uint32_t byte);
 char *bps_to_string (uint32_t bps);
 void iperf_format_output(uint64_t bytes, uint32_t bps, char format,
                          float *byte_disp, float *bps_disp,
                          char *byte_unit_str, size_t byte_unit_len,
                          char *bps_unit_str, size_t bps_unit_len);
+void iperf_format_wireless_link(const ip_addr_t *peer, char *buf, size_t len);
 int iperf_send(int fd, const char *buf, int count,
 	const struct sockaddr *to, socklen_t tolen);
 void iperf_report_log_append(char *buf, size_t *offset, size_t max_len, const char *fmt, ...);

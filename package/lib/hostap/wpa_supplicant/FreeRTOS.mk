@@ -241,7 +241,13 @@ WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/common/dpp_backup.c
 WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/common/dpp_crypto.c
 WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/common/dpp_pkex.c
 WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/common/dpp_reconfig.c
+# DPP over TCP needs a socket API; without an IP stack only the 802.11 path
+# exists and the transport is replaced by stubs that report "not available".
+ifeq ($(CONFIG_LWIP), y)
 WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/common/dpp_tcp.c
+else
+WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/common/dpp_tcp_nolwip.c
+endif
 WPA_SUPP_CSRCS += dpp_supplicant.c
 ifndef CONFIG_AP
 WPA_SUPP_CSRCS += $(WPA_SUPP_ROOT)/src/utils/ip_addr.c

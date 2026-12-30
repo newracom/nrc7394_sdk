@@ -150,10 +150,15 @@ sgp30_init(struct sgp30_dev* dev)
 
   if (rslt == SGP30_OK) {
 
-    rslt = sgp30_send_cmd(dev, SGP30_IAQ_INIT);
+    /* Self-test first: measure_test resets the IAQ algorithm. */
+    rslt = sgp30_self_test(dev);
 
     if (rslt == SGP30_OK) {
-      rslt = sgp30_self_test(dev);
+      rslt = sgp30_send_cmd(dev, SGP30_IAQ_INIT);
+    }
+
+    if (rslt == SGP30_OK) {
+      dev->delay_ms(SGP30_DELAY_MS);
     }
 
     if (rslt == SGP30_OK) {

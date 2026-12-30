@@ -1,0 +1,22 @@
+[Unit]
+Description=Canopy WebUI - Wi-Fi HaLow WSIO tree monitor
+After=network.target
+
+[Service]
+Type=simple
+# A system user of its own (created by the package), in the groups that own the serial
+# ports (dialout) and spidev / GPIO (spi, gpio) when they exist: not root, because the HTTP
+# API has no authentication. If a wsio-console build needs root for its EIRQ GPIO, override
+# with `systemctl edit nrc-canopy`: [Service] User=root.
+User=nrc-canopy
+Group=nrc-canopy
+ExecStart=/usr/bin/nrc-canopy --config /etc/nrc-canopy.conf
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nrc-canopy
+
+[Install]
+WantedBy=multi-user.target

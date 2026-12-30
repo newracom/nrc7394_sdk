@@ -1,0 +1,110 @@
+# nrc7394: which base an application builds on, and the build stops of the
+# combinations no base has (structure E). One line selects:
+#
+#   nothing                   the 65-station base, lwIP (libModem.a)
+#   CONFIG_AP_MANY_STA = y    the 210-station base, no lwIP (libModemManySTA.a):
+#                             a WSIO tree node or root, a many-station SoftAP
+#   CONFIG_ONLY_AP / CONFIG_ONLY_STA / CONFIG_EXT_RAM = y
+#                             v1.3's variants of the 65-station base
+#                             (libModemAP / STA / ExtRAM.a), no SDK module
+#
+# Both bases hold every SDK module (Smart Connection, WSIO, the tree service,
+# Canopy), which runs when the application calls it, and fast connect,
+# turned on at run time. What a base build compiles:
+# make/Makefile.nrc7394.base.
+#
+# Read right after the application's .config by make/Makefile.nrc7394.standalone
+# (the source tree, and the +lib library builds) and by
+# make/Makefile.nrc7394.sdk.release (the package), which then links the
+# selected library. Each stop is one line: what to remove.
+
+# 2 MB flash: v1.3's feature set (NRC_V13_SET below) - what it does not have
+# stops at once with one line naming the line that asks for it, instead of a
+# page of undefined references: the 210-station base, and an application's
+# own CONFIG_SMART_CONN = 2 / CONFIG_WSIO = y / CONFIG_WSIO_TREE = y / CONFIG_CANOPY = y /
+# CONFIG_FAST_CONNECT = y (its .config or the make command line; CONFIG_WSIO
+# = y, which a sample's Makefile sets, is checked where the Makefile has been
+# read: sdk/api/module.mk, make/Makefile.nrc7394.sdk.release)
+NRC_2M_STOP = $(error $(1): 2 MB flash images have v1.3's feature set (no Smart Connection 2, WSIO, tree service, Canopy or fast connect) - build for 4 MB flash (a 4 MB board: no 2m in the target), or remove the line)
+ifeq ($(CONFIG_FLASH_SIZE),2M)
+ifeq ($(CONFIG_AP_MANY_STA),y)
+$(error CONFIG_AP_MANY_STA = y: the 210-station base is built for 4 MB flash only (2 MB flash images have v1.3's feature set) - build for 4 MB flash (a 4 MB board: no 2m in the target), or remove the line)
+endif
+NRC_2M_ASKED := $(firstword $(if $(filter 2,$(CONFIG_SMART_CONN)),CONFIG_SMART_CONN=2) $(if $(filter y,$(CONFIG_WSIO)),CONFIG_WSIO=y) \
+	$(if $(filter y,$(CONFIG_WSIO_TREE)),CONFIG_WSIO_TREE=y) \
+	$(if $(filter y,$(CONFIG_CANOPY)),CONFIG_CANOPY=y) $(if $(filter y,$(CONFIG_FAST_CONNECT)),CONFIG_FAST_CONNECT=y))
+ifneq ($(NRC_2M_ASKED),)
+$(call NRC_2M_STOP,$(subst =, = ,$(NRC_2M_ASKED)))
+endif
+endif
+
+NRC_BASE_EXT_RAM := $(if $(or $(findstring extram,$(ALIAS)),$(filter y,$(CONFIG_EXT_RAM) $(CONFIG_OV5640))),y)
+NRC_BASE_VARIANT := $(if $(filter y,$(CONFIG_ONLY_AP) $(CONFIG_ONLY_STA) $(NRC_BASE_EXT_RAM)),y)
+
+# CONFIG_LWIP as the application asked for it (its .config or the make
+# command line), empty when left at the SDK's default (NRC_LWIP_DEFAULT,
+# make/Makefile.nrc7394.standalone / .sdk.release). A library build sets
+# its own (n) and asks nothing.
+ifneq ($(LIBMODEM_BUILD),y)
+NRC_LWIP_ASKED := $(if $(filter command line,$(origin CONFIG_LWIP)),$(CONFIG_LWIP),$(if $(filter-out $$(NRC_LWIP_DEFAULT),$(value CONFIG_LWIP)),$(CONFIG_LWIP)))
+endif
+
+ifeq ($(CONFIG_AP_MANY_STA),y)
+NRC_BASE := 210
+NRC_BASE_MAX_STA := 210
+ifeq ($(NRC_BASE_VARIANT),y)
+$(error CONFIG_ONLY_AP / CONFIG_ONLY_STA / CONFIG_EXT_RAM exist for the 65-station base only: remove it, or remove CONFIG_AP_MANY_STA = y)
+endif
+ifeq ($(NRC_LWIP_ASKED),y)
+$(error CONFIG_AP_MANY_STA = y runs on the 210-station base, which has no lwIP: remove CONFIG_LWIP = y)
+endif
+ifneq ($(LIBMODEM_BUILD),y)
+CONFIG_LWIP := n
+# an application that uses lwIP anyway stops on its first lwIP header with
+# one line naming the cause (stub headers, each an #error; no lwIP directory
+# is on this base's include path, so they shadow nothing)
+INCLUDE += -I$(SDK_WIFI_COMMON)/no_lwip
+endif
+else
+NRC_BASE := $(if $(NRC_BASE_VARIANT),variant,65)
+NRC_BASE_MAX_STA := $(if $(NRC_BASE_EXT_RAM),30,65)
+ifeq ($(NRC_LWIP_ASKED),n)
+ifeq ($(NRC_BASE),variant)
+$(error CONFIG_LWIP = n: the AP-only / STA-only / ExtRAM library is built with lwIP - remove the line)
+else
+$(error CONFIG_LWIP = n: the 65-station base is built with lwIP - remove the line (or set CONFIG_AP_MANY_STA = y for the 210-station base, which has none))
+endif
+endif
+endif
+
+# v1.3's feature set: what an image of the AP-only variant (CONFIG_ONLY_AP,
+# v1.3's plain SoftAP library: redesign decisions rev 3, #8) and an image for
+# 2 MB flash on the 65-station base (owner decision: 2 MB images behave as
+# v1.3's) carry - no SDK module (Smart Connection 2, the WSIO core, the tree
+# service, Canopy: make/Makefile.nrc7394.base; 2 MB flash has v1.3's own
+# Smart Connection instead, as v1.3 had it: sdk/api/module.mk), no fast
+# connect / LittleFS,
+# none of the Smart Connection / WSIO hooks below the API
+# (make/Makefile.nrc7394.standalone and .sdk.release, "Others"). Their public
+# headers stay the same: an application that calls a missing function fails
+# at the link on its name. The package's 2 MB library (make LIB_ROLE=2M,
+# make/libModem2M.mk: libModem2M.a) is compiled with the 4 MB flags and this
+# feature set.
+# LIB_ROLE = 2M is not an application's setting: the package sets it itself
+# for a 2 MB flash application (make/Makefile.nrc7394.sdk.release, after this
+# file), and setup_package builds the 2 MB library with make LIB_ROLE=2M (a
+# library build: LIBMODEM_BUILD). Given to an application build - a line in
+# its .config, its environment or the make command line - it would give a
+# 4 MB image v1.3's feature set and libModem2M.a on the 4 MB flash map.
+ifeq ($(LIB_ROLE)$(LIBMODEM_BUILD),2M)
+$(error LIB_ROLE = 2M: the 2 MB library is chosen by the 2 MB flash target (2m in the target), not by a line - remove LIB_ROLE = 2M)
+endif
+NRC_V13_SET := $(if $(or $(filter y,$(CONFIG_ONLY_AP)),$(and $(filter 2M,$(CONFIG_FLASH_SIZE) $(LIB_ROLE)),$(filter 65,$(NRC_BASE)))),y)
+
+# The station ceiling sizes arrays inside the library: the base's
+# (an equal value is accepted)
+ifneq ($(MAX_STA),)
+ifneq ($(MAX_STA),$(NRC_BASE_MAX_STA))
+$(error MAX_STA is set by the base ($(NRC_BASE_MAX_STA) on this one$(if $(filter 65,$(NRC_BASE)),; 210 with CONFIG_AP_MANY_STA = y)): remove "MAX_STA = $(MAX_STA)")
+endif
+endif

@@ -17,10 +17,16 @@
 #include "semphr.h"
 
 #include "nrc_sdk.h"
+#if !defined(INCLUDE_WSIO)
 #include "nrc_lwip.h"
+#else
+#include "api_wsio_tree.h"
+#endif
 #include "api_wifi.h"
 #include "api_system.h"
+#if !defined(INCLUDE_WSIO)
 #include "wifi_relay_service.h"
+#endif
 #ifdef LINK_STATUS_PUSH_CLIENT
 #include "link_status_push_client.h"
 #endif
@@ -39,8 +45,20 @@
 
 /* -------------------- Defaults / configuration -------------------- */
 
+/*
+ * The STA vif whose link is reported. The lwIP build only ever looks at vif 1
+ * (a relay's uplink), so a leaf (STA on vif 0) reports nothing; the WSIO
+ * build sets the role's own STA vif at the role's start
+ * (link_status_set_vif(), multi_role_wsio.c), -1 until then and on the root.
+ */
+#if defined(INCLUDE_WSIO)
+static int	g_sta_in_relay_vif_id = -1;
+#else
 static int	g_sta_in_relay_vif_id = WLAN1_INTERFACE;
-#if LWIP_BRIDGE
+#endif
+#if defined(INCLUDE_WSIO)
+/* no netif: the self MAC is the STA vif's (nrc_wsio_get_mac()) */
+#elif LWIP_BRIDGE
 static int	g_self_netif_idx = BRIDGE_INTERFACE;
 #else
 static int	g_self_netif_idx = WLAN0_INTERFACE;
@@ -64,28 +82,18 @@ static void mac_zero(uint8_t mac[6])
 	memset(mac, 0, 6);
 }
 
-static bool parse_mac_str(const char *s, uint8_t mac[6])
+#if defined(INCLUDE_WSIO)
+static void get_self_mac(uint8_t mac_out[6])
 {
-	unsigned int b[6];
-
-	if (!s) {
-		return false;
-	}
-
-	// Expect "AA:BB:CC:DD:EE:FF"
-	if (sscanf(s, "%2x:%2x:%2x:%2x:%2x:%2x",
-			   &b[0], &b[1], &b[2],
-			   &b[3], &b[4], &b[5]) != 6) {
-		return false;
-	}
-
-	for (int i = 0; i < 6; i++) {
-		mac[i] = (uint8_t)b[i];
-	}
-
-	return true;
+	if (nrc_wsio_get_mac(g_sta_in_relay_vif_id, mac_out) != NRC_SUCCESS)
+		mac_zero(mac_out);
 }
 
+void link_status_set_vif(int sta_vif)
+{
+	g_sta_in_relay_vif_id = sta_vif;
+}
+#else
 static bool get_mac_from_netif(int if_index, uint8_t mac_out[6])
 {
 	struct netif *netif = nrc_netif_get_by_idx(if_index);
@@ -109,6 +117,7 @@ static void get_self_mac(uint8_t mac_out[6])
 		return;
 	}
 }
+#endif /* INCLUDE_WSIO */
 
 
 /* -------------------- Public API -------------------- */
@@ -119,7 +128,8 @@ void link_status_init(void)
 		g_link_mutex = xSemaphoreCreateMutex();
 	}
 
-#ifdef LINK_STATUS_PUSH_CLIENT
+#if defined(LINK_STATUS_PUSH_CLIENT) && !defined(INCLUDE_WSIO)
+	/* WSIO: wsio/multi_role_report.c sends the reports (no UDP task) */
 	link_status_push_client_start();
 #endif
 }
@@ -180,7 +190,11 @@ bool link_status_get(link_status_t *out)
 	} else {
 		out->rssi = 0;
 		out->hop = -1;
+#if defined(INCLUDE_WSIO)
+		out->ap_count = (int)get_neighbor_count();
+#else
 		out->ap_count = relay_get_scan_ap_count();
+#endif
 		mac_zero(out->parent_mac);
 		out->parent_valid = 0;
 	}
@@ -230,6 +244,20 @@ void display_link_status(const link_status_t *st)
 					 st->mac[0], st->mac[1], st->mac[2], st->mac[3], st->mac[4], st->mac[5]);
 #endif
 		} else if(disp_mode == 1) {
+#if defined(INCLUDE_WSIO)
+			/* no IP: the tree root this node reports to */
+			uint8_t r[6];
+
+			(void)ip_addr;
+			if (nrc_wsio_tree_get_root(r)) {
+#ifdef SUPPORT_SSD1306
+				oledPrintf(0, 1, FONT_NORMAL, "%02X%02X %02X%02X %02X%02X/R",
+					   r[0], r[1], r[2], r[3], r[4], r[5]);
+#endif
+				printf("ROOT:%02X:%02X:%02X:%02X:%02X:%02X ",
+				       r[0], r[1], r[2], r[3], r[4], r[5]);
+			}
+#else
 			struct netif *interface = nrc_netif_get_by_idx(BRIDGE_INTERFACE);
 			if (interface != NULL) {
 				ip_addr = ip4addr_ntoa(netif_ip4_addr(interface));
@@ -238,6 +266,7 @@ void display_link_status(const link_status_t *st)
 #endif
 				printf("IP:%s ", ip_addr);
 			}
+#endif /* INCLUDE_WSIO */
 		} else {
 #ifdef SUPPORT_SSD1306
 			if (ver) {
@@ -312,6 +341,20 @@ nrc_err_t start_link_status_update(void)
 	const uint8_t display_scl = 7;
 	const uint8_t display_address= 0x3c;
 
+#if defined(INCLUDE_WSIO)
+	/*
+	 * The main calls this before the role runs. A WSIO node's STA vif is
+	 * known, and initialised (its first init clears the vif's handler
+	 * list), only at the role's start, which sets it and calls this again
+	 * (multi_role_wsio.c); the root has no STA and never starts it.
+	 */
+	static bool s_started;
+
+	if (g_sta_in_relay_vif_id < 0 || s_started)
+		return NRC_SUCCESS;
+	s_started = true;
+#endif
+
 #ifdef SUPPORT_SSD1306
 	oledInit(display_sda, display_scl, I2C_MASTER_1,
 		display_address, OLED_128x32, false, false);
@@ -332,7 +375,12 @@ nrc_err_t start_link_status_update(void)
 
 	link_status_init();
 
+#if defined(INCLUDE_WSIO)
+	/* the role's own STA vif (a leaf's is 0) */
+	if (nrc_wifi_register_event_handler(g_sta_in_relay_vif_id, sta_wifi_event_handler) != WIFI_SUCCESS){
+#else
 	if (nrc_wifi_register_event_handler(1, sta_wifi_event_handler) != WIFI_SUCCESS){
+#endif
 		return NRC_FAIL;
 	}
 

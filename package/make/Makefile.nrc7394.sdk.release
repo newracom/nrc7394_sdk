@@ -15,8 +15,8 @@ endif
 #// CONFIG
 #//--------------------------------------------------
 
-# Self configuration on host mode AP
-CONFIG_SELF_CONFIG_USE=y
+# Channel manager (boot ACS + DCS) on AP
+CONFIG_CHANNEL_MANAGER=y
 
 # SoftAP-Role ONLY
 CONFIG_ONLY_AP=n
@@ -25,7 +25,7 @@ CONFIG_ONLY_STA=n
 ifeq ($(CONFIG_ONLY_AP),y)
 CONFIG_ONLY_STA=n
 else ifeq ($(CONFIG_ONLY_STA),y)
-CONFIG_SELF_CONFIG_USE=n
+CONFIG_CHANNEL_MANAGER=n
 endif
 
 # HW Security Accelerator
@@ -52,8 +52,11 @@ CONFIG_MQTT_RECOVERY=n
 # RELEASE FW
 CONFIG_LOG=n
 
-# Enable stack protector (strong)
+# Enable stack protector (strong).
+# __wrap___stack_chk_fail must be linked in (see system_common.c) so that
+# g_fault_halt_for_debug can decide at runtime whether to halt or reset.
 SP_CFLAGS = -fstack-protector-strong
+SP_LFLAGS = -Wl,--wrap=__stack_chk_fail
 
 #// --------------------------------------------------
 #// Flash Memory size
@@ -71,6 +74,10 @@ CONFIG_FLASH_SIZE = 2M
 else
 CONFIG_FLASH_SIZE = $(CONFIG_DEFAULT_FLASH_SIZE)
 endif
+# a value given on the command line in lower case (make CONFIG_FLASH_SIZE=2m)
+# is the same size: every test below and make/Makefile.nrc7394.select compare
+# 2M / 4M, while make/configure-in.flash picks the flash map case-blind
+override CONFIG_FLASH_SIZE := $(subst m,M,$(CONFIG_FLASH_SIZE))
 
 # EEPROM
 ifneq ($(findstring eeprom, $(ALIAS)), )
@@ -106,9 +113,14 @@ CONFIG_FLASH_PROFILE=profile1
 CONFIG_WPA_SUPP_CRYPTO = mbedtls
 
 CONFIG_FREERTOS	= y
-CONFIG_LWIP	= y
+# lwIP: the 65-station base's (CONFIG_AP_MANY_STA = y: none,
+# make/Makefile.nrc7394.select, which tells this default from an
+# application's line by its text)
+NRC_LWIP_DEFAULT := y
+CONFIG_LWIP	= $(NRC_LWIP_DEFAULT)
 CONFIG_MBEDTLS	= y
 CONFIG_WPA_SUPP	= y
+CONFIG_NRC_PLATFORM_ENTROPY ?= y
 ifeq ($(CONFIG_ONLY_STA),y)
 CONFIG_SOFT_AP	=	n
 else
@@ -158,9 +170,15 @@ INCLUDE += -I$(SDK_PROJECT)
 VPATH += $(SDK_INC):$(SDK_APPS)
 VPATH += $(SDK_PROJECT):$(SDK_WIFI_COMMON)
 
+# The library's value (make/Makefile.nrc7394.standalone; lib/modem/libModem*.config
+# comes after the application's .config, which reads it: the ATCMD's
+# CONFIG_ATCMD_FAST_RECOVERY)
+ifneq ($(CONFIG_ONLY_AP),y)
+CONFIG_FAST_RECOVERY ?= y
+endif
+
 ifneq ($(APP_NAME),)
 include $(SDK_PROJECT)/.config
-include $(SDK_PROJECT)/Makefile
 endif
 
 # External RAM
@@ -180,16 +198,254 @@ ifeq ($(CONFIG_EXT_RAM),y)
 EXT_RAM_MODE = ExtRAM
 endif
 
-ifeq ($(CONFIG_ONLY_AP),y)
+# Which library (structure E, make/Makefile.nrc7394.select, the same file the
+# source tree build reads): the 65-station base libModem.a, the 210-station
+# base libModemManySTA.a (CONFIG_AP_MANY_STA = y), or v1.3's variants
+# libModemAP / STA / ExtRAM.a - for 2 MB flash on the 65-station base
+# libModem2M.a (v1.3's feature set, make/libModem2M.mk); and the one-line
+# stops of what no library has.
+# Smart Connection as the application's own line asked for it (R4 below),
+# fast connect and Canopy likewise (the stops after the library's .config).
+NRC_APP_SMART_CONN := $(CONFIG_SMART_CONN)
+NRC_APP_FAST_CONNECT := $(CONFIG_FAST_CONNECT)
+NRC_APP_CANOPY := $(CONFIG_CANOPY)
+NRC_APP_WSIO_TREE := $(CONFIG_WSIO_TREE)
+# (LIB_ROLE = ManySTA, the earlier way to pick the 210-station library, is still
+# taken for our scripts: it means CONFIG_AP_MANY_STA = y)
+ifeq ($(LIB_ROLE),ManySTA)
+CONFIG_AP_MANY_STA ?= y
+endif
+include make/Makefile.nrc7394.select
+ifeq ($(LIB_ROLE),ManySTA)
+ifneq ($(NRC_BASE),210)
+$(error LIB_ROLE = ManySTA is the 210-station library, which CONFIG_AP_MANY_STA = $(CONFIG_AP_MANY_STA) does not select: remove LIB_ROLE = ManySTA)
+endif
+endif
+ifeq ($(NRC_BASE),210)
+LIB_ROLE	= ManySTA
+else ifeq ($(CONFIG_ONLY_AP),y)
 LIB_ROLE	= AP
 else ifeq ($(CONFIG_ONLY_STA),y)
 LIB_ROLE	= STA
+else ifeq ($(NRC_BASE)$(CONFIG_FLASH_SIZE),652M)
+LIB_ROLE	= 2M
 endif
 
-# Synchronize with the library's config.
+# Synchronize with the library's config: every CONFIG_* value the library
+# was built with (an application's own line wins - the stops below catch
+# the ones that cannot differ), its station ceiling (LIB_MAX_STA), heap
+# default and base settings (make/Makefile.nrc7394.base NRC_BASE_EXPORT).
+# Read before the many-station profile and the application's Makefile, which
+# read them.
 LIB_CONFIG_FILE       =   lib/modem/libModem$(LIB_ROLE)$(EXT_RAM_MODE).config
+NRC_LIB_NAME := libModem$(LIB_ROLE)$(EXT_RAM_MODE).a
 ifneq ($(wildcard $(LIB_CONFIG_FILE)),)
 include $(LIB_CONFIG_FILE)
+else ifneq ($(LIB_ROLE)$(EXT_RAM_MODE),)
+$(error $(LIB_CONFIG_FILE) not found: this package has no libModem$(LIB_ROLE)$(EXT_RAM_MODE).a)
+endif
+# A library with fast connect keeps its records in LittleFS (the flash map's
+# USER_DATA region): the application builds LittleFS with it, without setting
+# CONFIG_LITTLEFS (make/Makefile.nrc7394.standalone)
+ifeq ($(CONFIG_FAST_CONNECT),y)
+CONFIG_LITTLEFS = y
+endif
+
+# The station ceiling sizes arrays inside libModem: the library's
+# (LIB_MAX_STA; make/Makefile.nrc7394.select has stopped on any other
+# value already). A library without one (libModem.a, AP, STA, ExtRAM) has the
+# default below.
+ifneq ($(LIB_MAX_STA),)
+MAX_STA ?= $(LIB_MAX_STA)
+ifneq ($(MAX_STA),$(LIB_MAX_STA))
+$(error MAX_STA is set by the library ($(LIB_MAX_STA), $(NRC_LIB_NAME)): remove "MAX_STA = $(MAX_STA)")
+endif
+endif
+# libModem built without lwIP support (CONFIG_LIB_SUPPORT_LWIP = n, the
+# 210-station base): the application builds no lwIP either (select set it)
+ifeq ($(CONFIG_LIB_SUPPORT_LWIP)$(CONFIG_LWIP),ny)
+$(error CONFIG_AP_MANY_STA = y runs on the 210-station base, which has no lwIP: remove CONFIG_LWIP = y)
+endif
+ifeq ($(LIBMODEM_LWIP_RECOVERY),y)
+# Match the recovery entry points compiled into the selected archive.
+override CONFIG_LWIP_RECOVERY = y
+else ifeq ($(CONFIG_MQTT_TLS_RECOVERY),y)
+$(error MQTT TLS recovery requires a modem archive built with CONFIG_LWIP_RECOVERY=y)
+endif
+
+# Smart Connection is the library's (R4): CONFIG_SMART_CONN is no
+# application setting - the 65-station base and the 210-station base have
+# the AID-path one (2), the AP-only library none (n), the 2 MB library
+# (libModem2M.a, v1.3's feature set) and the legacy library (built on
+# request: make CONFIG_SMART_CONN=y) v1.3's (y). An application line that
+# asks for another one stops (an equal value is accepted; 2 on 2 MB flash
+# has stopped in make/Makefile.nrc7394.select already); none gets the
+# library's.
+LIB_SMART_CONN := $(shell sed -n 's/^CONFIG_SMART_CONN?=//p' $(LIB_CONFIG_FILE) 2>/dev/null)
+ifneq ($(NRC_APP_SMART_CONN),)
+ifneq ($(NRC_APP_SMART_CONN),$(LIB_SMART_CONN))
+ifeq ($(NRC_APP_SMART_CONN)$(LIB_SMART_CONN),y2)
+$(error CONFIG_SMART_CONN = y asks for v1.3's Smart Connection, which is a separate library (on request); this package has the AID-path one: remove the line)
+else ifeq ($(LIB_ROLE)$(LIB_SMART_CONN),2My)
+$(error CONFIG_SMART_CONN = $(NRC_APP_SMART_CONN): a 2 MB flash image has v1.3's Smart Connection ($(NRC_LIB_NAME), as v1.3 had it; the linker keeps it only when the application calls it) - remove the line)
+else ifeq ($(LIB_SMART_CONN),y)
+$(error this package has v1.3's Smart Connection: the AID-path one, WSIO and Canopy are not in it - remove CONFIG_SMART_CONN = $(NRC_APP_SMART_CONN))
+else ifeq ($(CONFIG_ONLY_AP),y)
+$(error CONFIG_SMART_CONN = $(NRC_APP_SMART_CONN): the AP-only library (CONFIG_ONLY_AP = y) has no Smart Connection, WSIO, tree service or Canopy - use the standard library (remove CONFIG_ONLY_AP = y))
+else
+$(error CONFIG_SMART_CONN is the library's ($(if $(LIB_SMART_CONN),$(LIB_SMART_CONN),none)): remove "CONFIG_SMART_CONN = $(NRC_APP_SMART_CONN)")
+endif
+endif
+endif
+
+# Fast connect and Canopy are the library's too: each changes what the
+# application's code is built with (fast connect: the layout of struct
+# retention_info, which libModem shares with the application's code; Canopy:
+# INCLUDE_CANOPY, which no SDK header reads - the applications' own
+# sources do, sample_wsio_tree's node and the ATCMD WSIO root calling into
+# Canopy where the library has it), so an application line (its .config or the
+# make command line) that differs from the library stops; an equal value is
+# accepted, none gets the library's. Where a library has them, each runs
+# only once turned on at run time (fast connect: the NVS key fast_connect,
+# NRC_WIFI_FAST_CONNECT, AT+WFASTCONN; Canopy: nrc_canopy_start()).
+ifneq ($(wildcard $(LIB_CONFIG_FILE)),)
+LIB_FAST_CONNECT := $(if $(filter y,$(shell sed -n 's/^CONFIG_FAST_CONNECT?=//p' $(LIB_CONFIG_FILE) 2>/dev/null)),y,n)
+ifneq ($(NRC_APP_FAST_CONNECT),)
+ifneq ($(if $(filter y,$(NRC_APP_FAST_CONNECT)),y,n),$(LIB_FAST_CONNECT))
+ifeq ($(LIB_FAST_CONNECT),y)
+$(error CONFIG_FAST_CONNECT is the library's (y: in $(NRC_LIB_NAME), off until turned on at run time): remove "CONFIG_FAST_CONNECT = $(NRC_APP_FAST_CONNECT)")
+else
+$(error CONFIG_FAST_CONNECT = $(NRC_APP_FAST_CONNECT): $(NRC_LIB_NAME) is built without fast connect - remove the line)
+endif
+endif
+endif
+LIB_CANOPY := $(if $(filter y,$(shell sed -n 's/^CONFIG_CANOPY?=//p' $(LIB_CONFIG_FILE) 2>/dev/null)),y,n)
+# (Canopy's line is compared after the application's Makefile, which may
+# say CONFIG_WSIO_TREE = n: see there)
+# The tree service (CONFIG_WSIO_TREE, sdk/api/module.mk) is the library's
+# too, but unlike Canopy its define (INCLUDE_WSIO_TREE) changes nothing the
+# application's sources or the SDK headers see: an application of WSIO's L2
+# alone says n (sample_wsio_l2's Makefile, its .config or the make command
+# line) and links the same library, whose tree service the linker leaves
+# out - no tree, Canopy or Smart Connection object in its image
+# (tool/nullapp_check.py --profile l2). y where the library has none stops
+# (here for the .config / the command line, after the application's
+# Makefile for its own line).
+LIB_WSIO_TREE := $(if $(filter y,$(shell sed -n 's/^CONFIG_WSIO_TREE?=//p' $(LIB_CONFIG_FILE) 2>/dev/null)),y,n)
+ifeq ($(NRC_APP_WSIO_TREE)$(LIB_WSIO_TREE),yn)
+$(error CONFIG_WSIO_TREE = y: $(NRC_LIB_NAME) has no WSIO tree service - remove the line)
+endif
+endif
+
+# the many-station SoftAP's settings (make/Makefile.nrc7394.standalone)
+ifeq ($(CONFIG_AP_MANY_STA),y)
+include $(SDK_WIFI_COMMON)/softap_many_sta_profile.mk
+endif
+ifneq ($(APP_NAME),)
+include $(SDK_PROJECT)/Makefile
+endif
+
+# CONFIG_WSIO = y: a sample whose own sources choose their WSIO variant
+# (sample_wsio_tree, sample_wsio; INCLUDE_WSIO). WSIO is in both base
+# libraries, not in the legacy library nor in v1.3's variants.
+ifeq ($(CONFIG_WSIO),y)
+ifeq ($(CONFIG_FLASH_SIZE),2M)
+$(call NRC_2M_STOP,CONFIG_WSIO = y)
+endif
+ifeq ($(LIB_SMART_CONN),y)
+$(error this package has v1.3's Smart Connection: the AID-path one, WSIO and Canopy are not in it - remove CONFIG_WSIO = y)
+endif
+ifeq ($(NRC_BASE),variant)
+$(error CONFIG_WSIO = y: the AP-only / STA-only / ExtRAM library has no WSIO, tree service or Canopy - use the standard library (remove CONFIG_ONLY_AP / CONFIG_ONLY_STA / CONFIG_EXT_RAM))
+endif
+endif
+# the application's Makefile's own CONFIG_WSIO_TREE line (see above); one
+# word, y or n, wherever it is set (an empty value stops too), as in the
+# source tree (sdk/api/module.mk)
+ifneq ($(origin CONFIG_WSIO_TREE),undefined)
+ifneq ($(words $(CONFIG_WSIO_TREE))$(filter-out y n,$(CONFIG_WSIO_TREE)),1)
+$(error CONFIG_WSIO_TREE=$(CONFIG_WSIO_TREE): y (WSIO's L2 with the tree service) or n (WSIO's L2 alone))
+endif
+endif
+ifeq ($(CONFIG_WSIO_TREE)$(LIB_WSIO_TREE),yn)
+$(error CONFIG_WSIO_TREE = y: $(NRC_LIB_NAME) has no WSIO tree service - remove the line)
+endif
+# Canopy's line (the .config or the make command line, see above). WSIO's L2
+# alone (CONFIG_WSIO_TREE = n) has no Canopy, as in the source tree
+# (sdk/api/module.mk): y stops with the source tree's message, n is taken,
+# and the library's own CONFIG_CANOPY?=y (its .config) is dropped, so
+# no Canopy define reaches the application. With the tree a line that
+# differs from the library stops.
+ifeq ($(CONFIG_WSIO_TREE),n)
+ifeq ($(filter y,$(NRC_APP_CANOPY)),y)
+$(error CONFIG_CANOPY=y: Canopy runs on the tree service, which CONFIG_WSIO_TREE=n leaves out - remove one of the two)
+endif
+CONFIG_CANOPY := n
+else ifneq ($(and $(wildcard $(LIB_CONFIG_FILE)),$(NRC_APP_CANOPY)),)
+ifneq ($(if $(filter y,$(NRC_APP_CANOPY)),y,n),$(LIB_CANOPY))
+ifeq ($(LIB_CANOPY),y)
+$(error CONFIG_CANOPY is the library's (y: in $(NRC_LIB_NAME), joined only when the application calls nrc_canopy_start()): remove "CONFIG_CANOPY = $(NRC_APP_CANOPY)")
+else
+$(error CONFIG_CANOPY = $(NRC_APP_CANOPY): $(NRC_LIB_NAME) has no Canopy - remove the line)
+endif
+endif
+endif
+# Canopy's key before its rename (CONFIG_WSIO_CANOPY -> CONFIG_CANOPY): a
+# line with the old one (.config, the make command line, the application's
+# Makefile; any value) stops, as in the source tree (sdk/api/module.mk)
+ifneq ($(origin CONFIG_WSIO_CANOPY),undefined)
+$(error CONFIG_WSIO_CANOPY is now CONFIG_CANOPY (y / n): rename the line "CONFIG_WSIO_CANOPY = $(CONFIG_WSIO_CANOPY)")
+endif
+
+ifeq ($(CONFIG_FLASH_SIZE),2M)
+ENABLE_2M_SIZE_OPTIMIZATION = y
+endif
+
+ifeq ($(ENABLE_2M_SIZE_OPTIMIZATION),y)
+DEFINE += -DCONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED
+DEFINE += -DNRC_LWIP_ASSERT_SHORT
+CONFIG_HT_OVERRIDES =
+CONFIG_TDLS_TESTING =
+# lwIP asserts name the file without its directory (gcc applies the last
+# matching map, so the sorted list puts subdirectories after their parents)
+SP_CFLAGS = $(foreach d,$(sort $(dir $(wildcard lib/lwip/lwip/src/*/*.c \
+	lib/lwip/lwip/src/*/*/*.c lib/lwip/port/*.c lib/lwip/port/*/*.c lib/lwip/apps/*/*.c))),-fmacro-prefix-map=$(d)=)
+endif
+
+ifeq ($(CONFIG_NRC_PLATFORM_ENTROPY),y)
+DEFINE += -DCONFIG_NRC_PLATFORM_ENTROPY
+endif
+
+# J-Link (tools/J-Link_Materials): y makes GPIO10/11 the SWD pins (standalone.c).
+# JTAG builds also write <app>_fw_info.bin for a J-Link flash (Makefile.common).
+CONFIG_JTAG ?= n
+JLINK_FW_INFO = n
+ifeq ($(CONFIG_JTAG),y)
+DEFINE += -DINCLUDE_JTAG
+JLINK_FW_INFO = y
+endif
+
+# The SDK's feature defines the application's sources, the SDK headers and
+# the hostap sources built here read, as the library was built with them
+# (sdk/api/module.mk, make/Makefile.nrc7394.base) - from its .config:
+# Smart Connection (2: the AID-path one, INCLUDE_SMART_CONN, its extensions
+# INCLUDE_SC_DYN; y: v1.3's, no define), Canopy (INCLUDE_CANOPY: in
+# both base libraries; with it the root's FOTA sender,
+# INCLUDE_CANOPY_FOTA_TX, but in the ATCMD WSIO root, whose host sends
+# the image), the tree service (INCLUDE_WSIO_TREE: the library's, n for an
+# application of WSIO's L2 alone)
+ifeq ($(CONFIG_SMART_CONN),2)
+DEFINE += -DINCLUDE_SMART_CONN
+DEFINE += -DINCLUDE_SC_DYN
+endif
+ifeq ($(CONFIG_WSIO_TREE),y)
+DEFINE += -DINCLUDE_WSIO_TREE
+endif
+ifeq ($(CONFIG_CANOPY),y)
+DEFINE += -DINCLUDE_CANOPY
+ifneq ($(ATCMD_WSIO),y)
+DEFINE += -DINCLUDE_CANOPY_FOTA_TX
+endif
 endif
 
 #// --------------------------------------------------
@@ -217,6 +473,62 @@ else
 OUTPUT				=	$(SYSTEM)_$(TARGET)_$(BUILD_NAME)_$(CONFIG_FLASH_SIZE)
 endif
 
+ifneq ($(findstring sc16con, $(ALIAS)), )
+CONFIG_SC16IS75X_CONSOLE	=	y
+CONFIG_SC16IS750		=	y
+OUTPUT				:=	$(OUTPUT)_sc16con
+# ---- common: baud / xtal / tx-buffer ----------------------------------------
+# 921600 @ 14.7456 MHz xtal: divisor=1 (exact). Override: make ... CONFIG_SC16IS75X_CON_BAUDRATE=115200
+ifndef CONFIG_SC16IS75X_CON_BAUDRATE
+CONFIG_SC16IS75X_CON_BAUDRATE	=	921600
+endif
+ifndef CONFIG_SC16IS75X_CON_XTAL_HZ
+CONFIG_SC16IS75X_CON_XTAL_HZ	=	14745600
+endif
+# Static TX ring (power of two); task producers block when full, so this only
+# needs to absorb pre-scheduler/ISR bursts
+ifndef CONFIG_SC16IS75X_CON_TX_BUF_SZ
+CONFIG_SC16IS75X_CON_TX_BUF_SZ	=	16384
+endif
+ifeq ($(CONFIG_SC16IS75X_CON_SPI),y)
+# ---- SPI pin defaults: GP25=MISO  GP28=MOSI  GP29=CLK  GP30=/CS  GP20=/IRQ ---
+ifndef CONFIG_SC16IS75X_CON_PIN_MISO
+CONFIG_SC16IS75X_CON_PIN_MISO	=	25
+endif
+ifndef CONFIG_SC16IS75X_CON_PIN_MOSI
+CONFIG_SC16IS75X_CON_PIN_MOSI	=	28
+endif
+ifndef CONFIG_SC16IS75X_CON_PIN_CLK
+CONFIG_SC16IS75X_CON_PIN_CLK	=	29
+endif
+ifndef CONFIG_SC16IS75X_CON_PIN_CS
+CONFIG_SC16IS75X_CON_PIN_CS	=	30
+endif
+ifndef CONFIG_SC16IS75X_CON_PIN_INT
+CONFIG_SC16IS75X_CON_PIN_INT	=	20
+endif
+else
+# ---- I2C pin defaults (default bus) ------------------------------------------
+# SCL=GP7, SDA=GP6, I2C_MASTER_0 (RF temp sensor uses I2C_3), 400 kHz fast-mode
+# A1=VSS, A0=VSS (both GND) -> addr=0x4d (A1=A0=VDD is 0x48). Override: make ... CONFIG_SC16IS75X_CON_PIN_SDA=xx ...
+ifndef CONFIG_SC16IS75X_CON_I2C_ADDR
+CONFIG_SC16IS75X_CON_I2C_ADDR   =       0x4d
+endif
+ifndef CONFIG_SC16IS75X_CON_PIN_SCL
+CONFIG_SC16IS75X_CON_PIN_SCL    =       7
+endif
+ifndef CONFIG_SC16IS75X_CON_PIN_SDA
+CONFIG_SC16IS75X_CON_PIN_SDA    =       6
+endif
+ifndef CONFIG_SC16IS75X_CON_I2C_CTRL
+CONFIG_SC16IS75X_CON_I2C_CTRL   =       0
+endif
+ifndef CONFIG_SC16IS75X_CON_I2C_CLK_HZ
+CONFIG_SC16IS75X_CON_I2C_CLK_HZ =       400000
+endif
+endif
+endif
+
 #// -------------------------------------------------
 #// 11AH Features (common)
 #// --------------------------------------------------
@@ -237,10 +549,16 @@ DEFINE				+=	-DINCLUDE_ACCESS_POINT
 DEFINE				+=	-DINCLUDE_UMAC_BEACON
 DEFINE                          +=      -DINCLUDE_BEACON_AP_BEACON
 DEFINE                          +=      -DINCLUDE_BEACON_BCMC
+# the library variant's (LIB_MAX_STA above), as Makefile.nrc7394.standalone
+# takes make MAX_STA=n
+ifneq ($(MAX_STA),)
+DEFINE				+=	-DMAX_STA=$(MAX_STA)
+else
 ifeq ($(CONFIG_EXT_RAM), y)
 DEFINE				+=	-DMAX_STA=30
 else
 DEFINE				+=	-DMAX_STA=65
+endif
 endif
 else
 DEFINE				+=	-DMAX_STA=1
@@ -270,13 +588,22 @@ DEFINE				+=	-DINCLUDE_TRACE_WAKEUP
 else
 DEFINE				+=	-DINCLUDE_TRACE_ERROR
 DEFINE				+=	-DINCLUDE_TRACE_ASSERT
+# 2 MB: no A() logs, as the 2 MB standalone build
+ifneq ($(ENABLE_2M_SIZE_OPTIMIZATION),y)
 DEFINE				+=	-DINCLUDE_TRACE_ALWAYS
+endif
 endif
 #//-------------------------------------------------
 #// CLI
 #//--------------------------------------------------
 ifeq ($(CONFIG_CLI),y)
 DEFINE				+=	-DINCLUDE_USE_CLI
+ifeq ($(CONFIG_CLI_MINIMUM),y)
+DEFINE				+=	-DINCLUDE_USE_CLI_MINIMUM
+endif
+ifeq ($(CONFIG_CLI_HALOW),y)
+DEFINE				+=	-DINCLUDE_USE_CLI_HALOW
+endif
 endif
 
 #//-------------------------------------------------
@@ -284,14 +611,17 @@ endif
 #//--------------------------------------------------
 ifeq ($(CONFIG_DEBUG),y)
 DEFINE				+=	-DINCLUDE_LMAC_DEBUG
+DEFINE				+=	-DINCLUDE_HMAC_LOG
 DEFINE				+=	-DINCLUDE_RF_DEBUG
 DEFINE				+=	-DINCLUDE_PHY_DEBUG
 DEFINE				+=	-DINCLUDE_BUF_TRACKER
 DEFINE				+=	-DINCLUDE_EVENT_TRACKER
 DEFINE				+=	-DDEBUG_MAC_STATS
+DEFINE				+=	-DCONFIG_CRASH_HALT_ON_FAULT
 else
 #DEFINE				+=	-DINCLUDE_LMAC_DEBUG
 DEFINE				+=	-DDEBUG_MAC_STATS
+DEFINE				+=	-DINCLUDE_REMOVE_KEY_MEMORY
 endif
 DEFINE				+=	-DUTIL_TRACE_STACK
 
@@ -299,6 +629,17 @@ ifeq ($(CONFIG_USE_HW_SECURITY_ACC_BN), y)
 DEFINE				+=	-DINCLUDE_HW_SECURITY_ACC_BN
 DEFINE				+=	-DINCLUDE_HW_SECURITY_ACC_BN_MOD
 DEFINE				+=	-DINCLUDE_HW_SECURITY_ACC_BN_MUL_MOD
+endif
+
+ifeq ($(CONFIG_SAE_COMMIT_REUSE), y)
+DEFINE				+=	-DINCLUDE_SAE_COMMIT_REUSE
+endif
+
+ifeq ($(CONFIG_ECP_FAST), y)
+# Patches mbedtls v3 only; 2M builds use v2
+ifeq ($(CONFIG_FLASH_SIZE), 4M)
+DEFINE				+=	-DINCLUDE_ECP_FAST
+endif
 endif
 
 #//-------------------------------------------------
@@ -409,9 +750,17 @@ ifeq ($(CONFIG_RUNRAM), y)
   LD_CM_FILE_NAME = cm3_common_runram.ld
 
   ifeq ($(CONFIG_EXT_RAM), y)
-    LD_FILE_NAME = cm3_$(TARGET)_extram_runram.ld
+    ifeq ($(CONFIG_FLASH_SIZE), 2M)
+      LD_FILE_NAME = cm3_$(TARGET)_extram_runram_2m.ld
+    else
+      LD_FILE_NAME = cm3_$(TARGET)_extram_runram.ld
+    endif
   else
-    LD_FILE_NAME = cm3_$(TARGET)_runram.ld
+    ifeq ($(CONFIG_FLASH_SIZE), 2M)
+      LD_FILE_NAME = cm3_$(TARGET)_runram_2m.ld
+    else
+      LD_FILE_NAME = cm3_$(TARGET)_runram.ld
+    endif
   endif
 
 else
@@ -445,7 +794,7 @@ VPATH	+= $(LIB_MODEM_SRC_PATH)
 CSRCS   += standalone.c
 CSRCS   += vendor_default.c
 CSRCS	+= bdf_api.c
-CSRCS	+= nrc_sdk_log.c
+DEFINE	+= -DINCLUDE_HAL_LOG
 
 #// --------------------------------------------------
 #// System/Target Dependent Define
@@ -453,11 +802,23 @@ CSRCS	+= nrc_sdk_log.c
 # PRO_FPGA : 2STA platform and no RF
 DEFINE	+= -DCONFIG_OS_FREERTOS
 DEFINE	+= -DPRO_FPGA
+# Matter application (CONFIG_MATTER = y in the app .config, e.g. matter-lighting):
+# lwipopts.h uses it for PBUF_POOL_SIZE, and the heap below is sized for Matter.
+ifeq ($(CONFIG_MATTER),y)
+DEFINE	+= -DCONFIG_MATTER
+endif
+# HEAP_SIZE: the application's .config or make HEAP_SIZE=n, else a library
+# variant's default (lib/modem/libModem*.config), else the values below - as
+# Makefile.nrc7394.standalone
+ifneq ($(HEAP_SIZE),)
+DEFINE	+= -DconfigTOTAL_HEAP_SIZE=$(HEAP_SIZE)
+else
 ifeq ($(CONFIG_USE_SMALL_MEM),y)
 DEFINE	+= -DconfigTOTAL_HEAP_SIZE=60000
 else
-ifeq ($(CONFIG_IPV6),y)
-DEFINE	+= -DconfigTOTAL_HEAP_SIZE=220000
+ifeq ($(CONFIG_MATTER),y)
+# Matter (IPv6 + Matter stack): 340000 overflows the static RAM by 152 B
+DEFINE	+= -DconfigTOTAL_HEAP_SIZE=336000
 else
 ifeq ($(CONFIG_OV5640), y)
 ifeq ($(CONFIG_EXT_RAM), y)
@@ -466,10 +827,11 @@ else
 DEFINE	+= -DconfigTOTAL_HEAP_SIZE=511960
 endif
 else
-DEFINE	+= -DconfigTOTAL_HEAP_SIZE=320000
+DEFINE	+= -DconfigTOTAL_HEAP_SIZE=$(if $(CONFIG_FREERTOS_HEAP_SIZE),$(CONFIG_FREERTOS_HEAP_SIZE),$(if $(NRC_BASE_HEAP_DEFAULT),$(NRC_BASE_HEAP_DEFAULT),320000))
 endif
-endif #ipv6
+endif #matter
 endif #small ram
+endif #HEAP_SIZE
 
 #// --------------------------------------------------
 #// Build Information
@@ -482,7 +844,17 @@ TIMEFMT := --format="- %e Seconds"
 #// Build Flag
 #// --------------------------------------------------
 ARCH_FLAGS	= -mcpu=cortex-m3 -mthumb
+ifeq ($(ENABLE_2M_SIZE_OPTIMIZATION),y)
+SYS_FLAGS	= --specs=nano.specs --specs=nosys.specs -u _printf_float
+# Sources whose functions the linker script places by name (*file.c.o(.text.fn)
+# in $(LD_CM_FILE_NAME)) stay out of LTO too: LTO hands the link renamed
+# objects, which those statements no longer match.
+LD_PLACED_SRCS := $(sort $(shell sed -n 's/^[[:space:]]*\*\([A-Za-z0-9_]*\.c\)\.o.\.text\.[A-Za-z_].*/\1/p' $(LD_CM_FILE)))
+SIZE_OPT_CFLAGS = $(if $(filter $(LD_PLACED_SRCS) storage_nopair.c,$(notdir $<)),,-flto)
+SIZE_OPT_LFLAGS = -flto=auto -ffunction-sections -fdata-sections -Wl,-u,vTaskSwitchContext
+else
 SYS_FLAGS	= --specs=nosys.specs
+endif
 
 CPPFLAGS = --std=gnu++1y -Wno-literal-suffix -fpermissive -fno-rtti
 
@@ -492,6 +864,7 @@ CFLAGS	+= -fno-common -fno-exceptions -gdwarf-2 -ffunction-sections -fdata-secti
 CFLAGS	+= -Os
 CFLAGS	+= $(INCLUDE) $(ARCH_FLAGS) $(DEFINE)
 CFLAGS  += $(SP_CFLAGS)
+CFLAGS  += $(SIZE_OPT_CFLAGS)
 
 LFLAGS	= -nostartfiles -Wl,--gc-sections
 LFLAGS	+= $(ARCH_FLAGS) $(SYS_FLAGS)
@@ -499,6 +872,21 @@ LFLAGS	+= -L$(LIB_PATH) -Os -Wl,-Map=$(OUT_PATH)/$(OUTPUT).map
 LFLAGS	+= -gdwarf-2
 LFLAGS	+= -T$(LD_FILE)
 LFLAGS  += $(SP_LFLAGS)
+LFLAGS  += $(SIZE_OPT_LFLAGS)
+# v1.3's Smart Connection (CONFIG_SMART_CONN=y, the legacy library): the
+# library has to carry its marker (sdk/api/api_smart_conn_v13_mark.c), or the
+# link stops - a library with the AID-path one has the same function names
+ifeq ($(CONFIG_SMART_CONN),y)
+LFLAGS  += -Wl,--require-defined=nrc_sc_api_v13
+endif
+# and the reverse: an application compiled with the AID-path Smart
+# Connection's API (CONFIG_SMART_CONN=2, both base libraries) requires its
+# marker (sdk/api/smart_conn/api_smart_conn.c nrc_sc_api_v2, an absolute
+# symbol: no byte in the image), so one linked with the legacy library (a
+# copied libModem.a under a 2 .config) stops naming it
+ifeq ($(CONFIG_SMART_CONN),2)
+LFLAGS  += -Wl,--require-defined=nrc_sc_api_v2
+endif
 
 CPFLAGS	= -O binary
 ODFLAGS = -S -C --demangle
@@ -508,7 +896,63 @@ NMFLAGS	= -S --demangle --size-sort -s -r
 #// --------------------------------------------------
 #// Others
 #//--------------------------------------------------
+# STA bug fixes, every build (no switch; make/Makefile.feature has what they
+# do), as the library's (make/Makefile.nrc7394.standalone): association
+# comeback on status 30, and a HW key disabled with the AID it was set with /
+# the fast-scan entry dropped on a 4-way IE mismatch.
+DEFINE += -DCONFIG_NRC_PMF_FIX
+DEFINE += -DINCLUDE_STA_REJOIN_FIX
+# Smart Connection's and WSIO's hooks below the API, every build (no switch):
+# the Wi-Fi API additions (INCLUDE_WIFI_API_EXT), the management frame events
+# (INCLUDE_WIFI_MGMT_EVT), the WSIO port's driver hooks (INCLUDE_WSIO_PORT)
+# and the STA's SAE resends (CONFIG_NRC_SAE_RETRANS). Every image and library
+# of a base then has the same struct layouts and event ids (sdk/include,
+# sdk/api, the hostap structs the application side compiles), whatever the
+# application uses. Each behaviour is off at run time until Smart Connection,
+# WSIO or the application turns it on (api_wifi.h, run-time switches), so an
+# image that never does runs v1.3's paths. The channel switch hint
+# (INCLUDE_STA_CSA_HINT) and the auth control defer (INCLUDE_AUTH_CONTROL_DEFER)
+# come with them where the STA feature they hook is built (make/Makefile.feature).
+# As the library's (make/Makefile.nrc7394.standalone).
+# Not where the build has v1.3's feature set (make/Makefile.nrc7394.select
+# NRC_V13_SET): the AP-only build (CONFIG_ONLY_AP, libModemAP.a: no Smart
+# Connection, WSIO or STA CSA there to turn them on - redesign decisions rev 3,
+# #8) and 2 MB flash on the 65-station base; the public headers declare the API
+# all the same - an application there that calls one of these functions fails
+# at the link on its name.
+ifneq ($(NRC_V13_SET),y)
+DEFINE += -DINCLUDE_WIFI_API_EXT
+DEFINE += -DINCLUDE_WIFI_MGMT_EVT
+DEFINE += -DINCLUDE_WSIO_PORT
+DEFINE += -DCONFIG_NRC_SAE_RETRANS
+endif
+
 include make/Makefile.source_map
 include make/Makefile.feature
 include make/Makefile.feature.lib
+# Image limit (lib/storage/storage_layout.h): the slot less the tail that holds
+# the storage regions, 4 MB only, less the app's extra firmware
+# areas (EXT_FW_AREA_FW_KB / EXT_FW_AREA_FOTA_KB: KB at the end of the FW /
+# FOTA image area, a multiple of 4)
+EXT_FW_AREA_FW_KB ?= 0
+EXT_FW_AREA_FOTA_KB ?= 0
+EXT_FW_AREA_KB := $(shell a=$(EXT_FW_AREA_FW_KB); b=$(EXT_FW_AREA_FOTA_KB); echo $$((a > b ? a : b)))
+# 1824 KB: the 4 MB map's slot (1940 KB) less CRED B (16) and USER_FS B (100)
+STORAGE_SYS_NVS_KB := $(shell sed -n 's/.*define STORAGE_SYS_NVS_KB *\([0-9]*\).*/\1/p' $(LIB_PATH)/storage/storage_layout.h)
+ifeq ($(STORAGE_SYS_NVS_KB),)
+$(error STORAGE_SYS_NVS_KB not found in storage_layout.h)
+endif
+FW_IMAGE_AREA := $(shell echo $$(((1824 - $(STORAGE_SYS_NVS_KB)) * 1024)))
+ifeq ($(CONFIG_FLASH_SIZE_LOWER), 4m)
+FW_IMAGE_MAX ?= $(shell echo $$(($(FW_IMAGE_AREA) - $(EXT_FW_AREA_KB) * 1024)))
+endif
+ifneq ($(EXT_FW_AREA_KB),0)
+ifneq ($(shell echo $$(($(EXT_FW_AREA_FW_KB) % 4 + $(EXT_FW_AREA_FOTA_KB) % 4))),0)
+$(error EXT_FW_AREA_FW_KB and EXT_FW_AREA_FOTA_KB must be multiples of 4)
+endif
+DEFINE += -DEXT_FW_AREA_FW_SIZE=$(shell echo $$(($(EXT_FW_AREA_FW_KB) * 1024)))u
+DEFINE += -DEXT_FW_AREA_FOTA_SIZE=$(shell echo $$(($(EXT_FW_AREA_FOTA_KB) * 1024)))u
+DEFINE += -DFW_IMAGE_LIMIT=$(shell echo $$(($(FW_IMAGE_AREA) - $(EXT_FW_AREA_KB) * 1024)))u
+endif
+
 include make/Makefile.common

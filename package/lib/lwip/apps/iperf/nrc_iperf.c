@@ -23,13 +23,20 @@
  *
  */
 
-#include <string.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
 
+#include "lwip/etharp.h"
+#include "netif/wlif.h"
+#include "lmac_stats.h"
 #include "nrc_lwip.h"
 #include "nrc_iperf.h"
 #include "nrc_iperf_tcp.h"
 #include "nrc_iperf_udp.h"
+#include "nrc_types.h"
 
 #ifdef SUPPORT_ETHERNET_ACCESSPOINT
 #include "nrc_eth_if.h"
@@ -171,6 +178,115 @@ static const char *module_name()
 	return "iperf : ";
 }
 
+static bool iperf_get_softap_peer_signal(int vif_id, struct netif *netif,
+		const ip_addr_t *peer, uint8_t *snr, int8_t *rssi)
+{
+#if LWIP_IPV4
+	const ip4_addr_t *arp_ip;
+	struct eth_addr *mac_addr;
+	STA_INFO sta_info;
+
+	if (!netif || !IP_IS_V4(peer) ||
+			!system_modem_api_is_ap(vif_id))
+		return false;
+
+	if (etharp_find_addr(netif, ip_2_ip4(peer), &mac_addr, &arp_ip) < 0)
+		return false;
+
+	if (system_modem_api_ap_get_sta_by_addr(vif_id, mac_addr->addr,
+			&sta_info, sizeof(sta_info)) < 0)
+		return false;
+
+	*snr = sta_info.snr;
+	*rssi = sta_info.rssi;
+	return true;
+#else
+	return false;
+#endif /* LWIP_IPV4 */
+}
+
+static bool iperf_get_station_signal(int vif_id, int8_t *rssi, uint8_t *snr)
+{
+	struct lmac_stats *lmac_stats;
+	unsigned long flags;
+	uint32_t snr_count;
+	uint32_t snr_total;
+	int8_t rssi_avg;
+
+	if (!rssi || !snr ||
+			!system_api_get_rssi(vif_id, &rssi_avg, rssi))
+		return false;
+
+	lmac_stats = stats();
+	flags = system_irq_save();
+	snr_count = lmac_stats->m_rx_cnt;
+	snr_total = lmac_stats->m_rx_avg_snr;
+	system_irq_restore(flags);
+	if (snr_count == 0 || snr_total / snr_count > 255)
+		return false;
+
+	*snr = (uint8_t)(snr_total / snr_count);
+	return true;
+}
+
+void iperf_format_wireless_link(const ip_addr_t *peer, char *buf, size_t len)
+{
+	struct netif *route;
+	struct nrc_wpa_if *intf;
+	uint8_t snr;
+	int8_t rssi;
+	int vif_id;
+
+	if (!buf || len == 0)
+		return;
+
+	snprintf(buf, len, ", link:unavailable");
+	if (!peer)
+		return;
+
+	route = ip_route(IP46_ADDR_ANY(IP_GET_TYPE(peer)), peer);
+	if (!route)
+		return;
+
+	for (vif_id = 0; vif_id < MAX_IF; vif_id++) {
+		if (route != nrc_netif[vif_id])
+			continue;
+
+		intf = wpa_driver_get_interface(vif_id);
+		if (intf && !intf->is_ap) {
+			if (intf->associated &&
+					iperf_get_station_signal(vif_id, &rssi, &snr)) {
+				snprintf(buf, len,
+					", link:wlan%d/AP, snr:%u dB, rssi:%d dBm",
+					vif_id, snr, rssi);
+			}
+			return;
+		}
+
+		if (iperf_get_softap_peer_signal(vif_id, route, peer,
+				&snr, &rssi)) {
+			snprintf(buf, len,
+				", link:wlan%d/STA, snr:%u dB, rssi:%d dBm",
+				vif_id, snr, rssi);
+		}
+		return;
+	}
+
+#if LWIP_BRIDGE
+	if (route == &br_netif) {
+		for (vif_id = 0; vif_id < MAX_IF; vif_id++) {
+			if (iperf_get_softap_peer_signal(vif_id, route, peer,
+					&snr, &rssi)) {
+				snprintf(buf, len,
+					", link:wlan%d/STA, snr:%u dB, rssi:%d dBm",
+					vif_id, snr, rssi);
+				return;
+			}
+		}
+	}
+#endif /* LWIP_BRIDGE */
+}
+
 static const struct {
 	const char *name;
 	int value;
@@ -249,12 +365,16 @@ bool iperf_time_expried(iperf_time_t start_time, iperf_time_t duration)
 		return false;
 }
 
-uint32_t byte_to_bps (iperf_time_t time, uint32_t byte)
+uint32_t byte_to_bps (iperf_time_t time, uint64_t byte)
 {
+	double bps;
+
 	if (time <= 0.0) {
 		return 0;
 	}
-	return (uint32_t)((8.0 * byte) / time);
+
+	bps = (8.0 * byte) / time;
+	return (bps > UINT32_MAX) ? UINT32_MAX : (uint32_t)bps;
 }
 
 char *byte_to_string (uint32_t byte)
@@ -369,12 +489,16 @@ static void iperf_option_help (char *cmd)
 	CPA("\r\n");
 	CPA("Server specific:\n");
 	CPA("  -s, --server              run in server mode\n");
+	CPA("  --rcv-timeout #           UDP: ms without data that ends a test (default %d)\n",
+		IPERF_DEFAULT_RCV_TIMEOUT_MS);
 	CPA("\r\n");
 	CPA("Client specific:\n");
 	CPA("  -c, --client <host>       run in client mode, connecting to <host>\n");
 	CPA("  -t, --time #              transmit duration (seconds, default: %d)\n", IPERF_DEFAULT_SEND_TIME);
+	CPA("  -n, --num #[kmKM]         number of bytes to transmit (exclusive with -t)\n");
 	CPA("\r\n");
 	CPA("Miscellaneous:\n");
+	CPA("  stop                      stop all active sessions\n");
 	CPA("  -h, --help                show help message\n");
 	CPA("\r\n");
 }
@@ -493,11 +617,13 @@ static void nrc_iperf_list_print(void)
 {
 	struct iperf_task *cur, *next;
 
+	nrc_iperf_spin_lock();
 	list_for_each_entry_safe(cur, next, &iperf_head, list) {
 		CPA("%s ", (cur->option->mUDP == 1) ?  "UDP" : "TCP");
 		CPA("%s :", (cur->option->mThreadMode == kMode_Server) ?  "Server" : "Client");
 		CPA("%s:%d\n", ip4addr_ntoa((const ip4_addr_t*)ip_2_ip4(&cur->option->addr)),cur->option->mPort);
 	}
+	nrc_iperf_spin_unlock();
 }
 
 int nrc_iperf_task_list_add(iperf_opt_t* option)
@@ -591,28 +717,18 @@ void nrc_iperf_periodic_report(void *pvParameters)
 		processing_start_time = system_get_time();
 
 		if (last_report > 0.0) {
-			iperf_time_t current_time = 0;
-
 			if (option->mThreadMode == kMode_Server) {
-				inet_ntop(AF_INET, &option->server_info.clientaddr.s2_data2, peer_addr, INET_ADDRSTRLEN);
-
-				if (option->mUDP && option->server_info.last_id < 0) {
-					break;
-				}
+				struct sockaddr_in *peer =
+					(struct sockaddr_in *)&option->server_info.clientaddr;
+				inet_ntop(AF_INET, &peer->sin_addr, peer_addr, INET_ADDRSTRLEN);
 
 				byte = option->server_info.recv_byte - last_byte_count_reported;
 				last_byte_count_reported = option->server_info.recv_byte;
 
 			} else if (option->mThreadMode == kMode_Client) {
-				inet_ntop(AF_INET, (struct sockaddr_in *)&option->addr, peer_addr, INET_ADDRSTRLEN);
-
-				if (option->mUDP) {
-					byte = (option->client_info.datagram_cnt * option->mBufLen) - last_byte_count_reported;
-					last_byte_count_reported = option->client_info.datagram_cnt * option->mBufLen;
-				} else {
-					byte = option->client_info.send_byte - last_byte_count_reported;
-					last_byte_count_reported = option->client_info.send_byte;
-				}
+				inet_ntop(AF_INET, ip_2_ip4(&option->addr), peer_addr, INET_ADDRSTRLEN);
+				byte = option->client_info.send_byte - last_byte_count_reported;
+				last_byte_count_reported = option->client_info.send_byte;
 			} else {
 				break;
 			}
@@ -635,18 +751,6 @@ void nrc_iperf_periodic_report(void *pvParameters)
 				byte_disp, byte_unit_str,
 				bps_disp, bps_unit_str);
 			nrc_iperf_spin_unlock();
-
-			// Exit condition check for server mode
-			if (option->mThreadMode == kMode_Server) {
-				if (option->server_info.send_time) {
-					iperf_get_time(&current_time);
-					if ((current_time - option->server_info.start_time) >= option->server_info.send_time)
-						break;
-				}
-				if (option->server_info.send_byte &&
-					option->server_info.recv_byte >= option->server_info.send_byte)
-					break;
-			}
 		}
 
 		// Sleep adjustment to align with mInterval
@@ -686,6 +790,21 @@ static iperf_opt_t* nrc_iperf_task_get(iperf_opt_t* option)
 	return ret_opt;
 }
 
+static int nrc_iperf_task_stop_all(void)
+{
+	struct iperf_task *cur, *next;
+	int count = 0;
+
+	nrc_iperf_spin_lock();
+	list_for_each_entry_safe(cur, next, &iperf_head, list) {
+		cur->option->mForceStop = true;
+		count++;
+	}
+	nrc_iperf_spin_unlock();
+
+	return count;
+}
+
 static int check_destination_address(iperf_opt_t* option)
 {
 	int i=0;
@@ -699,7 +818,7 @@ static int check_destination_address(iperf_opt_t* option)
 		} else
 #endif /* LWIP_BRIDGE */
 #ifdef SUPPORT_ETHERNET_ACCESSPOINT
-		if (ip4_addr_cmp(&eth_netif.ip_addr, &option->addr)) {
+		if (ip_addr_cmp(&eth_netif.ip_addr, &option->addr)) {
 			return -1;
 		}
 #else
@@ -766,144 +885,385 @@ static int iperf_stop_session(iperf_opt_t* option)
 	return true;
 }
 
-static double parse_with_suffix(const char *arg, char opt)
-{
-	double value = 0.0;
-	int len = strlen(arg);
-	char suffix = '\0';
-	char buf[32];
+#define IPERF_OPT_RCV_TIMEOUT	1	/* long only: no short letter */
 
-	if (len == 1 && (arg[0] == 'k' || arg[0] == 'K' || arg[0] == 'm' || arg[0] == 'M')) {
-		value = (opt == 'b') ? MAX_IPERF_THROUGHPUT : 1.0;
-		suffix = arg[0];
-	} else if (len > 1 && (arg[len - 1] == 'k' || arg[len - 1] == 'K' || arg[len - 1] == 'm' || arg[len - 1] == 'M')) {
-		suffix = arg[len - 1];
-		strncpy(buf, arg, len - 1);
-		buf[len - 1] = '\0';
-		value = atof(buf);
-	} else {
-		value = atof(arg);
+struct iperf_long_option {
+	const char *name;
+	char short_name;
+	bool has_arg;
+};
+
+static const struct iperf_long_option iperf_long_options[] = {
+	{ "bandwidth", 'b', true },
+	{ "port", 'p', true },
+	{ "udp", 'u', false },
+	{ "tos", 'S', true },
+	{ "interval", 'i', true },
+	{ "sendInterval", 'g', true },
+	{ "nodelay", 'N', false },
+	{ "bind", 'B', true },
+	{ "len", 'l', true },
+	{ "format", 'f', true },
+	{ "server", 's', false },
+	{ "client", 'c', true },
+	{ "time", 't', true },
+	{ "num", 'n', true },
+	{ "help", 'h', false },
+	{ "rcv-timeout", IPERF_OPT_RCV_TIMEOUT, true },
+	{ NULL, 0, false },
+};
+
+static int iperf_option_has_arg(char opt)
+{
+	switch (opt) {
+	case 's':
+	case 'u':
+	case 'N':
+	case 'h':
+		return 0;
+	case 'c':
+	case 'B':
+	case 't':
+	case 'n':
+	case 'i':
+	case 'b':
+	case 'p':
+	case 'S':
+	case 'l':
+	case 'g':
+	case 'f':
+		return 1;
+	default:
+		return -1;
+	}
+}
+
+static const struct iperf_long_option *iperf_find_long_option(const char *name,
+														 size_t name_len)
+{
+	const struct iperf_long_option *option;
+
+	for (option = iperf_long_options; option->name; option++) {
+		if (strlen(option->name) == name_len &&
+			memcmp(option->name, name, name_len) == 0)
+			return option;
 	}
 
-	switch (suffix) {
-		case 'k': case 'K': return value * 1000.0;
-		case 'm': case 'M': return value * 1000000.0;
-		default: return value;
+	return NULL;
+}
+
+static int parse_scaled_u32(const char *arg, double base_scale,
+							bool allow_suffix, uint32_t min_value,
+							uint32_t max_value, uint32_t *result)
+{
+	char *end;
+	double value;
+	double scale = base_scale;
+	double scaled;
+
+	if (!arg || !arg[0] || !result)
+		return -1;
+
+	errno = 0;
+	value = strtod(arg, &end);
+	if (end == arg || errno == ERANGE || value != value || value < 0.0)
+		return -1;
+
+	if (*end != '\0') {
+		if (!allow_suffix || end[1] != '\0')
+			return -1;
+
+		switch (*end) {
+		case 'k':
+		case 'K':
+			scale *= 1000.0;
+			break;
+		case 'm':
+		case 'M':
+			scale *= 1000000.0;
+			break;
+		default:
+			return -1;
+		}
+	}
+
+	if (value > ((double)max_value / scale))
+		return -1;
+
+	scaled = value * scale;
+	if (scaled < min_value || scaled > max_value)
+		return -1;
+
+	*result = (uint32_t)scaled;
+	return (*result < min_value) ? -1 : 0;
+}
+
+static int iperf_apply_option(char opt, const char *arg, iperf_opt_t *option,
+							  char *amount_option)
+{
+	uint32_t value;
+	int qos;
+
+	switch (opt) {
+	case 's':
+		if (option->mThreadMode == kMode_Client) {
+			CPA("%s -s and -c are mutually exclusive\n", module_name());
+			return -1;
+		}
+		option->mThreadMode = kMode_Server;
+		return 0;
+	case 'u':
+		option->mUDP = true;
+		return 0;
+	case 'N':
+		option->mNodelay = true;
+		return 0;
+	case 'h':
+		return -2;
+	case 'c':
+		if (option->mThreadMode == kMode_Server) {
+			CPA("%s -s and -c are mutually exclusive\n", module_name());
+			return -1;
+		}
+		if (!ipaddr_aton(arg, &option->addr)) {
+			E(TT_NET, "Invalid client IP address\n");
+			return -1;
+		}
+		option->mThreadMode = kMode_Client;
+		return 0;
+	case 'B':
+		if (!ipaddr_aton(arg, &option->bindAddr)) {
+			E(TT_NET, "Invalid bind address\n");
+			return -1;
+		}
+		return 0;
+	case 't':
+		if (*amount_option == 'n') {
+			CPA("%s -t and -n are mutually exclusive\n", module_name());
+			return -1;
+		}
+		if (parse_scaled_u32(arg, 100.0, false, 1, INT32_MAX,
+							 &option->mAmount) < 0) {
+			CPA("%s invalid duration: %s\n", module_name(), arg);
+			return -1;
+		}
+		option->mAmountInBytes = false;
+		*amount_option = 't';
+		return 0;
+	case 'n':
+		if (*amount_option == 't') {
+			CPA("%s -t and -n are mutually exclusive\n", module_name());
+			return -1;
+		}
+		if (parse_scaled_u32(arg, 1.0, true, 1, INT32_MAX,
+							 &option->mAmount) < 0) {
+			CPA("%s invalid byte count: %s\n", module_name(), arg);
+			return -1;
+		}
+		option->mAmountInBytes = true;
+		*amount_option = 'n';
+		return 0;
+	case 'i':
+		if (parse_scaled_u32(arg, 1000.0, false, 0, UINT32_MAX,
+							 &option->mInterval) < 0) {
+			CPA("%s invalid report interval: %s\n", module_name(), arg);
+			return -1;
+		}
+		return 0;
+	case 'b':
+		if ((arg[0] == 'k' || arg[0] == 'K' || arg[0] == 'm' || arg[0] == 'M') &&
+			arg[1] == '\0') {
+			option->mAppRate = MAX_IPERF_THROUGHPUT;
+			return 0;
+		}
+		if (parse_scaled_u32(arg, 1.0, true, 0, UINT32_MAX, &value) < 0) {
+			CPA("%s invalid bandwidth: %s\n", module_name(), arg);
+			return -1;
+		}
+		option->mAppRate = value ? value : MAX_IPERF_THROUGHPUT;
+		return 0;
+	case 'l':
+		if (parse_scaled_u32(arg, 1.0, true, 1, IPERF_MAX_DATA_BUF_LEN,
+							 &option->mBufLen) < 0) {
+			CPA("%s invalid buffer length: %s (max %u)\n",
+				module_name(), arg, IPERF_MAX_DATA_BUF_LEN);
+			return -1;
+		}
+		return 0;
+	case 'p':
+		if (parse_scaled_u32(arg, 1.0, false, 1, UINT16_MAX, &value) < 0) {
+			CPA("%s invalid port: %s\n", module_name(), arg);
+			return -1;
+		}
+		option->mPort = (uint16_t)value;
+		return 0;
+	case 'S':
+		qos = parse_qos(arg);
+		if (qos < 0) {
+			CPA("%s invalid TOS/DSCP value: %s\n", module_name(), arg);
+			return -1;
+		}
+		option->mTOS = (uint8_t)qos;
+		return 0;
+	case 'g':
+		if (parse_scaled_u32(arg, 1.0, false, 0, UINT32_MAX,
+							 &option->mSendInterval) < 0) {
+			CPA("%s invalid send interval: %s\n", module_name(), arg);
+			return -1;
+		}
+		return 0;
+	case IPERF_OPT_RCV_TIMEOUT:
+		if (parse_scaled_u32(arg, 1.0, false, 1, 3600000,
+							 &option->mRcvTimeout) < 0) {
+			CPA("%s invalid receive timeout: %s\n", module_name(), arg);
+			return -1;
+		}
+		return 0;
+	case 'f':
+		if (!arg || arg[1] != '\0' || !strchr("aAbBkKmM", arg[0])) {
+			CPA("%s invalid report format: %s\n", module_name(), arg ? arg : "(null)");
+			return -1;
+		}
+		option->mFormat = arg[0];
+		return 0;
+	default:
+		return -1;
 	}
 }
 
 static int iperf_option_parse(int argc, char *argv[], iperf_opt_t *option)
 {
+	char amount_option = '\0';
+	uint32_t min_packet_len;
 	int i;
-	char *str = NULL;
 
 	for (i = 1; i < argc; i++) {
-		str = argv[i];
+		const char *str = argv[i];
 
-		if (str == NULL) continue;
+		if (!str)
+			continue;
 
-		// Handle special keyword commands (not options)
 		if (strcmp(str, "stop") == 0) {
 			option->mForceStop = true;
-			return 0;
+			continue;
 		}
-		else if (strcmp(str, "-st") == 0) {
-			nrc_iperf_list_print(); // Print current iperf session list
+		if (strcmp(str, "-st") == 0) {
+			nrc_iperf_list_print();
 			return -2;
 		}
-		else if (strcmp(str, "-h") == 0 || strcmp(str, "-help") == 0) {
-			iperf_option_help(argv[0]); // Show help
+		if (strcmp(str, "-help") == 0) {
+			iperf_option_help(argv[0]);
 			return -2;
 		}
 
-		// Skip if not an option
-		if (str[0] != '-') continue;
-		int len = strlen(str);
-		if (len < 2) continue;
+		if (str[0] != '-' || str[1] == '\0') {
+			CPA("%s unexpected argument: %s\n", module_name(), str);
+			return -1;
+		}
 
-		// Handle grouped short options like -suB
-		for (int j = 1; j < len; ++j) {
-			char opt = str[j];
-			char *arg = NULL;
-			bool has_arg = false;
+		if (str[1] == '-') {
+			const struct iperf_long_option *long_option;
+			const char *name = str + 2;
+			const char *equals = strchr(name, '=');
+			const char *arg = NULL;
+			size_t name_len = equals ? (size_t)(equals - name) : strlen(name);
+			int ret;
 
-			// Options without arguments
-			switch (opt) {
-				case 's':
-					option->mThreadMode = kMode_Server;
-					break;
-				case 'u':
-					option->mUDP = true;
-					break;
-				case 'N':
-					option->mNodelay = true;
-					break;
-				// Options that require arguments
-				case 'c': case 'B': case 't': case 'i':
-				case 'b': case 'p': case 'S': case 'l':
-				case 'g': case 'f':
-					has_arg = true;
-					break;
-				default:
-					CPA("%s unknown short option: -%c\n", module_name(), opt);
-					return -1;
+			long_option = iperf_find_long_option(name, name_len);
+			if (!long_option) {
+				CPA("%s unknown option: %s\n", module_name(), str);
+				return -1;
 			}
 
-			// If the option requires an argument
-			if (has_arg) {
-				// It must be the last in a group like -suB
-				if (j != len - 1) {
-					CPA("%s option -%c must be the last in the group\n", module_name(), opt);
+			if (long_option->has_arg) {
+				if (equals && equals[1])
+					arg = equals + 1;
+				else if (!equals && i + 1 < argc)
+					arg = argv[++i];
+				else {
+					CPA("%s missing argument for option --%s\n",
+						module_name(), long_option->name);
 					return -1;
 				}
-				// Ensure there's a following argument
-				if (i + 1 >= argc) {
+			} else if (equals) {
+				CPA("%s option --%s does not take an argument\n",
+					module_name(), long_option->name);
+				return -1;
+			}
+
+			ret = iperf_apply_option(long_option->short_name, arg, option,
+									 &amount_option);
+			if (ret == -2) {
+				iperf_option_help(argv[0]);
+				return -2;
+			}
+			if (ret < 0)
+				return ret;
+			continue;
+		}
+
+		for (size_t j = 1; str[j] != '\0'; j++) {
+			char opt = str[j];
+			const char *arg = NULL;
+			int has_arg = iperf_option_has_arg(opt);
+			int ret;
+
+			if (has_arg < 0) {
+				CPA("%s unknown short option: -%c\n", module_name(), opt);
+				return -1;
+			}
+
+			if (has_arg) {
+				if (str[j + 1] != '\0') {
+					arg = &str[j + 1];
+				} else if (i + 1 < argc) {
+					arg = argv[++i];
+				} else {
 					CPA("%s missing argument for option -%c\n", module_name(), opt);
 					return -1;
 				}
-				arg = argv[++i];
-
-				switch (opt) {
-					case 'c':
-						if (!ipaddr_aton(arg, &option->addr)) {
-							E(TT_NET, "Invalid client IP address\n");
-							return -2;
-						}
-						option->mThreadMode = kMode_Client;
-						break;
-					case 'B':
-						if (!ipaddr_aton(arg, &option->bindAddr)) {
-							E(TT_NET, "Invalid bind address\n");
-							return -2;
-						}
-						break;
-					case 't':
-						option->mAmount = atoi(arg) * 100;
-						break;
-					case 'i':
-						option->mInterval = atoi(arg) * 1000;
-						break;
-					case 'b':
-						option->mAppRate = parse_with_suffix(arg, opt);
-						break;
-					case 'l':
-						option->mBufLen = parse_with_suffix(arg, opt);
-						break;
-					case 'p':
-						option->mPort = atoi(arg);
-						break;
-					case 'S':
-						option->mTOS = parse_qos(arg);
-						break;
-					case 'g':
-						option->mSendInterval = atoi(arg);
-						break;
-					case 'f':
-						option->mFormat = arg[0];
-						break;
-				}
 			}
+
+			ret = iperf_apply_option(opt, arg, option, &amount_option);
+			if (ret == -2) {
+				iperf_option_help(argv[0]);
+				return -2;
+			}
+			if (ret < 0)
+				return ret;
+			if (has_arg)
+				break;
 		}
+	}
+
+	if (option->mForceStop)
+		return 0;
+
+	if (option->mThreadMode == kMode_Unknown) {
+		CPA("%s either -s or -c must be specified\n", module_name());
+		return -1;
+	}
+
+	if (option->mRcvTimeout && !(option->mUDP && option->mThreadMode == kMode_Server)) {
+		CPA("%s --rcv-timeout needs -s -u\n", module_name());
+		return -1;
+	}
+
+	if (option->mBufLen == 0) {
+		option->mBufLen = option->mUDP ? IPERF_DEFAULT_UDP_DATAGRAM_SIZE :
+												  IPERF_DEFAULT_TCP_DATAGRAM_SIZE;
+	}
+
+	min_packet_len = option->mUDP ? IPERF_UDP_CLIENT_HDR0_SIZE : IPERF_CLIENT_HDR0_SIZE;
+	if (option->mBufLen < min_packet_len) {
+		CPA("%s buffer length must be at least %u bytes for %s\n",
+			module_name(), min_packet_len, option->mUDP ? "UDP" : "TCP");
+		return -1;
+	}
+	if (option->mAmountInBytes && option->mAmount < min_packet_len) {
+		CPA("%s byte count must be at least %u bytes for %s\n",
+			module_name(), min_packet_len, option->mUDP ? "UDP" : "TCP");
+		return -1;
 	}
 
 	return 0;
@@ -912,17 +1272,19 @@ static int iperf_option_parse(int argc, char *argv[], iperf_opt_t *option)
 static void iperf_init_parameters(iperf_opt_t *option)
 {
 	option->mSock           = -1;
-	option->mBufLen         = IPERF_DEFAULT_DATA_BUF_LEN; // -l, buffer length
+	option->mBufLen         = 0;                          // -l, protocol default after parsing
 	option->mPort           = 5001;                       // -p, default port
 	option->mThreadMode     = kMode_Unknown;              // -s or -c, not set
 	option->mAmount         = IPERF_DEFAULT_SEND_TIME * 100; // -t, duration in 0.01s
 	option->mTOS            = 0;                          // -S, no TOS by default
 	option->mAppRate        = 1000 * 1000;                // -b, 1 Mbps
 	option->mSendInterval   = 0;                          // -g, send delay
+	option->mRcvTimeout     = 0;                          // --rcv-timeout, 0: default
 	option->mNodelay        = false;                      // -N, nodelay off
 	option->mUDP            = false;                      // -u, default TCP
 	option->mForceStop      = false;                      // 'stop' not triggered
 	option->mFormat         = 'a';                        // -f, format to report
+	option->mAmountInBytes  = false;                      // -t mode by default
 	option->task_handle     = NULL;                       // task not assigned
 
 	memset(&option->addr, 0, sizeof(ip_addr_t));          // -c, target IP
@@ -932,6 +1294,13 @@ static void iperf_init_parameters(iperf_opt_t *option)
 int iperf_stop(iperf_opt_t* option)
 {
 	int i;
+
+	if (option->mThreadMode == kMode_Unknown) {
+		CPA("Stopping %d active iperf session(s).\n",
+			nrc_iperf_task_stop_all());
+		return 0;
+	}
+
 	if(option->mThreadMode == kMode_Server){
 #ifdef SUPPORT_ETHERNET_ACCESSPOINT
 #if LWIP_BRIDGE
@@ -942,8 +1311,8 @@ int iperf_stop(iperf_opt_t* option)
 			}
 		} else
 #endif /* LWIP_BRIDGE */
-		if(!ip4_addr_isany_val(eth_netif.ip_addr)){
-				ip4_addr_copy(option->addr, eth_netif.ip_addr);
+		if(!ip4_addr_isany_val(*netif_ip4_addr(&eth_netif))){
+				ip_addr_copy(option->addr, eth_netif.ip_addr);
 				iperf_stop_session(option);
 		}
 #else
@@ -1000,26 +1369,45 @@ int  iperf_run(int argc, char *argv[], void *report_cb)
 			return false;
 		}
 	}else {
+		iperf_opt_t template = *option;
 		struct netif *target_if;
+
+		if (!ip_addr_isany(&option->bindAddr)) {
+			ip_addr_copy(option->addr, option->bindAddr);
+			ret = iperf_start_session(option, report_cb);
+			if (ret < 0) {
+				iperf_option_free(option);
+				return false;
+			}
+			return true;
+		}
+
 		for(i=0; i<END_INTERFACE; i++){
+			iperf_opt_t *server_option = option;
+
 			target_if = nrc_netif_get_by_idx(i);
-			if (!ip4_addr_isany_val(*netif_ip4_addr(target_if))) {
+			if (target_if && !ip4_addr_isany_val(*netif_ip4_addr(target_if))) {
 				if(server_started == true){
-					iperf_opt_t* option2 =  iperf_option_alloc();
-					memcpy(option2, option, sizeof(iperf_opt_t));
-					option = option2;
+					server_option = iperf_option_alloc();
+					if (!server_option)
+						continue;
+					memcpy(server_option, &template, sizeof(*server_option));
 				}
-				ip_addr_copy(option->addr, target_if->ip_addr);
-				ret = iperf_start_session(option, report_cb);
+				ip_addr_copy(server_option->addr, target_if->ip_addr);
+				ip_addr_copy(server_option->bindAddr, target_if->ip_addr);
+				ret = iperf_start_session(server_option, report_cb);
 				if(ret < 0){
 					if(server_started == true){
-						iperf_option_free(option);
-						return false;
+						iperf_option_free(server_option);
 					}
 				}else {
 					server_started = true;
 				}
 			}
+		}
+		if (!server_started) {
+			iperf_option_free(option);
+			return false;
 		}
 	}
 	return true;
@@ -1028,28 +1416,30 @@ int  iperf_run(int argc, char *argv[], void *report_cb)
 int iperf_send(int fd, const char *buf, int count,
 	const struct sockaddr *to, socklen_t tolen)
 {
-	int r;
-	int nleft = count;
-	int flags = 0;
-	int err_retry = 0;
+	int retry = 0;
 
-	while (nleft > 0) {
-		r = sendto(fd, buf, nleft, flags, to, tolen);
-		if(r < 0){
-			if (r == ERR_TIMEOUT || r == ERR_WOULDBLOCK) {
-				if(err_retry++ < 3) {
-					sys_arch_msleep(100);
-				} else {
-					return -1;
-				}
-			}
-		} else {
-			err_retry = 0;
-			nleft -= r;
-			buf += r;
-		}
+	if (fd < 0 || !buf || count <= 0 || !to)
+		return -1;
+
+	while (retry <= 3) {
+		int sent = sendto(fd, buf, count, 0, to, tolen);
+
+		if (sent == count)
+			return sent;
+		if (sent >= 0)
+			return -1;
+
+		if (errno == EINTR)
+			continue;
+		if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ETIMEDOUT)
+			return -1;
+
+		retry++;
+		if (retry <= 3)
+			sys_arch_msleep(100);
 	}
-	return count;
+
+	return -1;
 }
 
 void iperf_report_log_append(char *buf, size_t *offset, size_t max_len, const char *fmt, ...)

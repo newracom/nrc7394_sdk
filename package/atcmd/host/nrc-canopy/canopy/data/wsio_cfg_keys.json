@@ -1,0 +1,1226 @@
+{
+ "version": 1,
+ "generated": "2026-12-17",
+ "source": {
+  "repo": "generated from the SDK sources (sdk/api/wsio/api_wsio_tree_cfg.c)",
+  "files": [
+   "sdk/api/wsio/api_wsio_tree_cfg.c",
+   "sdk/api/api_wsio_tree.h",
+   "sdk/api/api_wsio.h",
+   "sdk/api/api_smart_conn.h",
+   "docs/wsio.md"
+  ],
+  "generator": "tools/gen_cfg_keys.py"
+ },
+ "commands": {
+  "cli": {
+   "read": "wsio cfg",
+   "write": "wsio cfg {key} {value}"
+  },
+  "at": {
+   "read": "AT+WSIOCFG?",
+   "write": "AT+WSIOCFG=\"{key}\",{value}"
+  }
+ },
+ "groups": {
+  "network": "링크/SoftAP/탐색",
+  "sc": "Smart Connection",
+  "fc": "Fast connect",
+  "tree": "트리 보고/브로드캐스트",
+  "canopy": "Console 자체 설정"
+ },
+ "keys": [
+  {
+   "key": "tree_lost_s",
+   "id": 1,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 300,
+   "live": true,
+   "applies": "live",
+   "when": "live (uplink)",
+   "scope": "node",
+   "group": "sc",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "업링크 노드가 트리를 잃었다고 판단하는 시간, 0=끔 (Smart Connection tree lost)",
+   "desc_en": "Smart Connection's tree lost, s; 0 off",
+   "remote_unicast": true
+  },
+  {
+   "key": "report_spread_ms",
+   "id": 2,
+   "type": "u16",
+   "range": [
+    0,
+    60000
+   ],
+   "default": 20000,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "tree",
+   "unit": "ms",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "보고 분산: 노드가 보고 요청 뒤 0..이 값 사이 임의 지연으로 응답",
+   "desc_en": "the report spread; NVS sc_rspread over it"
+  },
+  {
+   "key": "heartbeat_s",
+   "id": 3,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 600,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "both",
+   "group": "tree",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "poll 모드 노드의 heartbeat 보고 주기, root 노드 표 aging의 하한",
+   "desc_en": "a node's heartbeat report in poll mode, a root's table age floor"
+  },
+  {
+   "key": "report_period_s",
+   "id": 4,
+   "type": "u16",
+   "range": [
+    1,
+    65535
+   ],
+   "default": 60,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "tree",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "노드 주기 보고(LINKSTAT) 주기",
+   "desc_en": "the periodic report's period (sample_wsio_tree's reports)"
+  },
+  {
+   "key": "acked_uplink",
+   "id": 5,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "both",
+   "group": "tree",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": true,
+   "desc_ko": "ACK 업링크(envelope): root가 probe에 ACK하면 협상으로 켜짐",
+   "desc_en": "the acked uplink; negotiated: a node sends plain until its root acks a probe"
+  },
+  {
+   "key": "relay_beacon_interval_tu",
+   "id": 6,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 4096,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "network",
+   "unit": "TU",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "relay SoftAP 비콘 간격, 0=트리 비콘 간격",
+   "desc_en": "a relay SoftAP's beacon interval; 0: the tree's"
+  },
+  {
+   "key": "bi_ofs_min_tu",
+   "id": 7,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 20,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "both",
+   "group": "network",
+   "unit": "TU",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": true,
+   "desc_ko": "relay 비콘 stretch 하한",
+   "desc_en": "relay beacon stretch, low end"
+  },
+  {
+   "key": "bi_ofs_max_tu",
+   "id": 8,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 65535,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "both",
+   "group": "network",
+   "unit": "TU",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": true,
+   "desc_ko": "relay 비콘 stretch 상한 (65535=BI-1, 0=없음), 모든 노드 동일해야 함",
+   "desc_en": "relay beacon stretch, high end; 0 none (NRC_WSIO_TREE_BI_OFS_MAX_AUTO)"
+  },
+  {
+   "key": "bss_max_idle_root_s",
+   "id": 9,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 0,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "root",
+   "group": "network",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "샘플 root SoftAP의 BSS max idle, 0=만료 없음 (ATCMD root는 AT+WBSSMAXIDLE)",
+   "desc_en": "the samples' root SoftAP BSS max idle (0: expires no child; the ATCMD root's is AT+WBSSMAXIDLE); NVS bss_max_idle over it"
+  },
+  {
+   "key": "bss_max_idle_relay_s",
+   "id": 10,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 120,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "network",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "relay SoftAP의 BSS max idle",
+   "desc_en": "a relay SoftAP's BSS max idle"
+  },
+  {
+   "key": "keep_alive_max_s",
+   "id": 11,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 90,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "network",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "업링크 keep-alive 최대 간격, 0=BSS max idle 기준",
+   "desc_en": "the uplink's keep-alive at most every n s; 0 the BSS max idle's"
+  },
+  {
+   "key": "beacon_loss_min_ms",
+   "id": 12,
+   "type": "u32",
+   "range": [
+    0,
+    2147483647
+   ],
+   "default": 96000,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "network",
+   "unit": "ms",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "업링크 비콘 손실 판정 최소 시간, 0=감지 끔 (다음 시작부터; ATCMD root는 업링크 없음)",
+   "desc_en": "the uplink's beacon-loss detection at least this long (nrc_wsio_tree_bmt_beacons(); 1..2999: 3 s); 0: off - the node does not leave a parent whose beacons stop, only by the other rules (its SoftAP's BSS max idle or deauth, the acked uplink's acked_dead_n, Smart Connection's roams). Taken at the uplink's Wi-Fi init: the next boot",
+   "remote_min": 1
+  },
+  {
+   "key": "presp_always",
+   "id": 13,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "root",
+   "group": "network",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "root SoftAP가 모든 probe에 응답 (ALWAYS, 20/s, SSID 필터)",
+   "desc_en": "the root SoftAP answers every probe (ALWAYS, 20/s, SSID filter); AT+WPRESP at run time"
+  },
+  {
+   "key": "active_dwell_ms",
+   "id": 14,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 300,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "network",
+   "unit": "ms",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "4 MHz active scan dwell, 0=UMAC 기본값",
+   "desc_en": "4 MHz active scan dwell; 0 the UMAC's"
+  },
+  {
+   "key": "disc_mode",
+   "id": 15,
+   "type": "u8",
+   "range": [
+    0,
+    3
+   ],
+   "default": 3,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "network",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": true,
+   "desc_ko": "노드 탐색 방식 (NVS wsio_disc가 우선)",
+   "desc_en": "a node's discovery, NRC_WSIO_TREE_DISC_* (3 active_dyn); NVS wsio_disc over it",
+   "enum": [
+    [
+     0,
+     "none"
+    ],
+    [
+     1,
+     "passive"
+    ],
+    [
+     2,
+     "active"
+    ],
+    [
+     3,
+     "active_dyn"
+    ]
+   ]
+  },
+  {
+   "key": "rp",
+   "id": 16,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "sc",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "Rescue Probe (NVS sc_rp가 우선)",
+   "desc_en": "the Rescue Probe; NVS sc_rp over it"
+  },
+  {
+   "key": "detached_fast",
+   "id": 17,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "Smart Connection detached fast",
+   "desc_en": "Smart Connection's detached fast"
+  },
+  {
+   "key": "uplink_pending",
+   "id": 18,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": true,
+   "applies": "live",
+   "when": "live (uplink)",
+   "scope": "node",
+   "group": "sc",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "Smart Connection uplink pending 광고",
+   "desc_en": "Smart Connection's uplink pending advertisement"
+  },
+  {
+   "key": "dac_adapt",
+   "id": 19,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": true,
+   "applies": "live",
+   "when": "SoftAP start; roam live (uplink)",
+   "scope": "both",
+   "group": "network",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "SoftAP auth control 적응; 켜면 연결 중 roam이 부모의 지연을 기다림",
+   "desc_en": "the SoftAPs' auth control adaptation; on: a roam while connected waits for the parent's delay"
+  },
+  {
+   "key": "oui",
+   "id": 20,
+   "type": "oui",
+   "range": null,
+   "default": "00:00:00",
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "both",
+   "group": "network",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": true,
+   "desc_ko": "트리 OUI (00:00:00=기본 12:34:56), 모든 노드 동일해야 함",
+   "desc_en": "the tree's OUI (NRC_WSIO_OUI_DEFAULT for 00:00:00)"
+  },
+  {
+   "key": "rbc",
+   "id": 21,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "both",
+   "group": "tree",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "reliable broadcast 기본 상태 (level slot 세션 밖)",
+   "desc_en": "the reliable broadcast's resting state: at the tree's start and when a level-slot session ends; a change later at once (a session under way ends); wsio rbc shows the state in force"
+  },
+  {
+   "key": "lslot_w_ms",
+   "id": 22,
+   "type": "u16",
+   "range": [
+    0,
+    500
+   ],
+   "default": 50,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "tree",
+   "unit": "ms",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "level slot 창 W (0=50, 최대 500): relay가 forward를 늦추는 창",
+   "desc_en": "its level window W, ms (0: 50, at most 500)"
+  },
+  {
+   "key": "lslot_fanout",
+   "id": 23,
+   "type": "i8",
+   "range": [
+    -1,
+    127
+   ],
+   "default": 3,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "tree",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "relay의 forward fan-out: n개 이하 스테이션은 유니캐스트 복사, 초과는 그룹 프레임 (-1 설정값, 127 항상 복사)",
+   "desc_en": "its fan-out: unicast copies up to n stations, more one group frame (-1: the setting's, 127: always copies)"
+  },
+  {
+   "key": "acked_dead_n",
+   "id": 31,
+   "type": "u8",
+   "range": [
+    0,
+    10
+   ],
+   "default": 3,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "tree",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "acked uplink: root가 ACK하지 않은 acked 프레임 n개 후 uplink dead, 0=안 함",
+   "desc_en": "a node's acked uplink is dead after n acked frames its root did not ack; 0 never, at most 10"
+  },
+  {
+   "key": "sc_scan_interval_s",
+   "id": 32,
+   "type": "u16",
+   "range": [
+    1,
+    65535
+   ],
+   "default": 20,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "sc",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "Smart Connection 스캔 주기 하한 (listen이 sc_listen_duty_pct 이내가 되도록 늘어남)",
+   "desc_en": "Smart Connection's scan interval floor, s, raised so that the listen stays within sc_listen_duty_pct"
+  },
+  {
+   "key": "sc_scan_duration_s",
+   "id": 33,
+   "type": "u16",
+   "range": [
+    1,
+    65535
+   ],
+   "default": 4,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "sc",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "Smart Connection listen 창 하한 (최장 부모 비콘 주기 x2 + 0.5초까지 늘어남)",
+   "desc_en": "Smart Connection's listen window floor, s (stretched to 2 x the longest parent beacon period + 0.5 s)"
+  },
+  {
+   "key": "sc_listen_duty_pct",
+   "id": 34,
+   "type": "u8",
+   "range": [
+    1,
+    100
+   ],
+   "default": 35,
+   "live": false,
+   "applies": "next start",
+   "when": "start",
+   "scope": "node",
+   "group": "sc",
+   "unit": "%",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "스캔 주기 중 listen이 차지하는 최대 비율",
+   "desc_en": "the most of the scan interval the listen takes, % (1..100)"
+  },
+  {
+   "key": "nbr_n",
+   "id": 35,
+   "type": "u8",
+   "range": [
+    0,
+    5
+   ],
+   "default": 5,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "노드가 보고하는 이웃(마지막 listen의 가장 강한 부모 후보) 개수, 0=안 보냄",
+   "desc_en": "the neighbors a node reports - the strongest parents of Smart Connection's last listen - in its info answer to a request for them (nrc_wsio_tree_info_ex(), +WSIONBR) and its application's reports (0..5, 0 none; nrc_wsio_tree_nbr_block())"
+  },
+  {
+   "key": "bcn_mcs_root",
+   "id": 36,
+   "type": "u8",
+   "range": [
+    0,
+    10
+   ],
+   "default": 0,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "root",
+   "group": "network",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "root SoftAP 비콘 MCS (1 MHz primary), 0..7 또는 10 (8·9 거부); root 시작마다 적용, 실행 중 변경은 즉시",
+   "desc_en": "the root SoftAP's beacon MCS, 0..7 or 10 (8, 9 refused), at 1 MHz on the primary: each root start (the ATCMD root, sample_wsio_tree's root) takes it, a change on a running root at once",
+   "enum": [
+    [
+     0,
+     "MCS 0"
+    ],
+    [
+     1,
+     "MCS 1"
+    ],
+    [
+     2,
+     "MCS 2"
+    ],
+    [
+     3,
+     "MCS 3"
+    ],
+    [
+     4,
+     "MCS 4"
+    ],
+    [
+     5,
+     "MCS 5"
+    ],
+    [
+     6,
+     "MCS 6"
+    ],
+    [
+     7,
+     "MCS 7"
+    ],
+    [
+     10,
+     "MCS 10"
+    ]
+   ]
+  },
+  {
+   "key": "fc_reap_root_s",
+   "id": 37,
+   "type": "u16",
+   "range": [
+    0,
+    65535
+   ],
+   "default": 65535,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "root",
+   "group": "fc",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": false,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "fast connect 복원 뒤 소식 없는 스테이션을 지우는 시간: 0 끔, 1..65534초, 65535 빌드 값(기본 240초); 바로 적용",
+   "desc_en": "the root's fast connect restore reap, s (nrc_softap_many_sta_t fc_restore_reap_s): the stations a restore brought back and not heard in this long are expired; 0 off, 1..65534; 65535 (NRC_WSIO_TREE_FC_REAP_BUILD) the build's SOFTAP_FC_RESTORE_REAP_S (240 in the 210-station base). At the root's start, a change at once (a window under way takes it). A value of its own needs that build setting (CONFIG_NRC_FC_RESTORE_REAP_S with INCLUDE_AP_MANY_STA); a build without it refuses all but 65535",
+   "special": [
+    [
+     0,
+     "off"
+    ],
+    [
+     65535,
+     "build default (240 s)"
+    ]
+   ]
+  },
+  {
+   "key": "sig_min",
+   "id": 24,
+   "type": "i8",
+   "range": [
+    -95,
+    -50
+   ],
+   "default": -70,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": "dBm",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "Smart Connection sig_min: 부모 후보의 최소 신호",
+   "desc_en": "Smart Connection's sig_min, dBm, -95..-50 (SC_TUNING_SIG_MIN_LO / _HI); the same saved value as scsigmin and CTRL SIGMIN: the last write wins, reset erases it",
+   "remote_unicast": true
+  },
+  {
+   "key": "sig_margin",
+   "id": 25,
+   "type": "u8",
+   "range": [
+    0,
+    50
+   ],
+   "default": 10,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": "dB",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "sig_margin: 부모 변경 히스테리시스",
+   "desc_en": "sig_margin, dB, 0..50; the same saved value as scsigmargin: the last write wins, reset erases it",
+   "remote_unicast": true
+  },
+  {
+   "key": "sig_dead",
+   "id": 26,
+   "type": "i8",
+   "range": [
+    -1,
+    20
+   ],
+   "default": -1,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": "dB",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "sig_min dead-band, -1=기본값",
+   "desc_en": "the sig_min dead-band, dB, 0..20 (SC_TUNING_DEADBAND_MAX); -1 the default, which erases sc_dead; the same saved value as scdead"
+  },
+  {
+   "key": "roam_conn_timeout_ms",
+   "id": 27,
+   "type": "u32",
+   "range": [
+    0,
+    2147483647
+   ],
+   "default": 0,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": "ms",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "roam 연결 타임아웃, 0=시작 파라미터 (보안 방식별)",
+   "desc_en": "the roam connect timeout; 0 the start parameter's (the samples: by security)"
+  },
+  {
+   "key": "sae_auth_timeout_s",
+   "id": 28,
+   "type": "u32",
+   "range": [
+    0,
+    3600
+   ],
+   "default": 0,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": "s",
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "STA SAE 인증 타임아웃, 0=빌드 기본 8초",
+   "desc_en": "the STA's SAE timeout; 0 the build's 8 s"
+  },
+  {
+   "key": "roam_dac_skip",
+   "id": 29,
+   "type": "bool",
+   "range": [
+    0,
+    1
+   ],
+   "default": true,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "연결 중 roam이 auth control 지연을 건너뜀 (노드는 !dac_adapt로 설정)",
+   "desc_en": "a roam while connected skips the auth control delay (the tree sets it to !dac_adapt on a node)"
+  },
+  {
+   "key": "parent_select",
+   "id": 30,
+   "type": "u8",
+   "range": [
+    0,
+    1
+   ],
+   "default": 0,
+   "live": true,
+   "applies": "live",
+   "when": "live",
+   "scope": "node",
+   "group": "sc",
+   "unit": null,
+   "source": "wsio_cfg",
+   "dialects": [
+    "cli",
+    "at"
+   ],
+   "sc": true,
+   "saved": false,
+   "remote_ro": false,
+   "desc_ko": "부모 선택 방식 (샘플은 시작 시 1)",
+   "desc_en": "0 tiers, 1 path score (the samples set 1 at start)",
+   "enum": [
+    [
+     0,
+     "tiers"
+    ],
+    [
+     1,
+     "path score"
+    ]
+   ]
+  },
+  {
+   "key": "fast_connect",
+   "type": "u8",
+   "range": [
+    0,
+    2
+   ],
+   "default": 1,
+   "live": true,
+   "scope": "root",
+   "group": "fc",
+   "unit": null,
+   "source": "at",
+   "dialects": [
+    "at"
+   ],
+   "enum": [
+    [
+     0,
+     "off (records erased)"
+    ],
+    [
+     1,
+     "on"
+    ],
+    [
+     2,
+     "erase the records"
+    ]
+   ],
+   "read": {
+    "at": {
+     "cmd": "AT+WFASTCONN?",
+     "re": "^\\+WFASTCONN:(\\d+)"
+    }
+   },
+   "write": {
+    "at": "AT+WFASTCONN={value}"
+   },
+   "saved": true,
+   "desc_ko": "fast connect: SoftAP와 스테이션을 flash에 보관해 리셋 후 재결합 없이 복원 (0 끔+기록 삭제, 1 켬, 2 기록 삭제); NVS에 저장됨. 펌웨어 기본은 꺼짐, Canopy가 관리하는 root는 이 설정을 끄지 않는 한 켜짐 (Start / Restart 때 SoftAP 전에 맞춤)",
+   "desc_en": "Fast connect: the SoftAP and its stations kept in flash, back without a join after a reset (0 off and records erased, 1 on, 2 erase the records); saved (NVS fast_connect). The firmware default is off; a Canopy-managed root has it on unless this setting is turned off (set before the SoftAP at each Start / Restart)",
+   "applies": "live"
+  },
+  {
+   "key": "period",
+   "type": "u32",
+   "range": [
+    1,
+    86400
+   ],
+   "default": 300,
+   "live": true,
+   "scope": "console",
+   "group": "canopy",
+   "unit": "s",
+   "source": "console",
+   "dialects": [],
+   "desc_ko": "Console이 쓰는 노드 보고 주기: online/stale/disconnected 판정 기준 (노드 설정이 아님)",
+   "desc_en": "The report period the console assumes for online / stale / disconnected (not a node setting)",
+   "applies": "live"
+  }
+ ],
+ "status_ids": [
+  {
+   "id": 128,
+   "name": "bmt",
+   "unit": "beacons",
+   "desc_en": "uplink beacon-loss detection, beacons, as this start set it (0: off)",
+   "desc_ko": "업링크 비콘 손실 감지(비콘 개수, 이번 시작 기준; 0=꺼짐)"
+  },
+  {
+   "id": 129,
+   "name": "parent_bi",
+   "unit": "TU",
+   "desc_en": "the parent's beacon interval (not connected: none)",
+   "desc_ko": "부모의 비콘 간격 (연결 안 됨: 없음)"
+  },
+  {
+   "id": 130,
+   "name": "relay_bi",
+   "unit": "TU",
+   "desc_en": "own relay SoftAP's beacon interval (a leaf: none)",
+   "desc_ko": "자기 relay SoftAP의 비콘 간격 (leaf: 없음)"
+  },
+  {
+   "id": 131,
+   "name": "bcn_max_ms",
+   "unit": "ms",
+   "desc_en": "the longest beacon gap the node sizes its waits from",
+   "desc_ko": "노드가 대기 시간을 정하는 가장 긴 비콘 간격"
+  },
+  {
+   "id": 132,
+   "name": "bi_ofs_max",
+   "unit": "TU",
+   "desc_en": "the relay beacon offset span",
+   "desc_ko": "relay 비콘 오프셋 범위"
+  },
+  {
+   "id": 133,
+   "name": "fast_connect",
+   "unit": null,
+   "desc_en": "fast connect on the joins (0 / 1)",
+   "desc_ko": "연결 시 fast connect (0/1)"
+  },
+  {
+   "id": 134,
+   "name": "bss_max_idle",
+   "unit": "s",
+   "desc_en": "own relay SoftAP's BSS max idle as this start set it (a leaf: none)",
+   "desc_ko": "자기 relay SoftAP의 BSS max idle, 이번 시작 기준 (leaf: 없음)"
+  },
+  {
+   "id": 135,
+   "name": "parent_idle",
+   "unit": "1000 TU",
+   "desc_en": "the BSS max idle the parent gave (none heard, not connected: none)",
+   "desc_ko": "부모가 준 BSS max idle (1000 TU 단위; 받지 못함·연결 안 됨: 없음)"
+  },
+  {
+   "id": 136,
+   "name": "parent_bcn_ms",
+   "unit": "ms",
+   "desc_en": "since the parent's last beacon with the tree's IE (none since this association: none)",
+   "desc_ko": "부모 비콘(트리 IE)을 마지막으로 들은 뒤 경과 시간 (이번 연결 뒤 없음: 없음)"
+  },
+  {
+   "id": 137,
+   "name": "nv_fast_connect",
+   "unit": null,
+   "desc_en": "fast connect saved for the next boot (-1: none saved, the build's); st.fast_connect is this boot's",
+   "desc_ko": "다음 부팅의 fast connect 저장값 (-1: 저장 없음, 빌드 값); 이번 부팅 값은 st.fast_connect",
+   "nv": true,
+   "range": [
+    0,
+    1
+   ],
+   "remote_unicast": true
+  },
+  {
+   "id": 138,
+   "name": "nv_max_num_sta",
+   "unit": null,
+   "desc_en": "the relay SoftAP's children at most, saved for the next boot (-1: none saved, the build's); read only remotely",
+   "desc_ko": "relay SoftAP 최대 자식 수, 다음 부팅의 저장값 (-1: 저장 없음, 빌드 값); 원격으로는 읽기만",
+   "nv": true,
+   "range": [
+    1,
+    255
+   ],
+   "remote_ro": true
+  }
+ ]
+}

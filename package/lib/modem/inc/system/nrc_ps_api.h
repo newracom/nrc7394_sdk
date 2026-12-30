@@ -50,7 +50,8 @@ struct seqnum_info {
 struct ret_stainfo {
 	uint8_t 	vif_id:2;
 	uint8_t 	bss_max_idle_opt:1;
-	uint8_t 	reserved:5;
+	uint8_t 	fc_gen:3;	/* fast connect STA record generation (FC_STA_RECORD_GEN) */
+	uint8_t 	reserved:2;
 	uint8_t 	mac_addr[6];
 	uint8_t 	country[2];
 	uint16_t	aid;
@@ -89,9 +90,13 @@ struct ret_apinfo {
 	uint8_t		sae_pwe:2;
 	uint8_t		vif_id:2;
 	uint8_t		ie_rsnx_h2e:1;				//Having h2e field set in the RSNX IE
-	uint8_t		reserved:1;
+	uint8_t		pmf:1;					//PMF negotiated (driver intf->sta.mfp), for a restore
 #if defined(INCLUDE_BOOT_NONCE_IE)
 	uint32_t	boot_nonce;
+#endif
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+	uint8_t		tpc_support:1;
+	uint8_t		reserved2:7 ;
 #endif
 } __attribute__ ((packed));
 #define RET_APINFO_SIZE sizeof(struct ret_apinfo)
@@ -142,7 +147,7 @@ struct ret_usrinfo {
 	uint8_t	gi:2;			//guard interval (0:long, 1:short, 2:capa(auto))
 	uint8_t	ucode_wake_src:4;	//ucode wake interval source (0:DTIM/1:TBTT/2:LI/3:USR)
 	uint8_t	ucode_wake_by_group:1;	//ucode wake by DTIM BC/MC (0:disable, 1:enable)
-	uint8_t	reserved:1;
+	uint8_t	ps_poll:1;		//STA: PS-Poll in TWT SP (1:on)
 } __attribute__ ((packed));
 #define RET_USRINFO_SIZE sizeof(struct ret_usrinfo)
 
@@ -303,7 +308,7 @@ struct ret_ucodeinfo {
 } __attribute__ ((packed));
 #define RET_UCODE_INFO_SIZE sizeof(struct ret_ucodeinfo)
 
-// 7B
+// 10B
 struct ret_drvinfo {
 	uint16_t fw_boot_mode:2;		//FW boot mode (1B) : 0(XIP), 1 or 2(ROM, it must be distinguished in the code based on the core type)
 	uint16_t do_reset:1;			//FW reboot mode in uCode (1B) : 0(reboot with jump), 1(reboot with reset)
@@ -318,6 +323,8 @@ struct ret_drvinfo {
 	uint32_t vendor_oui;
 	int8_t loc_1m_prim_ch;
 	int8_t bw_4m_2m_prim_loc;		// 4M op as 2M prim, no 1M (-1:off)
+	uint8_t twt_no_vendor_ie:1;		// TWT without NRC vendor IE (cert)
+	uint8_t twt_suggest:1;			// TWT setup cmd Suggest
 } __attribute__ ((packed));
 #define RET_DRV_INFO_SIZE sizeof(struct ret_drvinfo)
 
@@ -346,6 +353,7 @@ struct ret_rcinfo {
 //#if defined(RC_USE_CAP_BASE_RETRY0_RANGE_N)
 		uint8_t probe_range_n:3; /*random probe range 0 ~ 7*/
 //#endif
+		uint8_t profile:2;		/* rc profile 0:default 1:stable */
 } __attribute__ ((packed));
 #define RET_RC_INFO_SIZE sizeof(struct ret_rcinfo)
 
@@ -510,6 +518,10 @@ struct ret_twtinfo {
 #define RET_TWT_INFO_SIZE sizeof(struct ret_twtinfo)
 #endif
 
+#if defined(INCLUDE_RAW_SUPPORT)
+#include "lmac_raw_common.h"
+#endif
+
 #if defined(INCLUDE_AUTH_CONTROL)
 //17 Byte
 struct ret_authctrlinfo {
@@ -554,6 +566,36 @@ struct ret_dppinfo {
 } __attribute__ ((packed));
 #define RET_DPP_INFO_SIZE sizeof(struct ret_dppinfo)
 
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+//1 Byte
+struct ret_tpcinfo {
+	uint8_t	tpc_ready:1;	//get ready msg from host driver
+	uint8_t	tpc:1;		//0(disable) 1(enable)
+	uint8_t	tpc_all:1;
+	uint8_t	tpc_debug:3;	//tpc debug level
+	uint8_t	tpc_no_measure_temp:1;	//skip measuring temp. while changing tx power
+	uint8_t	tpc_reserved:1;
+} __attribute__ ((packed));
+#define RET_TPC_INFO_SIZE sizeof(struct ret_tpcinfo)
+#endif
+
+#define RET_CHMGR_MAGIC		0xC5
+#define RET_CHMGR_MAX_CAND	26	/* keep equal to CHMGR_MAX_CAND */
+struct ret_chmgrinfo {
+	uint8_t  magic;			/* RET_CHMGR_MAGIC = armed config valid */
+	uint8_t  mode;			/* enum chmgr_mode */
+	uint8_t  profile;
+	uint8_t  n_cand;
+	uint8_t  cur_idx;		/* live channel; 0xFF = not running */
+	uint16_t pick_s1g;
+	uint16_t pick_cca;
+	uint16_t pick_nons1g;
+	uint16_t cand_s1g[RET_CHMGR_MAX_CAND];
+	uint16_t cand_cca[RET_CHMGR_MAX_CAND];
+	uint16_t cand_nons1g[RET_CHMGR_MAX_CAND];
+	uint8_t  cand_bw[RET_CHMGR_MAX_CAND];
+} __attribute__ ((packed));
+
 struct retention_info {
 #if defined(NRC7394)
 #if !(defined(BOOT_LOADER) || (MASKROM) || (INCLUDE_RF_NRC7292RFE) || (LMAC_TEST))
@@ -574,7 +616,7 @@ struct retention_info {
 	struct ret_lbtinfo		lbt_info;		//lbt info (10B)
 	struct ret_rfinfo		rf_info;		//rf info (375B)
 	struct ret_ucodeinfo	ucode_info;		//ucode info (58B)
-	struct ret_drvinfo		drv_info;		//driver info (3B)
+	struct ret_drvinfo		drv_info;		//driver info (10B)
 	struct ret_dutyinfo		duty_info;		//duty cycle info (12B)
 	struct ret_rcinfo		rc_info;		//rc info (5B)
 #if defined (INCLUDE_WOWLAN_PATTERN)
@@ -601,6 +643,9 @@ struct retention_info {
 #endif
 #if defined(INCLUDE_AUTH_CONTROL)
 	struct ret_authctrlinfo auth_ctrl_info;
+#endif
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+	struct ret_tpcinfo tpc_info;
 #endif
 	/* GPIO setting while in deep sleep */
 	uint32_t sleep_gpio_dir_mask;
@@ -643,21 +688,87 @@ struct retention_info {
 	uint8_t				recovered:1;		//recovery status (true:recovered, false:not recovered)
 	uint8_t				sleep_alone:1;		//sleep without connection (true:alone false:with AP)
 	uint8_t				sub_xtal_bypass:1; //sub crystal bypass (true:bypass on false:bypass off)
-	uint8_t				reserved_0:5; //reserved
+	uint8_t				fix_scrambler:1;		//scrambler_fix (for M2B)
+	uint8_t				mcs10_permit:1;		//mgmt mcs10 permit (1:on 0:off)
+	uint8_t				fc_boot:1;		//this boot restored a fast connect record (WDT boot-loop breaker)
+	uint8_t				reserved_0:2;		//reserved
 	uint8_t				rc_mode:2;		// rate control(1B) for STA
 	uint8_t				rc_default_mcs:4;
 	struct ret_framemcs	mcs_per_frame;
 
 	uint8_t				sta_type[2];		//sta type(2B)
 #if defined(INCLUDE_FAST_CONNECT)
+#if !defined(INCLUDE_FC_AP_HEAP_RECORD)
 	ap_recovery_t		ap_recovery;
+#endif
+	/* INCLUDE_FC_AP_HEAP_RECORD: the SoftAP record is on the heap (system_modem_api_get_fc_ap_buffer):
+	 * a 200-station record does not fit RETENTION_INFO, and a root or relay
+	 * never deep-sleeps. The STA record window ends here either way. */
 	ip_recovery_t		ip_recovery;
+	/* Outside the STA record window: kept over deep sleep, never restored.
+	 * fc_pn_sum: the sum of the STA key TSCs the STA record last captured
+	 * (the TX PN checkpoint, system_recovery.h FC_PN_MARGIN); fc_sta_owed:
+	 * a STA record write not made yet, made at the next deep-sleep request
+	 * at the latest (system_modem_api_fc_sleep_flush()); fc_rec_dns: the
+	 * DNS servers the STA record last captured; fc_wr_fails: STA record
+	 * writes failed in a row, fc_hold_sum / fc_hold_wakes: the TSC sum (low
+	 * 32 bits) and the wakes since the last try once they back off
+	 * (system_modem_api.c FC_STA_WRITE_RETRY). */
+	uint64_t		fc_pn_sum;
+	uint8_t			fc_sta_owed;
+	uint32_t		fc_rec_dns[2];
+	uint8_t			fc_wr_fails;
+	uint16_t		fc_hold_wakes;
+	uint32_t		fc_hold_sum;
 #endif
-#if defined(CONFIG_DPP)
+#if defined(INCLUDE_RAW_SUPPORT)
+	struct ret_rawinfo	raw_info;
+#endif
 	struct ret_dppinfo	dpp_info;			//dpp info
+	struct ret_chmgrinfo	chmgr_info;		//channel manager info (192B)
+	uint8_t			drbg_seed[32];		/* next wake's DRBG seed */
+	uint32_t		drbg_seed_tag;		/* seed hash ^ magic: seed valid */
+#if defined(INCLUDE_TWT_SUPPORT)
+	uint64_t		twt_usr_timeout;	/* TWT TIM user timer (RTC ms), 0: none */
 #endif
+	uint8_t			auto_agg_tx[4];		/* STA auto A-MPDU TX per AC (on:1, max:5) */
 } __attribute__ ((packed));
+#define RET_DRBG_SEED_MAGIC			0x44524247	/* "DRBG" */
 #define RET_TOTAL_SIZE 				sizeof(struct retention_info)
+
+/*
+ * The first boot after a broadcast FOTA (fota_done set: event_fw()'s "FOTA
+ * case") keeps the retention, which the old image cleared with its own
+ * layout before it rebooted (util_fota_reboot_firmware()). With fast
+ * connect the layout grew after sta_type: from ap_recovery (ip_recovery
+ * with the SoftAP record on the heap) to the end, an image of another
+ * layout left bytes the old image never cleared (a v1.3 -> fast connect
+ * FOTA: raw_info.ap.enable, ip_recovery's valid flag, the record writer's
+ * back-off counts, dpp_info, chmgr_info), read as this layout's. That tail
+ * is zeroed (its cold-boot state: nrc_ps_init_retention_info() sets no
+ * member of it); the connection information before it is kept.
+ *
+ * No layout detection: after a FOTA between images of the same layout the
+ * old image cleared the tail already, so the clear changes nothing.
+ * fota_done stays set until a power-on (or a fast connect restore), so a
+ * later software reset takes this branch again; the clear repeats then
+ * and loses nothing: the same reset without fota_done clears the whole
+ * retention ("Not FOTA case"), and the fast connect records are read from
+ * flash after it (nrc_ps_init()). WDT and deep-sleep wakes do not come
+ * here. A layout change before ap_recovery is not covered (a layout stamp
+ * would be the durable form).
+ */
+#if defined(INCLUDE_FAST_CONNECT)
+#if defined(INCLUDE_FC_AP_HEAP_RECORD)
+#define RET_FC_TAIL_OFFSET	__builtin_offsetof(struct retention_info, ip_recovery)
+#else
+#define RET_FC_TAIL_OFFSET	__builtin_offsetof(struct retention_info, ap_recovery)
+#endif
+#define RET_FOTA_KEEP(r)	do { (r)->recovered = false; \
+	memset((uint8_t *)(r) + RET_FC_TAIL_OFFSET, 0, RET_TOTAL_SIZE - RET_FC_TAIL_OFFSET); } while (0)
+#else
+#define RET_FOTA_KEEP(r)	((r)->recovered = false)
+#endif
 
 typedef void (*nrc_ps_cb_t)(enum ps_event event,enum sys_operation operation);
 struct nrc_ps_ops {
@@ -812,6 +923,19 @@ uint64_t nrc_ps_get_next_sleep_time();
  *         false otherwise.
  ***********************************************/
 bool nrc_ps_callback_run(uint32_t index);
+
+/**********************************************
+ * @fn  bool nrc_ps_schedule_is_valid()
+ *
+ * @brief Check whether schedule_info in retention memory was written by
+ *        this FW. Retention layout differs between FW versions, so bytes
+ *        left by another version must not be run as a schedule.
+ *
+ * @param None
+ *
+ * @return true if the magic matches, false otherwise.
+ ***********************************************/
+bool nrc_ps_schedule_is_valid();
 #endif /* INCLUDE_PS_SCHEDULE */
 
 #endif /* !defined(UCODE) */

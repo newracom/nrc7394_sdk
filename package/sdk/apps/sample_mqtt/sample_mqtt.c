@@ -89,10 +89,10 @@ const char ca_cert[] =
 
 const char client_cert[] =
 "-----BEGIN CERTIFICATE-----\n"
-"MIIIDzCCBfegAwIBAgIUJyoNipX8W6ybhv8TZ89ilexFiz8wDQYJKoZIhvcNAQEN\n"
+"MIIGxDCCBKygAwIBAgIUJyoNipX8W6ybhv8TZ89ilexFi0IwDQYJKoZIhvcNAQEN\n"
 "BQAwajEXMBUGA1UEAwwOQW4gTVFUVCBicm9rZXIxFjAUBgNVBAoMDU93blRyYWNr\n"
 "cy5vcmcxFDASBgNVBAsMC2dlbmVyYXRlLUNBMSEwHwYJKoZIhvcNAQkBFhJub2Jv\n"
-"ZHlAZXhhbXBsZS5uZXQwHhcNMjIxMjIwMTk0OTUyWhcNMjUwMzI0MTk0OTUyWjBn\n"
+"ZHlAZXhhbXBsZS5uZXQwHhcNMjYxMjAyMjM1MzQzWhcNMzIxMjE2MjM1MzQzWjBn\n"
 "MRQwEgYDVQQDDAtzYW1wbGVfbXF0dDEWMBQGA1UECgwNT3duVHJhY2tzLm9yZzEU\n"
 "MBIGA1UECwwLZ2VuZXJhdGUtQ0ExITAfBgkqhkiG9w0BCQEWEm5vYm9keUBleGFt\n"
 "cGxlLm5ldDCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAKsTEfAU7OF5\n"
@@ -106,33 +106,26 @@ const char client_cert[] =
 "1RnTshFFxXzW8iNpOix8fIUkvqLRLxy79Kk5Qtw5tNqV3u/KgcDhBN6aWC/lkdA8\n"
 "8UDSAlNl/IE51/E+91XU7NZmdfo8bIVpwNqLA/0hDw+v9NXWOMlcHWOQHT/8ja+a\n"
 "scb1IXy05J2woTrR/SRGQD6o26v3U9Lz3WMlcaU+8WiGESjI4mABTG4Z8P/PMT8l\n"
-"q2fXpWoV5Js7vGMlzuCogwATm7QpA5i9AgMBAAGjggKuMIICqjAMBgNVHRMBAf8E\n"
-"AjAAMBEGCWCGSAGG+EIBAQQEAwIGQDALBgNVHQ8EBAMCBeAwEwYDVR0lBAwwCgYI\n"
-"KwYBBQUHAwEwIQYJYIZIAYb4QgENBBQWEkJyb2tlciBDZXJ0aWZpY2F0ZTAdBgNV\n"
+"q2fXpWoV5Js7vGMlzuCogwATm7QpA5i9AgMBAAGjggFjMIIBXzAMBgNVHRMBAf8E\n"
+"AjAAMB0GA1UdEQQWMBSBEm5vYm9keUBleGFtcGxlLm5ldDARBglghkgBhvhCAQEE\n"
+"BAMCBaAwHQYDVR0lBBYwFAYIKwYBBQUHAwIGCCsGAQUFBwMEMAsGA1UdDwQEAwID\n"
+"qDAoBglghkgBhvhCAQ0EGxYZQ2xpZW50IEJyb2tlciBDZXJ0aWZpY2F0ZTAdBgNV\n"
 "HQ4EFgQUeORJy34xVKv1GbcNMyPzh6bUXj4wgacGA1UdIwSBnzCBnIAUa459h/FA\n"
 "r26TE+ATCjW+tz4/zCOhbqRsMGoxFzAVBgNVBAMMDkFuIE1RVFQgYnJva2VyMRYw\n"
 "FAYDVQQKDA1Pd25UcmFja3Mub3JnMRQwEgYDVQQLDAtnZW5lcmF0ZS1DQTEhMB8G\n"
 "CSqGSIb3DQEJARYSbm9ib2R5QGV4YW1wbGUubmV0ghRYSQQ2ByA0EeL8B1M/H4gb\n"
-"x0FtmjCB7wYDVR0RBIHnMIHkhwQKxgHWhxD9tgWcXFYAAFQUwD/rTTGdhxD9tgWc\n"
-"XFYAAMt35oW+kTDghxD9tgWcXFYAAKLvGmsYtashhxD+gAAAAAAAAAhwsh1rUhDo\n"
-"hxD9tgWcXFYAAEDp2RByc10ThxD9tgWcXFYAADVDzskwAgWRhxD9tgWcXFYAAAAA\n"
-"AAAAAAxFhxD9tgWcXFYAADLJkFTTtMS5hwTAqMj+hxD+gAAAAAAAAOTWMoz/tAIK\n"
-"hwTAqHoBhwR/AAABhxAAAAAAAAAAAAAAAAAAAAABggtzYW1wbGVfbXF0dIIJbG9j\n"
-"YWxob3N0MIGGBgNVHSAEfzB9MHsGAysFCDB0MBwGCCsGAQUFBwIBFhBodHRwOi8v\n"
-"bG9jYWxob3N0MFQGCCsGAQUFBwICMEgwEBYJT3duVHJhY2tzMAMCAQEaNFRoaXMg\n"
-"Q0EgaXMgZm9yIGEgbG9jYWwgTVFUVCBicm9rZXIgaW5zdGFsbGF0aW9uIG9ubHkw\n"
-"DQYJKoZIhvcNAQENBQADggIBAEyhEWnLnDXhYtzHrTkdOyqqb5y6BM7c6PjtTP9b\n"
-"SaYjbPwNAhFeyyZT4gqFt4DoY+KK+JtZK7zg7cgv9KdaCH6fyYXcOaVWetL2sN4W\n"
-"G/wXXs2+rKEb09+8XQBR2uZQ3sRKSztaspEXNEi3mCg+u1ZyS711WBX9kj0RAG0X\n"
-"o/jZWRMXixZrq3mOey9j+VvGEGDg2YELMmoY2ZgBjbJFPkgTD2UT1OdzA//pMN6i\n"
-"I1Q2Kq7k4wDXya5881+z+LwVD5WOFZj1iTTxuLLHTfu0UDVBYh4EcWaySZBd4Vg2\n"
-"PzEmJVPxyT6MMBO2+4IElp1uu1Ibn0otUZ2NYIggkfsUxM2b8UnWYQb3VUhnK22X\n"
-"tp3qJLUdZqlZgVD/4zmtJX8AE2/cUIFtL09wwVbHgJ7othdvdMk3ZJTzSw7+ZMce\n"
-"YVNjp0IEogYQMBQsboK4Uh8ek0su3KRide8dAbFz3PhKFOFswclP0mduLOsf0HNe\n"
-"1XjtaOXz4DVfubtPsluJHIn3BIYBX6N1f72M/Ntd8ic/chO7UipX/kKiCPzZdFwF\n"
-"1tIQU+c2Jac4fXiRHVsRDREhvX1uk90oDrYekK2ctmpJiatOP6Xvenkg+v2vG0wG\n"
-"uI857JJ+0NgeBWgWxSw2oz7VnZ9JwvWugdKeUcXa4TtrRUFvAJbXcnhRq6sJfjB1\n"
-"psaA\n"
+"x0FtmjANBgkqhkiG9w0BAQ0FAAOCAgEAczHWeV/KzvUUKQwlXba3gawd/yJj9sY8\n"
+"mXt9/kA+lS02MQDhOBx06O6pwl6tNHnt6t3PHU5GkpgnDs0PmAT1wvL+YQ25LUKG\n"
+"hG6zdUpmJETfg973eUAYQ8vJJZ5Rzlj6aDGuA7o4Zk9hrKMhatFdmxmriAERvDzz\n"
+"wTPBvyGLJJhdhpoW5R+jLZGu2Te82NrpPijWK+A7IBo3XM6XP8yV89/pIMSN2gK8\n"
+"VYWlL/5sYPEUR67dmrY+xAdOy9UcgXgVea9u47DluzKmmE8d+i/v3m7Z2uMkhiQv\n"
+"Fps1r8m9sGoL7CunSno787oq3qd+RfiVec+CMFmT3I7uU5QLTKaJov9CoIYO/U3C\n"
+"TyrFOWMwR6ALTIAM/0yhSizDDeZUL7U2m5inTELU8PKChXXucoJ/8aTJYPz7dUSt\n"
+"xoqBGpyEKZbYiHceTBWHqi6NXNYRl1Ksql4eV7ds2VlDEpkGwMBBKFXOQb4mKG6B\n"
+"YKb18H3caEB5Wvl8cRUM4+8RIjZF79rwFd5dHxeTtZahWo+r9aCQLeaSnd0Xm0+4\n"
+"VxapTBVUVIl5l/YMwsFrQfBVt7JdRYattN5Jew+AdJc3vtVKHZBRcIUF8gV4cdzg\n"
+"PwayiO2+re4muIcZHKAV/NrPuhmcXRWsI7qVpuDhC13Jv1GwwShYEXwnkFKDwHaK\n"
+"nMaHlyTfgpk=\n"
 "-----END CERTIFICATE-----\n";
 
 const char client_pk[] =
@@ -283,8 +276,8 @@ nrc_err_t run_sample_mqtt(WIFI_CONFIG *param)
 		nrc_usr_print("[%s] Sending data to server...\n", __func__);
 		AP_INFO ap_info;
 		if (nrc_wifi_get_ap_info(0, &ap_info) == WIFI_SUCCESS) {
-			nrc_usr_print("[%s] AP ("MACSTR" %s (len:%d) %c%c bw:%d ch:%d freq:%d security:%d)\n",
-				__func__, MAC2STR(ap_info.bssid), ap_info.ssid, ap_info.ssid_len,
+			nrc_usr_print("[%s] AP ("MACSTR" %.*s (len:%d) %c%c bw:%d ch:%d freq:%d security:%d)\n",
+				__func__, MAC2STR(ap_info.bssid), (int)ap_info.ssid_len, ap_info.ssid, ap_info.ssid_len,
 				ap_info.cc[0],ap_info.cc[1], ap_info.bw, ap_info.ch, ap_info.freq,
 				ap_info.security);
 			if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READWRITE, &nvs_handle) == NVS_OK) {

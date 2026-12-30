@@ -16,6 +16,10 @@ nvs_err_t lookup_nvs_partition(const char* label, NVSPartition **p)
 
 	if (strcmp (label, "USER_CONFIG_1") == 0) {
 		address = SF_USER_CONFIG_1;
+		if (address < SF_FW) {
+			NVS_LOGD(TAG, "[%s] bad address 0x%x", __func__, address);
+			return NVS_ERR_NVS_PART_NOT_FOUND;
+		}
 	} else {
 		NVS_LOGD(TAG, "[%s] NVS_ERR_NVS_PART_NOT_FOUND...", __func__);
 		return NVS_ERR_NVS_PART_NOT_FOUND;

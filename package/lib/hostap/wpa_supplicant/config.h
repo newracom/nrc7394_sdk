@@ -24,6 +24,12 @@
  * but use 1000 ms in practice to avoid issues on low power CPUs.
  */
 #define DEFAULT_DOT11_RSNA_SAE_RETRANS_PERIOD 1000
+#ifdef CONFIG_DRIVER_FREERTOS
+/* Derive only group 19 by default; other groups remain runtime-selectable. */
+#define DEFAULT_SAE_GROUPS { 19, 0 }
+#else
+#define DEFAULT_SAE_GROUPS { 19, 20, 21, 0 }
+#endif
 #define DEFAULT_FAST_REAUTH 1
 #define DEFAULT_P2P_GO_INTENT 7
 #define DEFAULT_P2P_INTRA_BSS 1

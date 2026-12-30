@@ -88,6 +88,7 @@ typedef struct  {
 	const char *eap_client_cert;
 	const char *eap_private_key;
 	uint8_t sae_pwe;
+	char sae_groups[16];
 	uint8_t dpp_configurator;
 	uint8_t bgscan_enable;
 	uint16_t bgscan_short;
@@ -103,8 +104,13 @@ typedef struct  {
 	char broker_addr[MAX_STATIC_IP_LENGTH+1];
 	uint16_t broker_port;
 	uint8_t ap_optimal_channel_enable;
+	uint8_t ap_chmgr;  /* CHMGR: FW channel manager = DCS (SAM) */
+	uint8_t cm_profile;                        /* chmgr profile 0/1/2 */
+	uint16_t cm_dwell;                         /* chmgr boot-sweep dwell (ms) */
+	uint8_t cm_prefer_bw;                      /* chmgr preferred bw 0/1/2/4 */
 	int8_t loc_1m_prim_ch;
 	int8_t bw_4m_2m_prim_loc;
+	uint8_t tpc;
 }WIFI_CONFIG;
 #define WIFI_CONFIG_SIZE	sizeof (WIFI_CONFIG)
 
@@ -151,6 +157,11 @@ bool nrc_set_default_scan_channel(WIFI_CONFIG *wifi_config);
  *
  * @brief set wifi configration data
  *
+ * On a cold boot the configuration is also kept in the last
+ * sizeof(WIFI_CONFIG) + 12 bytes of the retention user-data area, and a
+ * wake-up from deep sleep reads it back from there. Application data saved
+ * with nrc_ps_save_user_data() must stay in front of it.
+ *
  * @param wifi configuration ptr
  * @return nrc_err_t
  **********************************************************************/
@@ -179,6 +190,33 @@ nrc_err_t nrc_erase_all_wifi_nvs(void);
  * @return nrc_err_t
  **********************************************************************/
  nrc_err_t nrc_erase_eap_certificate_nvs(void);
+
+
+/*********************************************************************
+ * @fn nrc_get_nvs_fast_connect
+ *
+ * @brief Read the "fast_connect" NVS key
+ *
+ * @param void
+ *
+ * @return 0 or 1, NRC_FAIL if the key is absent or NVS unavailable
+ **********************************************************************/
+int nrc_get_nvs_fast_connect(void);
+
+
+/*********************************************************************
+ * @fn nrc_wifi_get_net_config
+ *
+ * @brief The SSID, security mode and password nrc_wifi_set_config() loads
+ *        (build defaults, then NVS), without the rest of the configuration.
+ *
+ * @param ssid: MAX_SSID_LENGTH + 1 bytes, zeroed
+ * @param security: tWIFI_SECURITY
+ * @param password: MAX_PW_LENGTH + 1 bytes, zeroed
+ *
+ * @return true
+ **********************************************************************/
+bool nrc_wifi_get_net_config(uint8_t *ssid, uint8_t *security, char *password);
 
 
 /*********************************************************************

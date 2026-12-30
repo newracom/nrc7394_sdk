@@ -99,6 +99,9 @@ err_t etharp_remove_static_entry(const ip4_addr_t *ipaddr);
 #if !defined(NRC7292)
 void etharp_store_to_ret_ipinfo(void);
 void etharp_restore_from_ret_ipinfo(void);
+int etharp_pending_queued(void);
+void etharp_pending_drop(void);
+u32_t etharp_pending_max_s(void);
 #endif /* !defined(NRC7292) */
 
 void etharp_input(struct pbuf *p, struct netif *netif);

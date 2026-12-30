@@ -94,30 +94,15 @@ nvs_err_t NVSHandleSimple::commit()
 {
     if (!valid) return NVS_ERR_NVS_INVALID_HANDLE;
 
-    nvs_err_t err = NVS_OK;
-    uint8_t *buffer = nullptr;
-    const Partition *partition = mStoragePtr->getPart();
-    uint32_t address = mStoragePtr->getPartAddress();
-    size_t size = mStoragePtr->getPartSize();
-    NVS_LOGD(TAG, "[%s] Address: 0x%x, size: %d\n", __func__, address, size);
-
-    buffer = new (std::nothrow) uint8_t[size];
-    if (nrc_sf_read(address, buffer, size) == size) {
-        if (nrc_sf_erase(address, size)) {
-            if (nrc_sf_write(address, buffer, size) == size) {
-				err = NVS_OK;
-			} else {
-				err = NVS_FAIL;
-			}
-        } else {
-            err = NVS_FAIL;
-        }
-    } else {
-        err = NVS_FAIL;
-    }
-
-	delete [] buffer;
-    return err;
+    /*
+     * Nothing to flush: every set / erase is already on the flash when it
+     * returns (in ESP-IDF, where this library comes from, commit is a no-op
+     * too). The former body read the whole partition, erased all of its
+     * sectors and wrote it back on every commit: a reset or power cut in
+     * that window lost some or all keys, every commit wore all sectors, and
+     * its 16 KB heap buffer was not checked.
+     */
+    return NVS_OK;
 }
 
 nvs_err_t NVSHandleSimple::get_used_entry_count(size_t& used_entries)

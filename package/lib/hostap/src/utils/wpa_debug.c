@@ -39,6 +39,23 @@ int wpa_debug_syslog = 0;
 static FILE *out_file = NULL;
 #endif /* CONFIG_NO_STDOUT_DEBUG */
 
+/* Console level as SDK_LOG_* (0 none, 1 error .. 4 debug) <-> wpa_debug_level */
+void wpa_debug_set_console_level(int level)
+{
+	wpa_debug_level = (level <= 0) ? MSG_ERROR + 1 :
+			  (level == 1) ? MSG_ERROR :
+			  (level == 2) ? MSG_WARNING :
+			  (level == 3) ? MSG_INFO : MSG_DEBUG;
+}
+
+int wpa_debug_get_console_level(void)
+{
+	return (wpa_debug_level > MSG_ERROR) ? 0 :
+	       (wpa_debug_level == MSG_ERROR) ? 1 :
+	       (wpa_debug_level == MSG_WARNING) ? 2 :
+	       (wpa_debug_level == MSG_INFO) ? 3 : 4;
+}
+
 //#define CONFIG_WPA_HEX_DUMP 1
 
 #ifdef CONFIG_ANDROID_LOG
@@ -224,7 +241,7 @@ void wpa_printf(int level, const char *fmt, ...)
 	system_vprintf(fmt, ap);
 	system_printf("\n");
 	va_end(ap);
-#else	
+#else
 #ifdef CONFIG_ANDROID_LOG
 		va_start(ap, fmt);
 		__android_log_vprint(wpa_to_android_level(level),

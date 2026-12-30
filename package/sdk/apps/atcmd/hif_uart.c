@@ -26,6 +26,7 @@
 
 #include "hif.h"
 #include "hal_uart.h"
+#include "nrc_config.h"
 
 /*********************************************************************************************/
 
@@ -690,18 +691,15 @@ static int _hif_uart_write (char *buf, int len)
 	}
 	else
 	{
-		if (_hif_uart_tx_empty())
+		for (tx_cnt = 0 ; tx_cnt < len ; tx_cnt++)
 		{
-			for (tx_cnt = 0 ; tx_cnt < 16 && tx_cnt < len ; tx_cnt++)
+			if (_hif_uart_tx_full())
 			{
-				if (_hif_uart_tx_full())
-				{
-/*					_hif_debug("uart_tx_full, cnt=%d", tx_cnt); */
-					break;
-				}
-
-				_hif_uart_tx_data(buf[tx_cnt]);
+/*				_hif_debug("uart_tx_full, cnt=%d", tx_cnt); */
+				break;
 			}
+
+			_hif_uart_tx_data(buf[tx_cnt]);
 		}
 	}
 
@@ -788,12 +786,12 @@ static void _hif_uart_isr (int vector)
 
 /*********************************************************************************************/
 
-#define _hif_uart_pin_info(fmt, ...)		/* _hif_info(fmt, ##__VA_ARGS__) */
+#define _hif_uart_pin_info(fmt, ...)	/* _hif_info("[%s] " fmt, __func__, ##__VA_ARGS__) */
 
 typedef struct
 {
-	int8_t tx;
-	int8_t rx;
+	int8_t txd;
+	int8_t rxd;
 	int8_t rts;
 	int8_t cts;
 } _hif_uart_pin_t;
@@ -817,18 +815,28 @@ static const _hif_uart_pin_t g_hif_uart_pin[_HIF_UART_CHANNEL_MAX] =
 static int _hif_uart_pin_enable(int channel, enum uart_hardware_flow_control hfc)
 {
 	const _hif_uart_pin_t *uart_pin = &g_hif_uart_pin[channel];
-	gpio_io_t gpio;
-	uio_sel_t uio;
-	gpio_io_t pd_pullup = {0};
-	int8_t tx = uart_pin->tx;
-	int8_t rx = uart_pin->rx;
+	int8_t txd = uart_pin->txd;
+	int8_t rxd = uart_pin->rxd;
 	int8_t rts = uart_pin->rts;
 	int8_t cts = uart_pin->cts;
-	int uio_sel_uart = UIO_SEL_UART0 + channel;
+	gpio_io_t alt = { .word = 0 };
+	uio_sel_t uio = { .word = 0 };
 
 	/* Validate TX/RX pins */
-	if (tx == -1 || rx == -1) {
-		_hif_info("Invalid UART pins: TX:%d RX:%d", tx, rx);
+	if (!(txd >= 0 && txd < GPIO_MAX) || !(rxd >= 0 && rxd < GPIO_MAX))
+	{
+		_hif_error("UART%d: invalid, TXD=%d, RXD=%d", channel, txd, rxd);
+		return -1;
+	}
+
+	if (!(rts >= -1 && rts < GPIO_MAX) || !(cts >= -1 && cts < GPIO_MAX))
+	{
+		_hif_error("UART%d: invalid, RTS=%d, CTS=%d", channel, rts, cts);
+		return -1;
+	}
+	else if (hfc && (rts == -1 || cts == -1))
+	{
+		_hif_error("UART%d: Not supported, RTS=%d, CTS=%d", channel, rts, cts); 
 		return -1;
 	}
 
@@ -836,7 +844,7 @@ static int _hif_uart_pin_enable(int channel, enum uart_hardware_flow_control hfc
 	/*
 	 * NOTE: Only 56 pin package is supported.
 	 */
-	_hif_uart_pin_info("PKG_OPT: 0x%08X\n", RegSCFG_PKG_OPT);
+	_hif_uart_pin_info("PKG_OPT: 0x%08X", RegSCFG_PKG_OPT);
 
 	if (!(RegSCFG_PKG_OPT & 0x1))
 	{
@@ -845,47 +853,85 @@ static int _hif_uart_pin_enable(int channel, enum uart_hardware_flow_control hfc
 		 */
 		RegSCFG_PKG_OPT = (0xCA78 << 16) | 0x1;
 
-		_hif_uart_pin_info("PKG_OPT: 0x%08X\n", RegSCFG_PKG_OPT);
+		_hif_uart_pin_info("PKG_OPT: 0x%08X", RegSCFG_PKG_OPT);
 	}
 #endif
 
-	/* Retrieve current GPIO and UIO settings */
-	nrc_gpio_get_alt(&gpio);
-	nrc_gpio_get_uio_sel(uio_sel_uart, &uio);
-	_hif_uart_pin_info("GPIO_ALT0: 0x%08X, UIO_SEL_UART%d: 0x%08X\n", gpio.word, channel, uio.word);
+	/*
+	 * On EEPROM-equipped boards these RTS/CTS GPIOs double as EEPROM pin-mux, so when
+	 * hfc is off they must be left as-is instead of being forced into UART/GPIO mode.
+	 */
+	bool is_eeprom = (nrc_config_get_config_location() == CONFIG_IN_EEPROM);
 
-	/* Configure TX/RX pins */
-	gpio.word |= (1 << tx) | (1 << rx);
-	uio.bit.sel7_0 = tx;
-	uio.bit.sel15_8 = rx;
-
-	/* Configure RTS/CTS if hardware flow control is enabled */
-	if (hfc) {
-		if (rts == -1 || cts == -1) {
-			_hif_info("Invalid UART pins: RTS:%d CTS:%d", rts, cts);
-			return -1;
-		}
-		gpio.word |= (1 << rts) | (1 << cts);
-		uio.bit.sel23_16 = rts;
-		uio.bit.sel31_24 = cts;
-	} else {
-		uio.bit.sel23_16 = 0xFF;
-		uio.bit.sel31_24 = 0xFF;
+	/*
+	 * Configure GPIO_ALT0 register to enable alternate function for UART pins.
+	 */
+	nrc_gpio_get_alt(&alt);
+	_hif_uart_pin_info("GET_ALT: 0x%08X", alt.word);
+	alt.word |= (1 << txd) | (1 << rxd);
+	if (rts >= 0)
+	{
+		if (hfc)
+			alt.word |= (1 << rts);
+		else if (!is_eeprom)
+			alt.word &= ~(1 << rts);
 	}
+	if (cts >= 0)
+	{
+		if (hfc)
+			alt.word |= (1 << cts);
+		else if (!is_eeprom)
+			alt.word &= ~(1 << cts);
+	}
+	_hif_uart_pin_info("SET_ALT: 0x%08X", alt.word);
+	nrc_gpio_set_alt(&alt);
 
-	/* Apply the updated settings */ 
-	nrc_gpio_set_alt(&gpio);
-	nrc_gpio_set_uio_sel(uio_sel_uart, &uio);
+	/*
+	 * Configure UIO_SEL_UARTx register to select the appropriate pins for UART functionality.
+	 */
+	nrc_gpio_get_uio_sel(UIO_SEL_UART0 + channel, &uio);
+	_hif_uart_pin_info("GET_UIO: 0x%08X", uio.word);
+	uio.bit.sel7_0 = txd;
+	uio.bit.sel15_8 = rxd;
+	if (hfc || !is_eeprom)
+	{
+		uio.bit.sel23_16 = (rts == -1) ? 0xFF : rts;
+		uio.bit.sel31_24 = (cts == -1) ? 0xFF : cts;
+	}
+	_hif_uart_pin_info("SET_UIO: 0x%08X", uio.word);
+	nrc_gpio_set_uio_sel(UIO_SEL_UART0 + channel, &uio);
 
-	/* Enable RX pull-up */
-	nrc_gpio_get_pullup(&pd_pullup);
-	pd_pullup.word |= (1 << rx);
-	nrc_gpio_config_pullup(&pd_pullup);
+	if (!hfc && !is_eeprom)
+	{
+		gpio_io_t pu = { .word = 0 };
+		gpio_io_t dir = { .word = 0 };
 
-	/* Retrieve the updated GPIO and UIO settings */ 
-	nrc_gpio_get_alt(&gpio);
-	nrc_gpio_get_uio_sel(uio_sel_uart, &uio);
-	_hif_uart_pin_info("GPIO_ALT0: 0x%08X, UIO_SEL_UART%d: 0x%08X\n", gpio.word, channel, uio.word);
+		/*
+		 * Configure RTS as output and CTS as input.
+		 */
+		nrc_gpio_get_dir(&dir);
+		_hif_uart_pin_info("GET_DIR: 0x%08X", dir.word);
+		if (rts >= 0)
+			dir.word |= (1 << rts);
+		if (cts >= 0)
+			dir.word &= ~(1 << cts);
+		_hif_uart_pin_info("SET_DIR: 0x%08X", dir.word);
+		nrc_gpio_config_dir(&dir);
+
+		/* Set RTS high to tell remote device to stop sending data */
+		if (rts >= 0)
+			nrc_gpio_outb(rts, 1);
+
+		/* Enable CTS pull-up */
+		if (cts >= 0)
+		{
+			nrc_gpio_get_pullup(&pu);
+			_hif_uart_pin_info("GET_PU: 0x%08X", pu.word);
+			pu.word |= (1 << cts);
+			_hif_uart_pin_info("SET_PU: 0x%08X", pu.word);
+			nrc_gpio_config_pullup(&pu);
+		}
+	}
 
 	return 0;
 }
@@ -902,7 +948,7 @@ static void _hif_uart_pin_disable (int channel)
 	/* Retrieve current GPIO and UIO settings */
 	nrc_gpio_get_alt(&gpio);
 	nrc_gpio_get_uio_sel(uio_sel_uart, &uio);
-	_hif_uart_pin_info("GPIO_ALT0: 0x%08X, UIO_SEL_UART%d: 0x%08X\n", gpio.word, channel, uio.word);
+	_hif_uart_pin_info("GPIO_ALT0: 0x%08X, UIO_SEL_UART%d: 0x%08X", gpio.word, channel, uio.word);
 
 	/* Disable UART pins */
 	for (i = 0 ; i < 4 ; i++)
@@ -921,7 +967,13 @@ static void _hif_uart_pin_disable (int channel)
 	/* Retrieve the updated GPIO and UIO settings */ 
 	nrc_gpio_get_alt(&gpio);
 	nrc_gpio_get_uio_sel(uio_sel_uart, &uio);
-	_hif_uart_pin_info("GPIO_ALT0: 0x%08X, UIO_SEL_UART%d: 0x%08X\n", gpio.word, channel, uio.word);
+	_hif_uart_pin_info("GPIO_ALT0: 0x%08X, UIO_SEL_UART%d: 0x%08X", gpio.word, channel, uio.word);
+	
+	nrc_gpio_get_dir(&gpio);
+	_hif_uart_pin_info("GPIO_DIR: 0x%08X", gpio.word);
+	nrc_gpio_in(&gpio);
+	_hif_uart_pin_info("GPIO_DATA: 0x%08X", gpio.word);
+
 }
 
 static int _hif_uart_enable (_hif_uart_t *uart)

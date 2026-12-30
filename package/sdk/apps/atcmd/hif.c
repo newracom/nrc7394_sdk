@@ -162,7 +162,7 @@ static void _hif_rx_task (void *pvParameters)
 		if (ret > 0 && params->cb)
 			params->cb(buf, ret);
 		else
-			_hif_rx_suspend(100);
+			_hif_rx_suspend(10);
 	}
 }
 

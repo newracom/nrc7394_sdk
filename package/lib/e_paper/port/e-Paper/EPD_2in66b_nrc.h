@@ -50,4 +50,7 @@ void EPD_2IN66B_Clear(void);
 void EPD_2IN66B_Sleep(void);
 void EPD_2IN66B_Wakeup(void);
 UWORD EPD_2IN66B_ImageSize(void);
+/* nonzero: a BUSY wait timed out (EPD_2IN66B_BUSY_TIMEOUT_MS) since the
+ * last call; clears it */
+int EPD_2IN66B_BusyTimedOut(void);
 #endif

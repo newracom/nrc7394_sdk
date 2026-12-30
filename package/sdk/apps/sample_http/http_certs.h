@@ -1,4 +1,4 @@
-#ifndef __HTTP_CERTS_h__
+#ifndef __HTTP_CERTS_H__
 #define __HTTP_CERTS_H__
 
 static const char ssl_ca_crt[] =

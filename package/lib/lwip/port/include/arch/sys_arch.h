@@ -66,6 +66,9 @@ typedef struct _sys_mut sys_mutex_t;
 #define sys_mutex_valid_val(mutex)   ((mutex).mut != NULL)
 #define sys_mutex_valid(mutex)       (((mutex) != NULL) && sys_mutex_valid_val(*(mutex)))
 #define sys_mutex_set_invalid(mutex) ((mutex)->mut = NULL)
+int sys_mutex_trylock(sys_mutex_t *mutex);
+int sys_core_lock(void);
+void sys_core_unlock(int locked);
 #endif /* !LWIP_COMPAT_MUTEX */
 
 struct _sys_sem {

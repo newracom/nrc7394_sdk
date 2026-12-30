@@ -62,7 +62,7 @@ static atcmd_socket_t *g_atcmd_socket = NULL;
 static atcmd_socket_rxd_t *g_atcmd_socket_rxd = NULL;
 #endif
 
-static char str_atcmd_socket_send_exit[32 + 1] = { 'A', 'T', '\r', '\n', '\0', };
+static char str_atcmd_socket_send_exit[3 + 32 + 2 + 1] = { 'A', 'T', '\r', '\n', '\0', }; /* "AT+" <cmd 1..32> "\r\n" */
 
 static struct
 {
@@ -1462,6 +1462,11 @@ static int _atcmd_socket_send_set (int argc, char *argv[])
 				atcmd_data_mode_params_t data_mode_params;
 				uint32_t timeout_msec;
 
+				/* A TCP server's listening socket has no peer and never gets
+				 * writable: the send would wait for it for ever. */
+				if (socket->protocol == ATCMD_SOCKET_PROTO_TCP && socket->remote_port == 0)
+					return ATCMD_ERROR_INVAL;
+
 				if (argc >= 3)
 				{
 					atcmd_socket_ipaddr_t str_remote_ip;
@@ -1476,7 +1481,9 @@ static int _atcmd_socket_send_set (int argc, char *argv[])
 							str_remote_ip_len > ATCMD_SOCKET_IPADDR_LEN_MAX)
 							return ATCMD_ERROR_INVAL;
 
-						ipaddr_aton(str_remote_ip, &remote_ip);
+						if (!ipaddr_aton(str_remote_ip, &remote_ip))
+							return ATCMD_ERROR_INVAL;
+
 						if (IP_GET_TYPE(&socket->remote_addr) != IP_GET_TYPE(&remote_ip))
 							return ATCMD_ERROR_INVAL;
 
@@ -1666,7 +1673,7 @@ static int _atcmd_socket_recv_get (int argc, char *argv[])
 	{
 		case 1:
 		{
-			int id = atoi(argv[1]);
+			int id = atoi(argv[0]);
 			int len;
 
 			if (id < 0 || _atcmd_socket_search_id(id) == NULL)

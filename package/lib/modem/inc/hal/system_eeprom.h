@@ -13,6 +13,7 @@ typedef struct {
 
 void system_eeprom_init(void);
 void system_eeprom_deinit(void);
+void system_eeprom_bus_release(void);
 int system_eeprom_read(uint32_t addr, uint8_t *rbuffer, uint16_t length);
 int system_eeprom_write(uint32_t addr, uint8_t *wbuffer, uint16_t length);
 int system_eeprom_clear_data(uint32_t addr, uint16_t length);

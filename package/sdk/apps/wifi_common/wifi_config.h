@@ -84,10 +84,21 @@
  *     WIFI_SAE_PWE_HAP: hunting-and-pecking loop only
  *     WIFI_SAE_PWE_H2E: hash-to-element only
  *     WIFI_SAE_PWE_BOTH: both hunting-and-pecking loop and hash-to-element enabled
+ * BOTH is the default. Applications may override NRC_WIFI_SAE_PWE
+ * to select H2E-only or hunting-and-pecking-only operation.
  */
 #ifndef NRC_WIFI_SAE_PWE
 #define NRC_WIFI_SAE_PWE WIFI_SAE_PWE_BOTH
 #endif /* NRC_WIFI_SAE_PWE */
+
+/**
+ * SAE groups - preference list of enabled groups for SAE (only for WIFI_SEC_WPA3_SAE)
+ * Default "19" only, to skip PT derivation for groups 20/21 and speed up SAE.
+ * A space-separated list is allowed (e.g. "19 20 21").
+ */
+#ifndef NRC_WIFI_SAE_GROUPS
+#define NRC_WIFI_SAE_GROUPS "19"
+#endif /* NRC_WIFI_SAE_GROUPS */
 
 
 /**
@@ -233,6 +244,16 @@
 
 
 /**
+ * The Transmit Power Control can be configured (1:enable 0:disable)for the Wi-Fi radio.
+ * Enabling the TPC on AP allows to send SNR feedback when STA wants to do TPC
+ * Enabling the TPC on STA allows to change TX Power according to link condition that is informed by AP
+ */
+#ifndef TX_POWER_CONTROL
+#define TX_POWER_CONTROL 0
+#endif /* TX_POWER_TYPE */
+
+
+/**
  * The NRC_WIFI_PASSWORD configuration setting specifies the Wi-Fi password to use
  * when connecting to a secure network.
  * This setting is used when the NRC_WIFI_SECURE configuration setting is set
@@ -350,6 +371,46 @@
 #ifndef WIFI_AP_OPTIMAL_CHANNEL_ENABLE
 #define WIFI_AP_OPTIMAL_CHANNEL_ENABLE 1
 #endif /* WIFI_AP_OPTIMAL_CHANNEL_ENABLE */
+
+/**
+ * CHMGR (channel manager, = DCS): run the FW channel manager on the SoftAP
+ * -- boot sweep picks the channel, then periodic RAW-quieted measurement
+ * + announced switch (ECSA). Standalone only; mirrors host-mode
+ * channel_manager. Opt-in (default off): enabling it makes the AP measure
+ * off-channel and may switch. When on, its boot sweep is the ACS, so
+ * WIFI_AP_OPTIMAL_CHANNEL_ENABLE is not run.
+ *
+ * 1 = enable (auto) / 0 = off
+ * Default: 0
+ */
+#ifndef WIFI_AP_CHMGR
+#define WIFI_AP_CHMGR 0
+#endif /* WIFI_AP_CHMGR */
+
+/**
+ * Channel manager profile: 0 conservative / 1 normal / 2 aggressive.
+ * Default: 1 (normal)
+ */
+#ifndef WIFI_AP_CHMGR_PROFILE
+#define WIFI_AP_CHMGR_PROFILE 1
+#endif /* WIFI_AP_CHMGR_PROFILE */
+
+/**
+ * Channel manager boot-sweep dwell per candidate (ms).
+ * Default: 300
+ */
+#ifndef WIFI_AP_CHMGR_DWELL
+#define WIFI_AP_CHMGR_DWELL 300
+#endif /* WIFI_AP_CHMGR_DWELL */
+
+/**
+ * Channel manager preferred bandwidth for candidates:
+ * 0 = all (let the manager pick) / 1 / 2 / 4 MHz.
+ * Default: 1 (1 MHz; 0 'all' was removed - the bandwidth is explicit)
+ */
+#ifndef WIFI_AP_CHMGR_PREFER_BW
+#define WIFI_AP_CHMGR_PREFER_BW 1
+#endif /* WIFI_AP_CHMGR_PREFER_BW */
 
 /**
  * This code block defines the timeout period for WiFi connection attempts. The value of
@@ -692,7 +753,18 @@
  * Wi-Fi Auth Control
  */
 #ifndef NRC_WIFI_AUTH_CONTROL
+#if defined(CONFIG_NRC_SOFTAP_AUTH_CONTROL_SLOT)
+/* the many-station SoftAP profile's (softap_many_sta_profile.mk) */
+#define NRC_WIFI_AUTH_CONTROL WIFI_ENABLE_AUTH_CONTROL
+#ifndef NRC_WIFI_AUTH_CONTROL_SLOT
+#define NRC_WIFI_AUTH_CONTROL_SLOT CONFIG_NRC_SOFTAP_AUTH_CONTROL_SLOT
+#define NRC_WIFI_AUTH_CONTROL_TI_MIN CONFIG_NRC_SOFTAP_AUTH_CONTROL_TI_MIN
+#define NRC_WIFI_AUTH_CONTROL_TI_MAX CONFIG_NRC_SOFTAP_AUTH_CONTROL_TI_MAX
+#define NRC_WIFI_AUTH_CONTROL_SCALE CONFIG_NRC_SOFTAP_AUTH_CONTROL_SCALE
+#endif /* NRC_WIFI_AUTH_CONTROL_SLOT */
+#else
 #define NRC_WIFI_AUTH_CONTROL WIFI_DISABLE_AUTH_CONTROL
+#endif /* CONFIG_NRC_SOFTAP_AUTH_CONTROL_SLOT */
 #endif /* NRC_WIFI_AUTH_CONTROL */
 
 #ifndef NRC_WIFI_AUTH_CONTROL_PS_THRESHOLD

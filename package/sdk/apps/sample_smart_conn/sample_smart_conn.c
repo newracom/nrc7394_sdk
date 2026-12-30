@@ -1,14 +1,20 @@
 #include "nrc_sdk.h"
+#if !defined(INCLUDE_WSIO) /* WSIO build: no lwIP (docs/sample_smart_conn_l2.md) */
 #include "nrc_lwip.h"
+#endif
 #include "api_uart_dma.h"
+#if !defined(INCLUDE_WSIO) /* WSIO build: no lwIP (docs/sample_smart_conn_l2.md) */
 #include "lwip/sockets.h"
 #include "lwip/etharp.h"
+#endif
 #include "lfs_port.h"
 
 #include "multi_role_config.h"
 
+#if !defined(INCLUDE_WSIO) /* WSIO build: no lwIP (docs/sample_smart_conn_l2.md) */
 #include "multi_role_util.h"
 #include "multi_role_stats.h"
+#endif
 
 #include "multi_role_ps.h"
 #include "multi_role_bfota.h"
@@ -21,7 +27,9 @@
 #endif
 
 #include "multi_role_iperf.h"
+#if !defined(INCLUDE_WSIO) /* WSIO build: no lwIP (docs/sample_smart_conn_l2.md) */
 #include "wifi_provision.h"
+#endif
 #include "nrc_ps_api.h"
 
 #include "api_bcast_fota.h"
@@ -119,12 +127,11 @@ void user_init(void)
 
 	start_link_status_update();
 
-#ifdef SUPPORT_LFS
-	if (lfs_port_init() != 0) {
-		app_log(DEBUG_LEVEL_ERROR, NULL, "LittleFS init failed\n");
-		return;
-	}
-#endif
+	/* No LittleFS mount here: fast connect mounts its volume (the flash
+	 * map's USER_DATA) when it is wanted (system_modem_api.c
+	 * fc_get_instance()); with fast connect off the region is not touched,
+	 * and a map without a volume (the 2 MB profiles) no longer stops the
+	 * application here. */
 
 	/* Open NVS handle to read configuration data */
 	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READWRITE, &nvs_handle) != NVS_OK) {;
@@ -164,7 +171,9 @@ void user_init(void)
 	 * Feature/runtime overrides (compile-time gate + NVS override).
 	 * Must be initialized early so other modules can consume current values.
 	 */
+#if !defined(INCLUDE_WSIO) /* WSIO build: TFOTA / directory config, not built */
 	app_feature_cfg_init(nvs_handle);
+#endif
 
 	handle_wakeup_reason(nvs_handle);
 	multi_role_config_init(nvs_handle);
@@ -226,9 +235,11 @@ void user_init(void)
 	tcp_cli_init();
 #endif /* SUPPORT_TCP_CLI */
 
+#if !defined(INCLUDE_WSIO) /* WSIO build: iperf is TCP/UDP, not built */
 	if (iperf_on) {
 		start_iperf_server();
 	}
+#endif
 
 	device_ready(role);
 

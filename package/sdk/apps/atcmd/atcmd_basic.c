@@ -512,13 +512,266 @@ static atcmd_info_t g_atcmd_basic_uart =
 /**********************************************************************************************/
 
 #include "nrc_ps_api.h"
+#include "system_modem_api.h"	/* system_modem_api_fc_cold_boot() */
+
+#if defined(SUPPORT_NVS_FLASH)
+#include "nvs.h"
+
+#define ATCMD_CONSOLE_NVS_KEY	"atcmd_console"
+
+static bool _atcmd_console_valid (uint8_t console)
+{
+	if (console & ~(ATCMD_CONSOLE_ENABLE | ATCMD_CONSOLE_LOG_LEVEL))
+		return false;
+
+	return (console & ATCMD_CONSOLE_LOG_LEVEL) <= SDK_LOG_DEBUG;
+}
+
+static int _atcmd_console_nvs_load (uint8_t *console)
+{
+	nvs_handle_t handle;
+	nvs_err_t err;
+
+	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READONLY, &handle) != NVS_OK)
+		return -1;
+
+	err = nvs_get_u8(handle, ATCMD_CONSOLE_NVS_KEY, console);
+
+	nvs_close(handle);
+
+	if (err != NVS_OK || !_atcmd_console_valid(*console))
+		return -1;
+
+	return 0;
+}
+
+static int _atcmd_console_nvs_save (uint8_t console)
+{
+	nvs_handle_t handle;
+	nvs_err_t err;
+	uint8_t saved;
+
+	if (nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READWRITE, &handle) != NVS_OK)
+		return -1;
+
+	err = nvs_get_u8(handle, ATCMD_CONSOLE_NVS_KEY, &saved);
+	if (err != NVS_OK || saved != console)
+	{
+		err = nvs_set_u8(handle, ATCMD_CONSOLE_NVS_KEY, console);
+		if (err == NVS_OK)
+			err = nvs_commit(handle);
+	}
+
+	nvs_close(handle);
+
+	return (err == NVS_OK) ? 0 : -1;
+}
+#endif /* #if defined(SUPPORT_NVS_FLASH) */
+
+/*
+ * The console log level is given to wpa_supplicant as well.
+ * If either one fails, both are left as they were.
+ */
+static int _atcmd_console_set_log_level (int level)
+{
+	int prev = nrc_uart_console_get_log_level();
+
+	if (nrc_uart_console_set_log_level(level) != NRC_SUCCESS)
+		return -1;
+
+	if (nrc_uart_console_set_wpa_log_level(level) != NRC_SUCCESS)
+	{
+		nrc_uart_console_set_log_level(prev);
+		return -1;
+	}
+
+	return 0;
+}
+
+/* Console state applied at boot. (bit7: console on, bit3..0: console log level) */
+static uint8_t g_atcmd_console_boot = ATCMD_CONSOLE_ENABLE;
+
+/*
+ * Console state and log level to be applied at boot, before atcmd_retinfo_init() is called.
+ *  - wakeup from deep sleep: those kept in the retention memory
+ *  - cold boot: those stored in the NVS if any, otherwise on and log level of the build
+ */
+static void _atcmd_console_boot_restore (void)
+{
+	uint8_t console = ATCMD_CONSOLE_ENABLE | (nrc_uart_console_get_log_level() & ATCMD_CONSOLE_LOG_LEVEL);
+	bool restore = false;
+
+#if defined(CONFIG_ATCMD_RECOVERY)
+	/* a power-on that fast connect restored ends as a PMC boot, but its
+	 * retention was cleared (system_modem_api_fc_cold_boot()): a cold boot */
+	if (atcmd_boot_is_recovered() && !system_modem_api_fc_cold_boot())
+	{
+		struct retention_info *ret_info = nrc_ps_get_retention_info();
+		atcmd_retinfo_t *retinfo = (atcmd_retinfo_t *)&ret_info->user_data;
+
+		console = retinfo->basic.console;
+		restore = true;
+	}
+#endif
+
+#if defined(SUPPORT_NVS_FLASH)
+	if (!restore)
+	{
+		uint8_t saved;
+
+		if (_atcmd_console_nvs_load(&saved) == 0)
+		{
+			console = saved;
+			restore = true;
+		}
+	}
+#endif
+
+	if (restore && _atcmd_console_set_log_level(console & ATCMD_CONSOLE_LOG_LEVEL) != 0)
+	{
+		/* An invalid level was kept: the on/off state is restored, the level is not. */
+		_atcmd_error("console: invalid log_level=%d", console & ATCMD_CONSOLE_LOG_LEVEL);
+
+		console &= ~ATCMD_CONSOLE_LOG_LEVEL;
+		console |= nrc_uart_console_get_log_level() & ATCMD_CONSOLE_LOG_LEVEL;
+	}
+
+	nrc_uart_console_enable(!!(console & ATCMD_CONSOLE_ENABLE));
+
+	g_atcmd_console_boot = console;
+}
+
+/*
+ * Set the console state and, with level >= 0, the log level.
+ * The new setting is stored in the NVS first; if that fails, nothing is changed.
+ * If the log level cannot be set, the previous setting is put back in the NVS.
+ */
+static int _atcmd_basic_console_apply (bool enable, int level)
+{
+	bool set_level = (level >= 0);
+	uint8_t console;
+
+	if (!set_level)
+		level = nrc_uart_console_get_log_level();
+
+	console = level & ATCMD_CONSOLE_LOG_LEVEL;
+	if (enable)
+		console |= ATCMD_CONSOLE_ENABLE;
+
+#if defined(SUPPORT_NVS_FLASH)
+	if (_atcmd_console_nvs_save(console) != 0)
+	{
+		_atcmd_error("console: failed to save to NVS");
+		return ATCMD_ERROR_FAIL;
+	}
+#endif
+
+	if (set_level && _atcmd_console_set_log_level(level) != 0)
+	{
+		_atcmd_error("console: failed to set log_level=%d", level);
+
+#if defined(SUPPORT_NVS_FLASH)
+		if (_atcmd_console_nvs_save(g_atcmd_basic_info->console) != 0)
+			_atcmd_error("console: failed to save to NVS");
+#endif
+
+		return ATCMD_ERROR_FAIL;
+	}
+
+	/* The message is printed while the console is on */
+	if (!enable)
+		_atcmd_info("console: OFF");
+
+	nrc_uart_console_enable(enable);
+	g_atcmd_basic_info->console = console;
+
+	if (enable && set_level)
+		_atcmd_info("console: ON, log_level=%d", level);
+	else if (enable)
+		_atcmd_info("console: ON");
+
+	return ATCMD_SUCCESS;
+}
+
+static int _atcmd_basic_console_get (int argc, char *argv[])
+{
+	switch (argc)
+	{
+		case 0:
+			ATCMD_MSG_INFO("CONSOLE", "%d,%d",
+					nrc_uart_console_is_enabled() ? 1 : 0,
+					nrc_uart_console_get_log_level());
+			break;
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	return ATCMD_SUCCESS;
+}
+
+static int _atcmd_basic_console_set (int argc, char *argv[])
+{
+	switch (argc)
+	{
+		case 0:
+			/* log_level: 0(none), 1(error), 2(warn), 3(info), 4(debug) */
+			ATCMD_MSG_HELP("AT+CONSOLE=<0|1>[,<log_level>]");
+			break;
+
+		case 1:
+			if (strcmp(argv[0], "0") == 0)
+				return _atcmd_basic_console_apply(false, -1);
+			else if (strcmp(argv[0], "1") == 0)
+				return _atcmd_basic_console_apply(true, -1);
+
+			return ATCMD_ERROR_INVAL;
+
+		case 2:
+		{
+			uint8_t level;
+
+			if (strcmp(argv[0], "1") != 0)
+				return ATCMD_ERROR_INVAL;
+
+			if (atcmd_param_to_uint8(argv[1], &level) != 0 || level > SDK_LOG_DEBUG)
+				return ATCMD_ERROR_INVAL;
+
+			return _atcmd_basic_console_apply(true, level);
+		}
+
+		default:
+			return ATCMD_ERROR_INVAL;
+	}
+
+	return ATCMD_SUCCESS;
+}
+
+static atcmd_info_t g_atcmd_basic_console =
+{
+	.list.next = NULL,
+	.list.prev = NULL,
+
+	.group = ATCMD_GROUP_BASIC,
+
+	.cmd = "CONSOLE",
+	.id = ATCMD_BASIC_CONSOLE,
+
+	.handler[ATCMD_HANDLER_RUN] = NULL,
+	.handler[ATCMD_HANDLER_GET] = _atcmd_basic_console_get,
+	.handler[ATCMD_HANDLER_SET] = _atcmd_basic_console_set,
+};
+
+/**********************************************************************************************/
+
+#include "nrc_ps_api.h"
 
 static void _atcmd_gpio_ps_set_config (uint32_t dir, uint32_t pullup, uint32_t level)
 {
 	pullup &= ~dir; /* pull-up is valid only for input GPIOs */
 	level &= dir; /* level is valid only for output GPIOs */
 
-	_atcmd_debug("gpio_config_ps_set: dir=0x%08X pullup=0x%08X level=0x%08X", 
+	_atcmd_debug("gpio_config_ps_set: dir=0x%08X pullup=0x%08X level=0x%08X",
 					dir, pullup, level);
 
 	ps_set_gpio_direction(dir);
@@ -547,7 +800,7 @@ static int _atcmd_basic_gpio_config_ps_get (int argc, char *argv[])
 
 			_atcmd_gpio_ps_get_config(&mask_dir, &mask_pullup, &mask_level);
 
-			_atcmd_info("gpio_config_ps_get: dir=0x%08X pullup=0x%08X level=0x%08X", 
+			_atcmd_info("gpio_config_ps_get: dir=0x%08X pullup=0x%08X level=0x%08X",
 						mask_dir, mask_pullup, mask_level);
 
 			ATCMD_MSG_INFO("GPIOCONFPS", "0x%08X,0x%08X,0x%08X", mask_dir, mask_pullup, mask_level);
@@ -572,7 +825,7 @@ static int _atcmd_basic_gpio_config_ps_set (int argc, char *argv[])
 		case 3:
 		{
 			uint32_t mask_dir = 0;
-			uint32_t mask_pullup = 0; 
+			uint32_t mask_pullup = 0;
 			uint32_t mask_level = 0;
 
 			if (atcmd_param_to_hex(argv[0], &mask_dir) == 0)
@@ -581,7 +834,7 @@ static int _atcmd_basic_gpio_config_ps_set (int argc, char *argv[])
 				{
 					if (atcmd_param_to_hex(argv[2], &mask_level) == 0)
 					{
-						_atcmd_info("gpio_config_ps_set: dir=0x%08X pullup=0x%08X level=0x%08X", 
+						_atcmd_info("gpio_config_ps_set: dir=0x%08X pullup=0x%08X level=0x%08X",
 									mask_dir, mask_pullup, mask_level);
 
 						_atcmd_gpio_ps_set_config(mask_dir, mask_pullup, mask_level);
@@ -621,7 +874,7 @@ static atcmd_info_t g_atcmd_basic_gpio_config_ps =
 
 /**********************************************************************************************/
 
-enum 
+enum
 {
 	ATCMD_GPIO_INPUT = 0,
 	ATCMD_GPIO_OUTPUT
@@ -652,7 +905,7 @@ typedef struct
 	uint32_t adc; /* bitmask for GPIOs used for ADC function */
 } atcmd_gpio_mask_t;
 
-static atcmd_gpio_mask_t g_atcmd_gpio_mask = 
+static atcmd_gpio_mask_t g_atcmd_gpio_mask =
 {
 	.adc = 0,
 };
@@ -709,7 +962,12 @@ static bool _atcmd_gpio_is_reserved (int num)
 /*		_atcmd_info("GPIO%02d is invalid", num); */
 		return true;
 	}
-	
+
+#if defined(NRC7394) && defined(INCLUDE_JTAG)
+	if (num == GPIO_10 || num == GPIO_11)
+		return true;
+#endif
+
 #if defined(NRC7394)
 	if (g_atcmd_gpio_mask.adc & (1 << num))
 	{
@@ -914,10 +1172,10 @@ static int _atcmd_basic_gpio_config_get (int argc, char *argv[])
 					continue;
 				}
 
-				_atcmd_info("gpio_config_get: num=%d dir=%d level=%d pullup=%d", 
+				_atcmd_info("gpio_config_get: num=%d dir=%d level=%d pullup=%d",
 						gpio.num, gpio.dir, gpio.level, gpio.pullup);
 
-				ATCMD_MSG_INFO("GPIOCONF", "%d,%d,%d,%d", 
+				ATCMD_MSG_INFO("GPIOCONF", "%d,%d,%d,%d",
 						gpio.num, gpio.dir, gpio.pullup, gpio.level);
 			}
 
@@ -976,12 +1234,12 @@ static int _atcmd_basic_gpio_config_set (int argc, char *argv[])
 						gpio.level = pullup_or_level;
 					}
 
-					_atcmd_info("gpio_config_set: num=%d dir=%d level=%d pullup=%d", 
-									gpio.num, gpio.dir, gpio.level, gpio.pullup); 
+					_atcmd_info("gpio_config_set: num=%d dir=%d level=%d pullup=%d",
+									gpio.num, gpio.dir, gpio.level, gpio.pullup);
 
 					if (gpio.num >= 0)
 						_atcmd_gpio_set_config(&gpio);
-					else 
+					else
 					{
 						/* Apply the same configuration to all GPIOs except reserved ones */
 						for (num = 0 ; num <= 31 ; num++)
@@ -996,7 +1254,7 @@ static int _atcmd_basic_gpio_config_set (int argc, char *argv[])
 
 					break;
 				}
-				
+
 				_atcmd_info("gpio_config_set: invalid direction (%s)", argv[1]);
 			}
 			else
@@ -1122,7 +1380,7 @@ static int _atcmd_basic_gpio_value_set (int argc, char *argv[])
 					_atcmd_gpio_set_level(num, level);
 					break;
 				}
-				
+
 				_atcmd_info("gpio_value_set: invalid level (%s)", argv[1]);
 			}
 			else
@@ -1158,11 +1416,11 @@ static atcmd_info_t g_atcmd_basic_gpio_value =
 #define ATCMD_ADC_CH0_GPIO	CONFIG_ADC_CH0_GPIO
 #define ATCMD_ADC_CH1_GPIO	CONFIG_ADC_CH1_GPIO
 
-static struct 
+static struct
 {
 	bool enable;
 	int gpio;
-} g_atcmd_adc[2] = 
+} g_atcmd_adc[2] =
 {
 	[0] = { false, -1 },
 	[1] = { false, -1 },
@@ -1202,9 +1460,9 @@ static int _atcmd_adc_disable (int channel, bool force)
 		if (gpio >= 0)
 		{
 			atcmd_gpio_config_t _gpio;
-			
+
 			ASSERT(g_atcmd_gpio_mask.adc & (1 << gpio));
-			
+
 			g_atcmd_gpio_mask.adc &= ~(1 << gpio);
 
 			_atcmd_info("GPIO%02d: output low", gpio);
@@ -1257,13 +1515,13 @@ static int _atcmd_adc_enable (int channel, int gpio)
 		return -1;
 	}
 
-	nrc_adc_enable(ADC0 + channel);		
+	nrc_adc_enable(ADC0 + channel);
 
 	g_atcmd_adc[channel].enable = true;
 	g_atcmd_adc[channel].gpio = gpio;
-	
+
 	g_atcmd_gpio_mask.adc |= (1 << gpio);
-		
+
 	return 0;
 }
 
@@ -1765,7 +2023,7 @@ static bool _atcmd_sf_user_support (void)
 	uint32_t flash_size = system_api_get_flash_size() / (1024 * 1024);
 	uint32_t addr = nrc_get_user_data_area_address();
 	uint32_t size = nrc_get_user_data_area_size();
-
+	if (nrc_user_data_area_owned()) { _atcmd_info("sf_user: the user data area belongs to LittleFS while fast connect is on"); return false; }
 	switch (flash_size)
 	{
 		case 2:
@@ -2072,7 +2330,7 @@ static int _atcmd_basic_sf_sys_user_set (int argc, char *argv[])
 	switch (argc)
 	{
 		case 0:
-			ATCMD_MSG_HELP("AT+SFSYSUSER=<offset>,<length>");
+			ATCMD_MSG_HELP("AT+SFSYSUSER=<offset>[,<length>]");
 			break;
 
 		case 2:
@@ -2362,6 +2620,7 @@ static atcmd_info_t *g_atcmd_info_basic[] =
 #if defined(CONFIG_ATCMD_UART) || defined(CONFIG_ATCMD_UART_HFC)
 	&g_atcmd_basic_uart,
 #endif
+	&g_atcmd_basic_console,
 	&g_atcmd_basic_gpio_config_ps,
 	&g_atcmd_basic_gpio_config,
 	&g_atcmd_basic_gpio_value,
@@ -2388,6 +2647,7 @@ static atcmd_info_t *g_atcmd_info_basic[] =
 
 int atcmd_basic_enable (void)
 {
+	bool retained = false;
 	int i;
 
 #if defined(CONFIG_ATCMD_BASIC_STATIC)
@@ -2395,10 +2655,15 @@ int atcmd_basic_enable (void)
 #else
 #if defined(CONFIG_ATCMD_RECOVERY)
 	g_atcmd_basic_info = atcmd_retinfo_basic_addr();
+	/* as atcmd_console_boot_enable(): a fast connect power-on is a cold boot */
+	retained = atcmd_boot_is_recovered() && !system_modem_api_fc_cold_boot();
 #else
 	g_atcmd_basic_info = _atcmd_malloc(sizeof(atcmd_basic_info_t));
-#endif	
 #endif
+#endif
+
+	if (!retained)
+		g_atcmd_basic_info->console = g_atcmd_console_boot;
 
 	if (atcmd_group_register(&g_atcmd_group_basic) != 0)
 		return -1;
@@ -2438,12 +2703,17 @@ void atcmd_basic_disable (void)
 
 #if !defined(CONFIG_ATCMD_BASIC_STATIC) && !defined(CONFIG_ATCMD_RECOVERY)
 	_atcmd_free(g_atcmd_basic_info);
-#endif	
-	
+#endif
+
 	g_atcmd_basic_info = NULL;
 }
 
 /**********************************************************************************************/
+
+void atcmd_console_boot_restore (void)
+{
+	_atcmd_console_boot_restore();
+}
 
 void atcmd_gpio_init (bool deepsleep_wakeup)
 {
@@ -2456,7 +2726,7 @@ void atcmd_gpio_init (bool deepsleep_wakeup)
 
 	/* Initialize all GPIOs to default state (output, low level) after wakeup from deep sleep */
 	deepsleep_wakeup = false;
-			
+
 	if (deepsleep_wakeup)
 		_atcmd_gpio_ps_get_config(&ps_gpio_dir, &ps_gpio_pullup, &ps_gpio_level);
 
@@ -2473,10 +2743,10 @@ void atcmd_gpio_init (bool deepsleep_wakeup)
 			init_gpio.num = num;
 
 			_atcmd_gpio_get_config(&boot_gpio);
-			
+
 			if (deepsleep_wakeup)
 			{
-				/* Initialize GPIO to the same state as in deep sleep. */ 
+				/* Initialize GPIO to the same state as in deep sleep. */
 				init_gpio.dir = (ps_gpio_dir & (1 << num)) ? ATCMD_GPIO_OUTPUT : ATCMD_GPIO_INPUT;
 				init_gpio.level = (ps_gpio_level & (1 << num)) ? ATCMD_GPIO_HIGH : ATCMD_GPIO_LOW;
 				init_gpio.pullup = (ps_gpio_pullup & (1 << num)) ? ATCMD_GPIO_PULLUP : ATCMD_GPIO_FLOATING;
@@ -2488,14 +2758,14 @@ void atcmd_gpio_init (bool deepsleep_wakeup)
 				init_gpio.level = ATCMD_GPIO_LOW;
 				init_gpio.pullup = -1;
 			}
-				
+
 			_atcmd_gpio_set_config(&init_gpio);
 			_atcmd_gpio_get_config(&init_gpio);
 
-			_atcmd_info("GPIO%2d: dir=%d(%d) level=%d(%d) pullup=%d(%d)", 
-						num, 
-						init_gpio.dir, boot_gpio.dir, 
-						init_gpio.level, boot_gpio.level, 
+			_atcmd_info("GPIO%2d: dir=%d(%d) level=%d(%d) pullup=%d(%d)",
+						num,
+						init_gpio.dir, boot_gpio.dir,
+						init_gpio.level, boot_gpio.level,
 						init_gpio.pullup, boot_gpio.pullup);
 		}
 	}

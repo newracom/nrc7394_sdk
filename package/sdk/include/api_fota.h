@@ -71,6 +71,24 @@ nrc_err_t nrc_fota_write(uint32_t dst, uint8_t *src, uint32_t len);
 nrc_err_t nrc_fota_erase(void);
 
 /**********************************************
+ * @fn nrc_err_t nrc_fota_erase_range(uint32_t dst, uint32_t len)
+ *
+ * @brief erase only [dst, dst+len) of the FOTA area, instead of the whole
+ *        region like nrc_fota_erase(). dst/len should be sector-aligned
+ *        (see SF_SECTOR_SIZE). Lets a caller erase-as-it-writes (e.g. one
+ *        sector right before each write) instead of one big upfront erase,
+ *        which keeps each erase call - and the interrupt-disabled window
+ *        it takes - short.
+ *
+ * @param dst: offset from fota_memory start address
+ *
+ * @param len: length to erase
+ *
+ * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ ***********************************************/
+nrc_err_t nrc_fota_erase_range(uint32_t dst, uint32_t len);
+
+/**********************************************
  * @fn nrc_err_t nrc_fota_set_info(uint32_t len, uint32_t crc)
  *
  * @brief set fota binary information (binary length and crc)
@@ -117,6 +135,34 @@ nrc_err_t nrc_fota_update_done_bootloader(FOTA_INFO* fw_info);
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/
 nrc_err_t nrc_fota_cal_crc(uint8_t* data, uint32_t len, uint32_t *crc);
+
+/**********************************************
+ * @fn bool nrc_fota_current_fw_crc_matches(uint32_t crc)
+ *
+ * @brief compare a given crc against the crc of the firmware currently
+ *        flashed/running (as recorded in FW_INFO on serial flash)
+ *
+ * @param crc: crc value to compare against
+ *
+ * @return true if they match. false otherwise, including if FW_INFO looks
+ *         unprogrammed/invalid (a match can't be confirmed then).
+ ***********************************************/
+bool nrc_fota_current_fw_crc_matches(uint32_t crc);
+
+/**********************************************
+ * @fn bool nrc_fota_get_current_fw_info(uint32_t *fw_length, uint32_t *crc)
+ *
+ * @brief get length/crc of the firmware currently flashed/running (as
+ *        recorded in FW_INFO on serial flash)
+ *
+ * @param fw_length: currently running firmware's length
+ *
+ * @param crc: currently running firmware's crc
+ *
+ * @return true if success. false otherwise, including if FW_INFO looks
+ *         unprogrammed/invalid.
+ ***********************************************/
+bool nrc_fota_get_current_fw_info(uint32_t *fw_length, uint32_t *crc);
 
 #ifdef __cplusplus
 }

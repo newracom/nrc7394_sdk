@@ -994,8 +994,22 @@ ieee802_1x_alloc_eapol_sm(struct hostapd_data *hapd, struct sta_info *sta)
 			flags |= EAPOL_SM_FROM_PMKSA_CACHE;
 	}
 	return eapol_auth_alloc(hapd->eapol_auth, sta->addr, flags,
-				sta->wps_ie, sta->p2p_ie, sta,
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_WPS) /* NRC: per-STA diet */
+				sta->wps_ie,
+#else /* NRC: per-STA diet, CONFIG_WPS */
+				NULL,
+#endif /* NRC: per-STA diet, CONFIG_WPS */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_P2P) /* NRC: per-STA diet */
+				sta->p2p_ie,
+#else /* NRC: per-STA diet, CONFIG_P2P */
+				NULL,
+#endif /* NRC: per-STA diet, CONFIG_P2P */
+				sta,
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 				sta->identity, sta->radius_cui);
+#else /* NRC: per-STA diet, CONFIG_NO_RADIUS */
+				NULL, NULL);
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
 }
 
 
@@ -1179,8 +1193,10 @@ void ieee802_1x_receive(struct hostapd_data *hapd, const u8 *sa, const u8 *buf,
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE8021X,
 			       HOSTAPD_LEVEL_DEBUG,
 			       "received EAPOL-Logoff from STA");
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 		sta->acct_terminate_cause =
 			RADIUS_ACCT_TERMINATE_CAUSE_USER_REQUEST;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 		accounting_sta_stop(hapd, sta);
 		sta->eapol_sm->eapolLogoff = true;
 		sta->eapol_sm->dot1xAuthEapolLogoffFramesRx++;
@@ -2845,7 +2861,11 @@ int ieee802_1x_get_mib_sta(struct hostapd_data *hapd, struct sta_info *sta,
 	len += ret;
 
 	/* dot1xAuthSessionStatsTable */
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	os_reltime_age(&sta->acct_session_start, &diff);
+#else /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
+	os_memset(&diff, 0, sizeof(diff));
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	if (sm->eap && !sm->identity) {
 		const u8 *id;
 		size_t id_len;
@@ -2864,7 +2884,11 @@ int ieee802_1x_get_mib_sta(struct hostapd_data *hapd, struct sta_info *sta,
 			  "dot1xAuthSessionTime=%u\n"
 			  "dot1xAuthSessionTerminateCause=999\n"
 			  "dot1xAuthSessionUserName=%s\n",
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 			  (unsigned long long) sta->acct_session_id,
+#else /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
+			  0ULL,
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 			  (wpa_key_mgmt_wpa_ieee8021x(
 				   wpa_auth_sta_key_mgmt(sta->wpa_sm))) ?
 			  1 : 2,

@@ -278,6 +278,11 @@ static int _lwip_ping_send (_lwip_ping_info_t *info)
 		int len = lwip_sendto(info->socket, request->buf, request->buf_size, 0, to, tolen);
 		uint32_t send_time = atcmd_sys_now();
 
+		/* The interval counts from a failed send too: with the last good
+		 * send's time kept, a send that fails (no route after a link loss)
+		 * is retried at once and every remaining ping fails back to back. */
+		request->time = send_time;
+
 		if (len <= 0 || len != request->buf_size)
 		{
 			_lwip_ping_error("SEND: errno=%d len=%d/%u\n", errno, len, request->buf_size);
@@ -286,8 +291,6 @@ static int _lwip_ping_send (_lwip_ping_info_t *info)
 		}
 		else
 		{
-			request->time = send_time;
-
 			_lwip_ping_log("SEND: time=%u ipaddr=%s icmp_seq=%u size=%u\n",
 					request->time, ipaddr_ntoa(&request->remote_ip),
 					request->icmp_seq, request->buf_size);
@@ -446,6 +449,7 @@ static void _lwip_ping_report (_lwip_ping_info_t *info)
 	_lwip_ping_report_t report;
 
 	report.status = info->status;
+	report.background = info->background;
 
 	switch (info->status)
 	{
@@ -484,6 +488,9 @@ static void _lwip_ping_report (_lwip_ping_info_t *info)
 		info->params.report_cb(&report);
 }
 
+static volatile bool g_lwip_ping_running = false;
+static volatile bool g_lwip_ping_stop = false;
+
 static int _lwip_ping_run (_lwip_ping_info_t *info)
 {
 	int wait_time;
@@ -496,7 +503,7 @@ static int _lwip_ping_run (_lwip_ping_info_t *info)
 		goto _lwip_ping_done;
 	}
 
-	for (i = 0 ; i < info->params.count ; i++)
+	for (i = 0 ; i < info->params.count && !g_lwip_ping_stop ; i++)
 	{
 		_lwip_ping_update(info);
 
@@ -511,8 +518,13 @@ static int _lwip_ping_run (_lwip_ping_info_t *info)
 
 /*		_lwip_ping_debug("wait_time=%d\n", wait_time); */
 
-		if (wait_time > 0)
-			_lwip_ping_delay(wait_time);
+		while (wait_time > 0 && !g_lwip_ping_stop)
+		{
+			int delay = wait_time > 10 ? 10 : wait_time;
+
+			_lwip_ping_delay(delay);
+			wait_time -= delay;
+		}
 	}
 
 _lwip_ping_done:
@@ -524,63 +536,14 @@ _lwip_ping_done:
 
 /**********************************************************************************************/
 
-/* #define _LWIP_PING_TASK_RUN */
-
-#ifdef _LWIP_PING_TASK_RUN
-
-static void _lwip_ping_task (void *pvParameters)
-{
-	_lwip_ping_info_t *info = pvParameters;
-
-	if (info)
-		_lwip_ping_run(info);
-}
-
-static int _lwip_ping_task_create (_lwip_ping_info_t *info)
-{
-	TaskHandle_t *pxCreatedTask = &info->task;
-	UBaseType_t uxPriority = uxTaskPriorityGet(NULL) - 1;
-	unsigned short usStackDepth = 512 / sizeof(StackType_t);
-	void *pvParameters = info;
-	BaseType_t status;
-
-	status = xTaskCreate(_lwip_ping_task, "LWIP_PING",
-					usStackDepth, pvParameters, uxPriority, pxCreatedTask);
-	if (status != pdPASS)
-		return -1;
-
-	return 0;
-}
-
-static void _lwip_ping_task_delete (_lwip_ping_info_t *info)
-{
-	if (info->task)
-		vTaskDelete(info->task);
-}
-
-#endif /* #ifdef _LWIP_PING_TASK_RUN */
-
-/**********************************************************************************************/
-
 #define _LWIP_PING_INFO_STATIC
 
 #ifdef _LWIP_PING_INFO_STATIC
 static _lwip_ping_info_t g_lwip_ping_info;
 #endif
 
-void _lwip_ping_stop (_lwip_ping_info_t *info)
+static void _lwip_ping_release (_lwip_ping_info_t *info)
 {
-	if (!info)
-		return;
-
-	_lwip_ping_log("STOP\n");
-
-#ifdef _LWIP_PING_TASK_RUN
-	_lwip_ping_task_delete(info);
-#else
-
-#endif
-
 #ifdef _LWIP_PING_INFO_STATIC
 	memset(info, 0, sizeof(_lwip_ping_info_t));
 #else
@@ -588,13 +551,72 @@ void _lwip_ping_stop (_lwip_ping_info_t *info)
 #endif
 }
 
-int _lwip_ping_start (_lwip_ping_params_t *params)
+static void _lwip_ping_task (void *pvParameters)
+{
+	_lwip_ping_info_t *info = pvParameters;
+
+	_lwip_ping_run(info);
+	_lwip_ping_release(info);
+
+	g_lwip_ping_running = false;
+
+	vTaskDelete(NULL);
+}
+
+static int _lwip_ping_task_create (_lwip_ping_info_t *info)
+{
+	UBaseType_t uxPriority = uxTaskPriorityGet(NULL);
+	unsigned short usStackDepth = 2048 / sizeof(StackType_t);
+	BaseType_t status;
+
+	if (uxPriority > 1)
+		uxPriority--;
+
+	status = xTaskCreate(_lwip_ping_task, "LWIP_PING",
+					usStackDepth, info, uxPriority, &info->task);
+	if (status != pdPASS)
+		return -1;
+
+	return 0;
+}
+
+void _lwip_ping_stop (void)
+{
+	int i;
+
+	if (!g_lwip_ping_running)
+		return;
+
+	_lwip_ping_log("STOP\n");
+
+	g_lwip_ping_stop = true;
+
+	/* wait for the background ping to finish (max 3 sec) */
+	for (i = 0 ; i < 300 && g_lwip_ping_running ; i++)
+		_lwip_ping_delay(10);
+
+	/* keep the request pending if the ping is still running */
+	if (!g_lwip_ping_running)
+		g_lwip_ping_stop = false;
+}
+
+int _lwip_ping_start (_lwip_ping_params_t *params, bool background)
 {
 	_lwip_ping_info_t *info;
 	int ret;
 
 	if (!params)
 		return -1;
+
+	/* a new background ping replaces the one already running in the background */
+	if (g_lwip_ping_running && background)
+		_lwip_ping_stop();
+
+	if (g_lwip_ping_running)
+	{
+		_lwip_ping_error("START: already running\n");
+		return -1;
+	}
 
 #ifdef _LWIP_PING_INFO_STATIC
 	info = &g_lwip_ping_info;
@@ -604,19 +626,33 @@ int _lwip_ping_start (_lwip_ping_params_t *params)
 		return -1;
 #endif
 
+	memset(info, 0, sizeof(_lwip_ping_info_t));
 	memcpy(&info->params, params, sizeof(_lwip_ping_params_t));
+	info->background = background;
 
-	_lwip_ping_log("START: remote_ip=%s interval=%u count=%u, size=%u\n",
+	_lwip_ping_log("START: remote_ip=%s interval=%u count=%u, size=%u, background=%d\n",
 				ipaddr_ntoa(&info->params.remote_ip),
-				info->params.interval, info->params.count, info->params.data_size);
+				info->params.interval, info->params.count, info->params.data_size, background);
 
-#ifdef _LWIP_PING_TASK_RUN
-	ret = _lwip_ping_task_create(info);
-#else
-	ret = _lwip_ping_run(info);
+	g_lwip_ping_stop = false;
+	g_lwip_ping_running = true;
 
-	_lwip_ping_stop(info);
-#endif
+	if (background)
+	{
+		ret = _lwip_ping_task_create(info);
+		if (ret != 0)
+		{
+			g_lwip_ping_running = false;
+			_lwip_ping_release(info);
+		}
+	}
+	else
+	{
+		ret = _lwip_ping_run(info);
+
+		_lwip_ping_release(info);
+		g_lwip_ping_running = false;
+	}
 
 	return ret;
 }

@@ -120,12 +120,18 @@ NETIFFILES= \
 	bridgeif_fdb.c \
 	slipif.c
 
+# iperf test tool (CONFIG_LWIP_IPERF=n drops it). Kept at its place in the
+# list so the link order, and the image, stay as before.
+ifneq ($(CONFIG_LWIP_IPERF),n)
+LWIP_IPERF_PORTING = nrc_iperf.c
+endif
+
 # PORTING_FILES
 LWIP_PORTING = \
 	sys_arch.c \
 	wlif.c \
 	nrc_ping.c \
-	nrc_iperf.c \
+	$(LWIP_IPERF_PORTING) \
 	nrc_lwip.c
 
 # LWIP NAT FILES
@@ -145,9 +151,13 @@ LWIP_PORTING_ETH = \
 endif
 
 LWIP_APP= \
-	ping_task.c \
+	ping_task.c
+
+ifneq ($(CONFIG_LWIP_IPERF),n)
+LWIP_APP+= \
 	nrc_iperf_tcp.c\
-	nrc_iperf_udp.c\
+	nrc_iperf_udp.c
+endif
 
 # IPv4
 LWIP_APP+= \

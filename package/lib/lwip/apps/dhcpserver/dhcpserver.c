@@ -21,6 +21,9 @@
 #include "lwip/dns.h"
 #include "dhcpserver.h"
 #include "lwip/etharp.h"
+#include "lwip/sys.h"
+#include "lwip/timeouts.h"
+#include "lwip/tcpip.h"
 
 #include "netif/wlif.h"
 #include "nrc_lwip.h"
@@ -156,6 +159,23 @@ list_node* dhcps_add_client(u32_t ip, u8_t *mac, u32_t lease_time)
 	if (client == NULL) {
 		return NULL;
 	}
+
+	for (pnode = plist; pnode != NULL; pnode = pnode->pnext) {
+		struct dhcps_pool* existing = pnode->pnode;
+
+		if (existing->ip.addr == ip && memcmp(existing->mac, mac, 6) != 0) {
+			/* JIRA#IS-1140: never lease one address twice - that includes
+			 * duplicates a fast connect record restores from an older run. */
+			CPA("[dhcps] ip %"U16_F".%"U16_F".%"U16_F".%"U16_F
+				" already leased to " MACSTR ", not leased to " MACSTR "\n",
+				ip4_addr1_16(&existing->ip), ip4_addr2_16(&existing->ip),
+				ip4_addr3_16(&existing->ip), ip4_addr4_16(&existing->ip),
+				MAC2STR(existing->mac), MAC2STR(mac));
+			mem_free(client);
+			return NULL;
+		}
+	}
+	pnode = NULL;
 
 	client->ip.addr = ip;
 	memcpy(client->mac, mac, sizeof(client->mac));
@@ -624,14 +644,27 @@ static u8_t parse_options(u8_t* optptr, s16_t len)
 	while (optptr < end) {
 		LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: (s16_t)*optptr = %d\n", (s16_t)*optptr));
 
+		/* RFC 2132 3.1: pad is a single byte without a length, and may sit
+		 * between options. Same walk as dhcps_find_option(). */
+		if (*optptr == 0) {
+			optptr++;
+			continue;
+		}
+		/* an option running past the message ends the walk */
+		if (*optptr != DHCP_OPTION_END &&
+			(optptr + 1 >= end || optptr + 2 + optptr[1] > end))
+			break;
+
 		switch ((s16_t) *optptr) {
 
 			case DHCP_OPTION_MSG_TYPE:	//53
-				type = *(optptr + 2);
+				if (optptr[1] >= 1)
+					type = *(optptr + 2);
 				break;
 
 			case DHCP_OPTION_REQ_IPADDR://50
-				if (memcmp((char*) &client.addr, (char*) optptr + 2, 4) == 0) {
+				if (optptr[1] == 4 &&
+					memcmp((char*) &client.addr, (char*) optptr + 2, 4) == 0) {
 					LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: DHCP_OPTION_REQ_IPADDR = 0 ok\n"));
 					s.state = DHCPS_STATE_ACK;
 				} else {
@@ -687,6 +720,246 @@ static u8_t parse_options(u8_t* optptr, s16_t len)
 	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: return s.state = %d\n", s.state));
 
 	return s.state;
+}
+
+/*
+ * JIRA#IS-1140: the lease table lives in RAM only. After a server reboot the
+ * clients restored by fast connect keep their addresses, so handing out the
+ * pool from its start duplicates them. Before giving a new client an address,
+ * skip the ones known to be used by someone else and ARP-probe a candidate
+ * nobody has been seen with. The server retries held offers after the ARP
+ * reply window, without waiting for the client's next DISCOVER retransmit.
+ */
+#define DHCPS_PROBE_WAIT_MS		500
+#define DHCPS_PROBE_VALID_MS	10000
+
+typedef bool (*dhcps_offer_retry_fn)(struct dhcps_msg *msg, uint16_t len);
+
+/* Retry ARP-held DISCOVERs on the TCP/IP thread, without waiting for clients'
+ * exponential DHCP retransmission. One probe remains shared by candidate IP. */
+#define DHCPS_PENDING_MAX 32
+#define DHCPS_OFFER_RETRY_MS 500
+#define DHCPS_PENDING_MAX_MS 30000
+
+struct dhcps_pending_offer {
+	struct dhcps_pending_offer *next;
+	struct dhcps_msg msg;
+	dhcps_offer_retry_fn retry;
+	uint16_t len;
+	u32_t started;
+};
+
+static struct dhcps_pending_offer *pending_offers;
+static unsigned int pending_offer_count;
+static bool pending_offer_timer;
+
+static void dhcps_retry_offers(void *arg)
+{
+	(void)arg;
+	pending_offer_timer = false;
+	while (pending_offers) {
+		struct dhcps_pending_offer *offer = pending_offers;
+		if (sys_now() - offer->started < DHCPS_PENDING_MAX_MS &&
+			!offer->retry(&offer->msg, offer->len))
+			break;
+		pending_offers = offer->next;
+		pending_offer_count--;
+		mem_free(offer);
+	}
+	if (pending_offers) {
+		pending_offer_timer = true;
+		sys_timeout(DHCPS_OFFER_RETRY_MS, dhcps_retry_offers, NULL);
+	}
+}
+
+static bool dhcps_defer_offer(struct dhcps_msg *msg, uint16_t len, dhcps_offer_retry_fn retry)
+{
+	struct dhcps_pending_offer **tail = &pending_offers;
+	struct dhcps_pending_offer *offer;
+	if (!retry || len > sizeof(msg->options) - 4)
+		return false;
+	while (*tail && memcmp((*tail)->msg.chaddr, msg->chaddr, 6))
+		tail = &(*tail)->next;
+	offer = *tail;
+	if (!offer) {
+		if (pending_offer_count >= DHCPS_PENDING_MAX)
+			return false;
+		offer = mem_malloc(sizeof(*offer));
+		if (!offer)
+			return false;
+		memset(offer, 0, sizeof(*offer));
+		offer->started = sys_now();
+		*tail = offer;
+		pending_offer_count++;
+	}
+	/* Keep the newest xid/options, without extending an existing probe wait. */
+	memcpy(&offer->msg, msg, 240 + len);
+	offer->msg.unicast = (msg->flags & PP_HTONS(0x8000)) == 0;
+	offer->len = len;
+	offer->retry = retry;
+	if (!pending_offer_timer) {
+		pending_offer_timer = true;
+		sys_timeout(DHCPS_OFFER_RETRY_MS, dhcps_retry_offers, NULL);
+	}
+	return true;
+}
+
+static void dhcps_cancel_offer(const uint8_t *mac)
+{
+	struct dhcps_pending_offer **link = &pending_offers;
+	while (*link) {
+		struct dhcps_pending_offer *offer = *link;
+		if (memcmp(offer->msg.chaddr, mac, 6) == 0) {
+			*link = offer->next;
+			pending_offer_count--;
+			mem_free(offer);
+			break;
+		}
+		link = &offer->next;
+	}
+	if (!pending_offers && pending_offer_timer) {
+		sys_untimeout(dhcps_retry_offers, NULL);
+		pending_offer_timer = false;
+	}
+}
+
+static void dhcps_clear_pending_offers(void)
+{
+	sys_untimeout(dhcps_retry_offers, NULL);
+	pending_offer_timer = false;
+	while (pending_offers) {
+		struct dhcps_pending_offer *offer = pending_offers;
+		pending_offers = offer->next;
+		mem_free(offer);
+	}
+	pending_offer_count = 0;
+}
+static ip4_addr_t probe_ip;
+static u32_t probe_time;
+
+static u8_t *dhcps_find_option(struct dhcps_msg *m, u16_t len, u8_t code)
+{
+	u8_t *opt = &m->options[4];
+	u8_t *end = &m->options[4] + len;
+
+	while (opt + 1 < end && *opt != DHCP_OPTION_END) {
+		if (*opt == 0) {	/* pad */
+			opt++;
+			continue;
+		}
+		if (opt + 2 + opt[1] > end)
+			break;
+		if (*opt == code)
+			return opt;
+		opt += opt[1] + 2;
+	}
+	return NULL;
+}
+
+/* 1: known on the network, 0: unknown; *other: known and owned by another MAC.
+ * With strict, any host answering for it in the ARP table counts as another
+ * owner: an address held twice shows only one of its owners there. */
+static int dhcps_ip_known(const ip4_addr_t *ip, const u8_t *mac, bool strict, bool *other)
+{
+	list_node *n;
+	struct eth_addr *eth = NULL;
+	const ip4_addr_t *ipret = NULL;
+
+	*other = false;
+	if (ip->addr == server_address.addr) {
+		*other = true;
+		return 1;
+	}
+	for (n = plist; n != NULL; n = n->pnext) {
+		struct dhcps_pool *pool = n->pnode;
+
+		if (pool->ip.addr == ip->addr) {
+			*other = memcmp(pool->mac, mac, 6) != 0;
+			return 1;
+		}
+	}
+	if (softap_if && etharp_find_addr(softap_if, ip, &eth, &ipret) >= 0 && eth) {
+		*other = strict || memcmp(eth->addr, mac, 6) != 0;
+		return 1;
+	}
+	return 0;
+}
+
+#define DHCPS_PICK_OK		1	/* client_address is free for this client */
+#define DHCPS_PICK_SILENT	0	/* no reply (probing, or nothing to hand out) */
+#define DHCPS_PICK_NAK		(-1)	/* refuse without creating a lease */
+
+/* Choose client_address for a client without a lease */
+static s8_t dhcps_pick_free_ip(struct dhcps_msg *m, u16_t len)
+{
+	u32_t start = lwip_ntohl(dhcps_lease.start_ip.addr);
+	u32_t end = lwip_ntohl(dhcps_lease.end_ip.addr);
+	u8_t *opt = dhcps_find_option(m, len, DHCP_OPTION_MSG_TYPE);
+	u8_t type = (opt && opt[1] >= 1) ? opt[2] : 0;
+	u8_t *req_opt = dhcps_find_option(m, len, DHCP_OPTION_REQ_IPADDR);
+	ip4_addr_t req;
+	u32_t h, i;
+	bool other;
+
+	/* renew / init-reboot of an address we lost track of: keep it if free */
+	req.addr = 0;
+	if (req_opt && req_opt[1] == 4)
+		memcpy(&req.addr, req_opt + 2, 4);
+	else if (type == DHCPREQUEST)
+		memcpy(&req.addr, m->ciaddr, 4);
+	h = lwip_ntohl(req.addr);
+	if (req.addr && h >= start && h <= end) {
+		dhcps_ip_known(&req, m->chaddr, false, &other);
+		if (!other) {
+			client_address.addr = req.addr;
+			if (type == DHCPREQUEST && !req_opt)
+				renew = true;
+			return DHCPS_PICK_OK;
+		}
+		CPA("[dhcps] %s in use by another host, refused to " MACSTR "\n",
+			ip4addr_ntoa(&req), MAC2STR(m->chaddr));
+	}
+
+	/* a REQUEST for an address it cannot have: NAK so it starts over with a
+	 * DISCOVER, instead of acking whatever the pool pointer happens to be */
+	if (type == DHCPREQUEST)
+		return DHCPS_PICK_NAK;
+	if (type != DHCPDISCOVER)
+		return DHCPS_PICK_SILENT;
+
+	h = lwip_ntohl(client_address.addr);
+	if (h < start || h > end)
+		h = start;
+	for (i = 0; i <= end - start; i++) {
+		ip4_addr_t cand;
+
+		cand.addr = lwip_htonl(h);
+		if (!dhcps_ip_known(&cand, m->chaddr, true, &other)) {
+			u32_t age = sys_now() - probe_time;
+
+			client_address.addr = cand.addr;
+			/* ARP tests the candidate IP, not the requesting MAC. Sharing the
+			 * result prevents concurrent clients from restarting this timer. */
+			if (probe_ip.addr == cand.addr &&
+				age < DHCPS_PROBE_VALID_MS) {
+				/* probed already: offer once the reply window has passed */
+				return age >= DHCPS_PROBE_WAIT_MS ? DHCPS_PICK_OK : DHCPS_PICK_SILENT;
+			}
+			probe_ip.addr = cand.addr;
+			probe_time = sys_now();
+			etharp_request(softap_if, &cand);
+			return DHCPS_PICK_SILENT;
+		}
+		if (!other) {
+			client_address.addr = cand.addr;
+			return DHCPS_PICK_OK;
+		}
+		CPA("[dhcps] %s in use by another host, not offered to " MACSTR "\n",
+			ip4addr_ntoa(&cand), MAC2STR(m->chaddr));
+		h = (h >= end) ? start : h + 1;
+	}
+	/* pool exhausted: never hand out an address someone else holds */
+	return DHCPS_PICK_SILENT;
 }
 
 /******************************************************************************
@@ -754,6 +1027,17 @@ static s16_t parse_msg(struct dhcps_msg* m, u16_t len)
 		if (client_address_plus.addr > dhcps_lease.end_ip.addr) {
 			client_address.addr = first_address.addr;
 		}
+		{
+			s8_t pick = dhcps_pick_free_ip(m, len);
+			if (pick == DHCPS_PICK_SILENT)
+				return 0;	/* retry after the ARP reply window */
+			if (pick == DHCPS_PICK_NAK) {
+#if defined(NRC_DHCP_SERVER_UNICAST_RESPONSE) && (NRC_DHCP_SERVER_UNICAST_RESPONSE == 1) && (LWIP_IPV6 == 0)
+				m->unicast = 0;	/* no address to unicast to: broadcast */
+#endif
+				return DHCPS_STATE_NAK;
+			}
+		}
 
 		if (client_address.addr > dhcps_lease.end_ip.addr) {
 			client_address_plus.addr = dhcps_lease.start_ip.addr;
@@ -769,6 +1053,9 @@ static s16_t parse_msg(struct dhcps_msg* m, u16_t len)
 					addr_tmp.addr++;
 					client_address_plus.addr = htonl(addr_tmp.addr);
 				}
+			}
+			else {
+				return 0;	/* no lease (taken, or out of memory): do not answer */
 			}
 		}
 
@@ -815,6 +1102,20 @@ static s16_t parse_msg(struct dhcps_msg* m, u16_t len)
  * 				  port -- the remote port from which the packet was received
  * Returns      : none
 *******************************************************************************/
+static bool dhcps_retry_offer(struct dhcps_msg *msg, uint16_t len)
+{
+	s16_t state = parse_msg(msg, len);
+	if (state == DHCPS_STATE_OFFER)
+		send_offer(msg);
+	return state != 0;
+}
+
+/* BOOTP fixed fields (236 B) and the magic cookie */
+#define DHCPS_MSG_MIN_LEN	(DHCP_MSG_LEN + 4)
+/* Up to the end of options[]. The fields after it are the server's own, and
+ * their size depends on LWIP_IPV6, so not sizeof(struct dhcps_msg). */
+#define DHCPS_MSG_MAX_LEN	(DHCP_MSG_LEN + sizeof(((struct dhcps_msg *)0)->options))
+
 static void handle_dhcp(void* arg,
                         struct udp_pcb* pcb,
                         struct pbuf* p,
@@ -822,15 +1123,22 @@ static void handle_dhcp(void* arg,
                         u16_t port)
 {
 	struct dhcps_msg* pmsg_dhcps = NULL;
-	s16_t tlen;
-	u16_t i;
-	u16_t dhcps_msg_cnt = 0;
-	u8_t* p_dhcps_msg = NULL;
-	u8_t* data;
+	u16_t len;
+	u16_t opt_len;
+	s16_t state = 0;
 
 	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> receive a packet\n"));
 
 	if (p == NULL) {
+		return;
+	}
+
+	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> p->tot_len = %d\n", p->tot_len));
+
+	/* JIRA#MACSW-1398: a message without the magic cookie is not DHCP, and
+	 * its option length would go negative */
+	if (p->tot_len < DHCPS_MSG_MIN_LEN) {
+		pbuf_free(p);
 		return;
 	}
 
@@ -841,46 +1149,39 @@ static void handle_dhcp(void* arg,
 		return;
 	}
 
-	p_dhcps_msg = (u8_t*)pmsg_dhcps;
-	tlen = p->tot_len;
-	data = p->payload;
-
-	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> p->tot_len = %d\n", tlen));
-	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> p->len = %d\n", p->len));
-
-	for (i = 0; i < p->len; i++) {
-		p_dhcps_msg[dhcps_msg_cnt++] = data[i];
-#if DHCPS_DEBUG_DATA
-		LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("%02x ", data[i]));
-		if ((i + 1) % 16 == 0) {
-			LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("\n"));
-		}
-#endif
+	/* JIRA#MACSW-1398: copy the whole pbuf chain, but never past options[].
+	 * The options a server needs come first; the rest of a longer message
+	 * is not read (usually padding after END). */
+	len = LWIP_MIN(p->tot_len, DHCPS_MSG_MAX_LEN);
+	if (pbuf_copy_partial(p, pmsg_dhcps, len, 0) != len) {
+		goto out;
 	}
-
-	if (p->next != NULL) {
-		LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> p->next != NULL\n"));
-		LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> p->next->tot_len = %d\n", p->next->tot_len));
-		LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> p->next->len = %d\n", p->next->len));
-
-		data = p->next->payload;
-
-		for (i = 0; i < p->next->len; i++) {
-			p_dhcps_msg[dhcps_msg_cnt++] = data[i];
+	opt_len = len - DHCPS_MSG_MIN_LEN;
 #if DHCPS_DEBUG_DATA
-			LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("%02x ", data[i]));
+	{
+		u16_t i;
+		for (i = 0; i < len; i++) {
+			LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("%02x ", ((u8_t*)pmsg_dhcps)[i]));
 			if ((i + 1) % 16 == 0) {
 				LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("\n"));
 			}
-#endif
 		}
 	}
+#endif
 	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> parse_msg(p)\n"));
 #if defined(NRC_DHCP_SERVER_UNICAST_RESPONSE) && (NRC_DHCP_SERVER_UNICAST_RESPONSE == 1) && (LWIP_IPV6 == 0)
 	pmsg_dhcps->unicast = ((pmsg_dhcps->flags & PP_HTONS(0x8000)) == 0);
 #endif
 
-	switch (parse_msg(pmsg_dhcps, tlen - 240)) {
+	state = parse_msg(pmsg_dhcps, opt_len);
+	if (state != 0) {
+		dhcps_cancel_offer(pmsg_dhcps->chaddr);
+	} else {
+		u8_t *type = dhcps_find_option(pmsg_dhcps, opt_len, DHCP_OPTION_MSG_TYPE);
+		if (type && type[1] >= 1 && type[2] == DHCPDISCOVER)
+			dhcps_defer_offer(pmsg_dhcps, opt_len, dhcps_retry_offer);
+	}
+	switch (state) {
 
 		case DHCPS_STATE_OFFER:
 			LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> DHCPD_STATE_OFFER\n"));
@@ -900,6 +1201,7 @@ static void handle_dhcp(void* arg,
 		default :
 			break;
 	}
+out:
 	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps: handle_dhcp-> pbuf_free(p)\n"));
 
 	pbuf_free(p);
@@ -967,6 +1269,8 @@ static void wifi_softap_init_dhcps_lease(u32_t ip)
 *******************************************************************************/
 void dhcps_start(struct ip_info* info, struct netif *net_if)
 {
+	int locked = sys_core_lock();
+
 	if (net_if->dhcps_pcb != NULL) {
 		udp_remove(net_if->dhcps_pcb);
 	}
@@ -985,10 +1289,12 @@ void dhcps_start(struct ip_info* info, struct netif *net_if)
 	wifi_softap_init_dhcps_lease(server_address.addr);
 	client_address_plus.addr = dhcps_lease.start_ip.addr;
 	udp_bind(pcb_dhcps, IP_ADDR_ANY, DHCPS_SERVER_PORT);
+	udp_bind_netif(pcb_dhcps, net_if);
 	udp_recv(pcb_dhcps, handle_dhcp, NULL);
 	LWIP_DEBUGF(DHCPS_DEBUG | LWIP_DBG_TRACE, ("dhcps:dhcps_start->udp_recv function Set a receive callback handle_dhcp for UDP_PCB pcb_dhcps\n"));
 
 	softap_if = net_if;
+	sys_core_unlock(locked);
 }
 
 /******************************************************************************
@@ -999,6 +1305,24 @@ void dhcps_start(struct ip_info* info, struct netif *net_if)
 *******************************************************************************/
 void dhcps_stop(void)
 {
+	bool locked = false;
+
+	/*
+	 * Called from application tasks: take the core lock so the OFFER retry
+	 * timer and the DHCP RX callback (tcpip thread) cannot run while the
+	 * pending offers, the PCB and the client list are torn down. The lock
+	 * is not recursive: skip it when the caller already holds it (e.g. a
+	 * stop issued from an lwIP callback).
+	 */
+#if LWIP_TCPIP_CORE_LOCKING
+	if (xSemaphoreGetMutexHolder(lock_tcpip_core.mut) !=
+			xTaskGetCurrentTaskHandle()) {
+		LOCK_TCPIP_CORE();
+		locked = true;
+	}
+#endif
+	dhcps_clear_pending_offers();
+	ip4_addr_set_zero(&probe_ip);	/* no probe result across a restart */
 	udp_disconnect(pcb_dhcps);
 
 	if (softap_if->dhcps_pcb != NULL) {
@@ -1011,6 +1335,8 @@ void dhcps_stop(void)
 		dhcps_remove_client(n);
 	}
 	softap_if = NULL;
+	if (locked)
+		UNLOCK_TCPIP_CORE();
 }
 
 bool wifi_softap_set_dhcps_lease(struct dhcps_lease* please)

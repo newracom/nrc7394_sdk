@@ -8,6 +8,7 @@ void lmac_detect_rxbuf_discard();
 void lmac_init_recovery_test_timer();
 void lmac_run_test_timer_modem_recovery(uint32_t interval, int32_t count);
 void lmac_run_modem_recovery();
+void lmac_set_modem_recovery_suppress(bool suppress);
 void lmac_show_stats_modem_recovery();
 void lmac_show_keyinfo_modem_recovery();
 void hal_lmac_rf_recovery();

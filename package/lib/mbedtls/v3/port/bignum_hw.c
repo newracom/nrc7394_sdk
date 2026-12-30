@@ -13,6 +13,8 @@
 #include "mbedtls/platform_util.h"
 #include "mbedtls/error.h"
 #include "drv_sec.h"
+#include "bignum_mont_nrc.h"
+#define NRC_BN_PORT_GUARD() NRC_BN_SESSION_GUARD()
 
 #include <string.h>
 #include "mbedtls/platform.h"
@@ -31,12 +33,13 @@
 #define BITS_TO_LIMBS(i)  ( (i) / biL + ( (i) % biL != 0 ) )
 #define CHARS_TO_LIMBS(i) ( (i) / ciL + ( (i) % ciL != 0 ) )
 
+/* Number of limbs in use (0 for zero); results are sized from it. */
 static uint32_t bignum_get_real_length(const mbedtls_mpi *X)
 {
-    int j;
-    for( j = (X->n-1); j > 0; j-- )
-        if( X->p[j] != 0 )
-            return j+1;
+    size_t j;
+    for( j = X->n; j > 0; j-- )
+        if( X->p[j - 1] != 0 )
+            return j;
     return 0;
 }
 
@@ -57,11 +60,11 @@ static int bignum_cmp_idx(const mbedtls_mpi *X, const mbedtls_mpi *Y)
     else if(i < j)
         return -j;
     
-    for(;i > 0; i--)    
+    for(;i > 0; i--)
     {
-        s = (X->p[i] > Y->p[i]);
+        s = (X->p[i - 1] > Y->p[i - 1]);
 
-        if(X->p[i] != Y->p[i])
+        if(X->p[i - 1] != Y->p[i - 1])
         {
             return s * i;
         }
@@ -76,6 +79,7 @@ static int bignum_cmp_idx(const mbedtls_mpi *X, const mbedtls_mpi *Y)
  */
 int mbedtls_mpi_shift_l_hw( mbedtls_mpi *X, size_t count )
 {
+    NRC_BN_PORT_GUARD();
     int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
     size_t i, v0, t1;
     mbedtls_mpi_uint r0 = 0, r1;
@@ -136,6 +140,7 @@ cleanup:
  */
 int mbedtls_mpi_shift_r_hw( mbedtls_mpi *X, size_t count )
 {
+    NRC_BN_PORT_GUARD();
     size_t i, v0, v1, ret = 0;
     mbedtls_mpi_uint r0 = 0, r1;
 
@@ -195,6 +200,7 @@ int mbedtls_mpi_shift_r_hw( mbedtls_mpi *X, size_t count )
  */
 int mbedtls_mpi_add_abs_hw( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B )
 {
+    NRC_BN_PORT_GUARD();
     int ret;
     size_t i, j;
     mbedtls_mpi_uint *o, *p, c, tmp = 0;
@@ -264,6 +270,7 @@ int mbedtls_mpi_add_abs_hw( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_
  */
 int mbedtls_mpi_sub_abs_hw( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B )
 {
+    NRC_BN_PORT_GUARD();
     mbedtls_mpi TB;
     int ret = 0;
     size_t n;
@@ -317,6 +324,7 @@ int mbedtls_mpi_sub_abs_hw( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_
  */
 int mbedtls_mpi_mul_mpi_hw( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B )
 {
+    NRC_BN_PORT_GUARD();
     int ret = 0;
     size_t i, j;
 
@@ -373,6 +381,7 @@ int mbedtls_mpi_mul_mpi_hw( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_
  */
 int mbedtls_mpi_mod_mpi_hw( mbedtls_mpi *R, const mbedtls_mpi *A, const mbedtls_mpi *B )
 {
+    NRC_BN_PORT_GUARD();
     int ret = 0;
     int length, sig;
     size_t i, j;
@@ -428,7 +437,8 @@ int mbedtls_mpi_mod_mpi_hw( mbedtls_mpi *R, const mbedtls_mpi *A, const mbedtls_
         return -1;
     }
 
-    if(sig < 0)
+    /* A < 0: R = B - (|A| mod B), except that a multiple of B stays 0. */
+    if(sig < 0 && mbedtls_mpi_cmp_int(R, 0) != 0)
     {
         R->s = 1;
         mbedtls_mpi_sub_mpi(R, B, R);
@@ -448,6 +458,7 @@ int mbedtls_mpi_mod_mpi_hw( mbedtls_mpi *R, const mbedtls_mpi *A, const mbedtls_
  */
 int mbedtls_mpi_mul_mpi_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B, const mbedtls_mpi *C )
 {
+    NRC_BN_PORT_GUARD();
     int length, sig;
     size_t i, j, k;
 
@@ -507,7 +518,8 @@ int mbedtls_mpi_mul_mpi_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const mbe
         return -1;
     }
 
-    if(sig < 0)
+    /* A * B < 0: X = C - (|A * B| mod C), except that 0 stays 0. */
+    if(sig < 0 && mbedtls_mpi_cmp_int(X, 0) != 0)
     {
         X->s = 1;
         mbedtls_mpi_sub_abs(X, C, X);
@@ -522,6 +534,7 @@ int mbedtls_mpi_mul_mpi_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const mbe
  */
 int mbedtls_mul_mod_ready( const mbedtls_mpi *N )
 {
+    NRC_BN_PORT_GUARD();
     if (bignum_get_real_length(N) > 16) {
         return( MBEDTLS_ERR_MPI_BAD_INPUT_DATA );
     }
@@ -546,6 +559,7 @@ int mbedtls_mul_mod_ready( const mbedtls_mpi *N )
  */
 int mbedtls_mul_mod_start( const mbedtls_mpi *A, const mbedtls_mpi *B, const mbedtls_mpi *N )
 {
+    NRC_BN_PORT_GUARD();
     int i, j;
 
     if (A->s * B->s < 0) {
@@ -576,6 +590,7 @@ int mbedtls_mul_mod_start( const mbedtls_mpi *A, const mbedtls_mpi *B, const mbe
  */
 int mbedtls_mul_mod_done( mbedtls_mpi *X, const mbedtls_mpi *N )
 {
+    NRC_BN_PORT_GUARD();
     mbedtls_mpi_shrink(X, N->n);
     mbedtls_mpi_lset(X, 0);
     if (bignum_is_done()) {
@@ -596,6 +611,7 @@ int mbedtls_mul_mod_done( mbedtls_mpi *X, const mbedtls_mpi *N )
  */
 int mbedtls_mul_mod( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B, const mbedtls_mpi *N )
 {
+    NRC_BN_PORT_GUARD();
     return mbedtls_mul_mod_start( A, B, N ) | mbedtls_mul_mod_done( X, N );
 }
 
@@ -604,6 +620,7 @@ int mbedtls_mul_mod( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B,
  */
 int mbedtls_mpi_exp_int_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const uint32_t b, const mbedtls_mpi *C )
 {
+    NRC_BN_PORT_GUARD();
     int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
     int sig;
     mbedtls_mpi T;
@@ -689,7 +706,8 @@ int mbedtls_mpi_exp_int_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const uin
 
     mbedtls_mpi_copy( X, &T );
 
-    if (sig < 0) {
+    /* Odd power of A < 0: X = C - (|A|^b mod C), except that 0 stays 0. */
+    if (sig < 0 && mbedtls_mpi_cmp_int(X, 0) != 0) {
         X->s = 1;
         mbedtls_mpi_sub_abs(X, C, X);
         X->s = C->s;
@@ -709,6 +727,7 @@ cleanup:
  */
 int mbedtls_mpi_sub_mpi_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B, const mbedtls_mpi *C )
 {
+    NRC_BN_PORT_GUARD();
     int length;
     int k;
 
@@ -768,6 +787,7 @@ int mbedtls_mpi_sub_mpi_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const mbe
  */
 int mbedtls_mpi_add_mpi_mod_mpi( mbedtls_mpi *X, const mbedtls_mpi *A, const mbedtls_mpi *B, const mbedtls_mpi *C )
 {
+    NRC_BN_PORT_GUARD();
     int length;
     int i,j,k;
     mbedtls_mpi_uint tmp;

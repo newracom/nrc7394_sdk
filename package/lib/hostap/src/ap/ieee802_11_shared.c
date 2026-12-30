@@ -918,6 +918,9 @@ void ap_copy_sta_supp_op_classes(struct sta_info *sta,
 				 const u8 *supp_op_classes,
 				 size_t supp_op_classes_len)
 {
+#ifndef CONFIG_NRC_LEAN_AP
+	/* NRC: without it, no copy: only the ctrl_iface STA dump reads it
+	 * (CONFIG_NRC_LEAN_AP, see check_ext_capab()) */
 	if (!supp_op_classes)
 		return;
 	os_free(sta->supp_op_classes);
@@ -928,6 +931,7 @@ void ap_copy_sta_supp_op_classes(struct sta_info *sta,
 	sta->supp_op_classes[0] = supp_op_classes_len;
 	os_memcpy(sta->supp_op_classes + 1, supp_op_classes,
 		  supp_op_classes_len);
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 }
 
 

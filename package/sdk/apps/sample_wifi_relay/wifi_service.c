@@ -14,9 +14,9 @@ extern struct netif br_netif;
 
 nrc_err_t relay_start_softap(WIFI_CONFIG *param)
 {
-	if (nrc_wifi_get_recovered_by_fast_connect(AP_INTERFACE)) {
-		return NRC_SUCCESS;
-	}
+	if (nrc_wifi_get_recovered_by_fast_connect(AP_INTERFACE))
+		return wifi_apply_tx_power(AP_INTERFACE, param) == WIFI_SUCCESS
+			? NRC_SUCCESS : NRC_FAIL;
 
 	nrc_usr_print("[%s] Trying to start Soft AP (SSID:%s, S1G_CH:%d , BW:%d)\n", \
 			 __func__, (char *)param->ssid,  (int)param->channel,  (int)param->bw);
@@ -66,6 +66,9 @@ nrc_err_t relay_start_softap(WIFI_CONFIG *param)
 		return WIFI_FAIL;
 	}
 
+	if (wifi_apply_tx_power(AP_INTERFACE, param) != WIFI_SUCCESS)
+		return NRC_FAIL;
+
 	if(nrc_wifi_softap_start(AP_INTERFACE) != WIFI_SUCCESS) {
 		nrc_usr_print("[%s] Fail to start sotftap\n", __func__);
 		return WIFI_FAIL_SOFTAP;
@@ -82,9 +85,9 @@ nrc_err_t relay_connect_to_ap(WIFI_CONFIG* param)
 	count = 10;
 	dhcp_server = param->dhcp_server;
 
-	if (nrc_wifi_get_recovered_by_fast_connect(STA_INTERFACE)) {
-		return NRC_SUCCESS;
-	}
+	if (nrc_wifi_get_recovered_by_fast_connect(STA_INTERFACE))
+		return wifi_apply_tx_power(STA_INTERFACE, param) == WIFI_SUCCESS
+			? NRC_SUCCESS : NRC_FAIL;
 
 	if (wifi_init_with_vif(STA_INTERFACE, param)!= WIFI_SUCCESS) {
 		nrc_usr_print ("[%s] ASSERT! Fail for init\n", __func__);

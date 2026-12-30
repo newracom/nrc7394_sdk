@@ -28,6 +28,10 @@
 #include "wifi_connect_common.h"
 
 #define MAX_RETRY 10
+/*
+ * Fast connect: the first sleep after a power-on restore needs no wait of
+ * the application's own; the SDK holds it (below, before the sleep loop).
+ */
 
 #ifdef NRC7292
 //#define WAKEUP_GPIO_PIN 15
@@ -147,6 +151,16 @@ check_again:
 #endif
 
 	ifconfig_display_all();
+
+	/*
+	 * After a fast connect power-on restore the firmware probes the AP; one
+	 * that dropped this station while it was off answers by ending the link.
+	 * The SDK holds the first sleep request below until that answer is in
+	 * (up to 2.5 s after the restore, 4.5 s on a WPA3-SAE / OWE / DPP link)
+	 * and fails it if the link went: the station rejoins (check_again).
+	 * Nothing to do here; api_ps.h has the numbers.
+	 */
+
 
 	while (1) {
 		if(ps_mode){

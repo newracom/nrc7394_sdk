@@ -9,6 +9,7 @@
 #include "lmac_ps_common.h"
 #include "protocol_11ah.h"
 #include "lmac_11ah.h"
+#include "util_tx_suppress.h"
 
 #define	MAX_AVAILABLE_HW_VERSION	2047
 #define	DEFAULT_HW_VERSION	65535
@@ -136,6 +137,8 @@ typedef struct _CCA_RESULT_4M
 
 #define lmac_set_manual_mcs(x, y)		set_manual_mcs(x, y)
 #define lmac_get_manual_mcs(x)		get_manual_mcs(x)
+#define lmac_set_tx_min_mcs(x)		set_tx_min_mcs(x)
+#define lmac_get_tx_min_mcs()		get_tx_min_mcs()
 
 #else
 void        lmac_set_pv1(int vif_id, bool en);
@@ -205,6 +208,9 @@ int         lmac_get_cipher_icv_length(int type);
 bool        lmac_sec_add_key(int vif_id, struct cipher_def *lmc, bool dummy);
 bool        lmac_sec_del_key(int vif_id, struct cipher_def *lmc);
 bool        lmac_sec_del_key_all(int vif_id);
+#if defined(INCLUDE_STA_REJOIN_FIX) && defined(INCLUDE_7393_7394_WORKAROUND)
+int         lmac_sec_show_key_slots(void);
+#endif
 bool        lmac_sec_wait_for_result(int result);
 void        lmac_set_basic_rate(int vif_id, uint32_t basic_rate_set);
 uint32_t    lmac_get_tsf_timer_high(int vif_id);
@@ -238,6 +244,8 @@ int8_t      lmac_get_ibss_vif_id();
 void        lmac_set_cfo_cal_en(bool en);
 void		lmac_inc_bcmc_cnt(uint8_t bcmc_cnt);
 uint8_t		lmac_get_bcmc_cnt(void);
+void		lmac_clear_bcmc_cnt(void);
+void		lmac_dec_bcmc_cnt(void);
 void        lmac_uplink_request(LMAC_TXBUF *buf);
 void        lmac_uplink_request2(LMAC_TXBUF *buf, int txque, bool reschedule);
 void        lmac_uplink_request_non_filtered (LMAC_TXBUF *buf);
@@ -294,6 +302,7 @@ bool        get_sig_rx_aggregation(LMAC_RXHDR *rxhdr);
 uint8_t		get_sig_rx_mcs (LMAC_RXHDR *rxhdr);
 uint8_t 	get_sig_rx_response_ind (LMAC_RXHDR *rxhdr);
 bool 		get_sig_rx_ndp_ind (LMAC_RXHDR *rxhdr);
+uint16_t 	get_sig_rx_length(LMAC_RXHDR *rxhdr);
 void        lmac_set_bpn_register(uint8_t bpn);
 void        lmac_show_test_config_modem_recovery();
 #if defined(NRC7292)
@@ -334,6 +343,11 @@ void lmac_task_send_queue(LMacEvent evt, uint8_t sub_evt);
 bool lmac_support_lbt (void);
 void lmac_lbt_init(uint16_t cs_duration, uint32_t pause_time, uint32_t tx_resume_time);
 void lmac_lbt_deinit(void);
+void lmac_lbt_set_tx_recovery_time(void);
+bool lmac_lbt_long_cs(void);
+void lmac_lbt_init_band(uint16_t s1g_freq);
+void lmac_lbt_restore(uint16_t cs_time, uint32_t pause_time, uint32_t tx_resume_time);
+void lmac_lbt_update_band(uint16_t s1g_freq);
 void lmac_lbt_set_cs_time(uint16_t cs_time);
 uint16_t lmac_lbt_get_cs_time();
 void lmac_lbt_set_cs_time_upper(uint16_t quotient);
@@ -344,14 +358,23 @@ void lmac_lbt_set_resume_time(uint32_t resume_time);
 uint32_t lmac_lbt_get_resume_time();
 void lmac_lbt_set_backup_aifsn(uint8_t ac, uint8_t aifsn);
 uint8_t lmac_lbt_get_backup_aifsn(uint8_t ac);
-bool lmac_check_tx_pause_flag();
+bool lmac_check_tx_pause_flag(uint32_t duration);
+void lmac_update_last_tsf(uint32_t time);
+uint32_t lmac_lbt_get_last_tsf(void);
 #if defined(INCLUDE_LEGACY_ACK)
 void lmac_set_ack_configure(uint8_t type);
 #endif
 void lmac_set_sw_reset();
 void udelay(uint32_t delay);
 void mdelay(uint32_t delay);
+void lmac_sleep_ms(uint32_t ms);
 #if defined (INCLUDE_COMPENSATE_TXPWR_W_TEMP)
 bool lmac_get_txpwr_compensate_debug();
 #endif
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+bool lmac_get_bypass_ctrl_mode();
+void lmac_set_bypass_ctrl_mode(bool enable);
+bool lmac_get_snr_feedback_by_normal_ack();
+void lmac_set_snr_feedback_by_normal_ack(bool enable);
+#endif //defined(INCLUDE_TPC_BY_NORMAL_ACK)
 #endif /* HAL_LMAC_COMMON_H */

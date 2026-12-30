@@ -24,6 +24,21 @@
 //AP_INFO : 2 GTKs(idx_1, idx_2),  STA_INFO : 2 PTKs (idx_0)
 #define MAX_UINFO_KEY_ID 2
 
+/* UMAC INFO Event */
+#define UMAC_INFO_ID "UINFO"
+
+typedef enum {
+	UMAC_INFO_EVENT_ALLOC = 0,
+	UMAC_INFO_EVENT_DEALLOC,
+	UMAC_INFO_EVENT_MAX
+} UMAC_INFO_EVENT;
+
+typedef struct {
+	uint8_t vif_id;
+	uint16_t aid;
+	uint8_t *addr;
+} umac_info_event_param;
+
 /* STA's State */
 typedef enum _STA_STATE{
 	INVALID = 0xF,
@@ -67,6 +82,7 @@ typedef struct _SN_INFO {
 	RX_QOS_SN qos_rx_sn[MAX_TID];
 	TX_QOS_SN qos_tx_sn[MAX_TID];
 	uint16_t rx_sn: 12;
+	uint16_t rx_sn_valid: 1;	/* 0 = no frame received yet */
 } __attribute__((packed)) SN_INFO;
 
 /* AMPDU Info */
@@ -106,11 +122,14 @@ typedef struct _S1G_CAPA {
 #else
 	uint8_t reserved2: 2;
 #endif
-#if (dot11TWTGroupingSupport == 1)
+	uint8_t rawoperation_support:1;
 	uint8_t twtgrouping_support:1;
-	uint8_t reserved3: 7;
-#endif
+	uint8_t reserved3: 6;
 	uint8_t rx_s1gmcs_map:8;
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+	uint8_t tpc:1;
+	uint8_t tpc_reserved:7;
+#endif
 } __attribute__((packed)) S1G_CAPA;
 
 /* Security Info */
@@ -232,7 +251,7 @@ typedef struct _APINFO{
 	PN_INFO m_pn;
 #endif
 #if defined(INCLUDE_TWT_SUPPORT)
-	TWT_INFO m_twt;
+	TWT_INFO m_twt __attribute__((aligned(4)));
 #endif /* defined(INCLUDE_TWT_SUPPORT) */
 	SECURITY_INFO m_security;
 	KEY_INFO m_key;
@@ -259,17 +278,21 @@ typedef struct _STAINFO {
 	uint8_t reserved : 4;
 #endif
 	STA_BASIC_INFO m_binfo;
+#if defined(INCLUDE_AGG)
 	AMPDU_INFO m_ampdu[MAX_AC];
+#endif
 	// BSS_IDLE_INFO m_bssidle;
 	S1G_CAPA m_s1g;
+#if defined(INCLUDE_SN)
 	SN_INFO m_sn;
+#endif
 	KEY_INFO m_key;
 #if defined(INCLUDE_PV1)
 	PN_INFO m_pn;
 #endif
 #if defined(INCLUDE_TWT_SUPPORT)
 #if (TWT_AP_TARGET_SUPPORT != 0)
-	TWT_INFO m_twt;
+	TWT_INFO m_twt __attribute__((aligned(4)));
 #endif
 #endif
 #if defined(INCLUDE_STA_SIG_INFO)

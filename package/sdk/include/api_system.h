@@ -60,6 +60,34 @@ void nrc_reset_rtc(void);
 void nrc_sw_reset(void);
 
 /**********************************************
+ * @fn nrc_err_t nrc_set_modem_power(bool power_on)
+ *
+ * @brief Power the modem/RF domain off or back on. While off, all TX/RX
+ *        including beacons stops, the RF is switched off and the modem
+ *        domain is powered down; the CPU and peripherals keep running.
+ *        In a CONFIG_EXT_RAM build the modem domain is only held in reset
+ *        and stays powered (its memory is used by the CPU), so only the
+ *        RF current is removed. Powering back on restores the modem state
+ *        and normal operation resumes.
+ *
+ * @param power_on: true to power the modem on, false to power it off
+ *
+ * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ ***********************************************/
+nrc_err_t nrc_set_modem_power(bool power_on);
+
+/**********************************************
+ * @fn nrc_err_t nrc_get_modem_power(bool *power_on)
+ *
+ * @brief Get the current modem/RF domain power state
+ *
+ * @param power_on: A pointer to store the state (true = on)
+ *
+ * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ ***********************************************/
+nrc_err_t nrc_get_modem_power(bool *power_on);
+
+/**********************************************
  * @fn nrc_err_t nrc_get_user_factory(char* data, uint16_t buf_len)
  *
  * @brief Get user factory data
@@ -228,13 +256,31 @@ nrc_err_t nrc_get_flash_device_info(uint8_t* data, uint16_t len);
 
 
 /**********************************************
+ * The user data area and fast connect: fast connect keeps its records in
+ * LittleFS on this area (the flash map's USER_DATA region). While fast
+ * connect is in use - turned on (NVS key fast_connect 1, the application's
+ * NRC_WIFI_FAST_CONNECT, nrc_wifi_set_fast_connect(true), AT+WFASTCONN=1) at
+ * the boot or since, until the next boot - the area belongs to LittleFS:
+ * nrc_erase_user_data_area(), nrc_write_user_data() and nrc_read_user_data()
+ * return NRC_FAIL, nrc_get_user_data_area_address() / _size() return 0, and
+ * nrc_user_data_area_owned() returns true. Turning fast connect on takes the
+ * area: data written there before is lost to LittleFS's format.
+ ***********************************************/
+#if defined(INCLUDE_STANDALONE) && defined(INCLUDE_FAST_CONNECT)
+bool nrc_user_data_area_owned(void);
+#else
+static inline bool nrc_user_data_area_owned(void) { return false; }
+#endif
+
+
+/**********************************************
  * @fn     uint32_t nrc_get_user_data_area_address(void)
  *
  * @brief  Get the base address of the user data area in flash memory.
  *
  * @param  void
  *
- * @return The base address of the user data area.
+ * @return The base address of the user data area (0: none, or LittleFS's while fast connect is in use).
  ***********************************************/
 uint32_t nrc_get_user_data_area_address(void);
 
@@ -351,6 +397,10 @@ void nrc_set_jtag(bool enable);
  * @brief	Get the current battery voltage in millivolts.
  *			This function reads the value from the modem’s
  *			internal battery gauge (ADC channel 1).
+ *			It waits for a fresh sample of the channel (about 100~200 ms,
+ *			at most 300 ms), so call it from a task, not from an ISR.
+ *			While the platform entropy source uses the ADC, it waits for
+ *			that first (at most 2 s).
  *
  * @param	void
  *

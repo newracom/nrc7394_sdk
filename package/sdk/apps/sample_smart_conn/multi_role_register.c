@@ -111,7 +111,13 @@ static int tfota_get_parent_mac(uint8_t mac[6])
 	memset(mac, 0, 6);
 	memset(&info, 0, sizeof(info));
 
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+	/* the role's uplink: a station's is vif 0 (vif 1 logged "Fail to get
+	 * ap_info" at every register and gave no parent) */
+	st = nrc_wifi_get_ap_info(get_system_type() == ROLE_STATION ? 0 : 1, &info);
+#else
 	st = nrc_wifi_get_ap_info(1, &info);
+#endif
 	if (st != WIFI_SUCCESS)
 		return -1;
 

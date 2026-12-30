@@ -49,6 +49,16 @@ enum {
 	RC_MODE_MAX,
 };
 
+/* MACSW-694: RC profile (default/stable). Comment out to exclude from build. */
+#define INCLUDE_RC_4M_PROFILE
+
+#if defined(INCLUDE_RC_4M_PROFILE)
+enum {
+	RC_PROFILE_DEFAULT = 0,
+	RC_PROFILE_STABLE  = 1,	/* min_rssi candidate filter on (4M ch) */
+};
+#endif
+
 
 #define RC_USE_RAND_PROBE_RSSI_CAP    /* use random probe using rssi cap */
 //#undef RC_USE_RAND_PROBE_RSSI_CAP    /* use random probe using rssi cap */
@@ -156,6 +166,9 @@ typedef struct _RC_INFO {
 #if defined(RC_USE_CAP_BASE_RETRY0_RANGE_N)
 	uint8_t probe_range_n; /* random probe range */
 #endif
+#if defined(INCLUDE_RC_4M_PROFILE)
+	uint8_t profile;       /* RC_PROFILE_DEFAULT/STABLE */
+#endif
 
 } RC_INFO;
 
@@ -197,9 +210,23 @@ void 	lmac_rc_reset_start_index(int vif_id);
 const struct _rate_entry* lmac_rc_get_entry(int vif_id);
 const struct _rate_entry* lmac_rc_get_max_entry(int vif_id);
 
+/* The beacon MCS (default 10, which goes at 1 MHz). An MCS but 10 goes at
+ * the channel's width, unless the beacon's 1 MHz is on (lmac_bcn_1m_set(),
+ * after lmac_bcn_mcs_set(), which turns it off): at 1 MHz on the primary,
+ * where MCS 10 goes. With 1 MHz on, the MCS outlives a beacon restart
+ * (lmac_bcn_mcs_init()). */
 void lmac_bcn_mcs_init(uint8_t vif_id);
 void lmac_bcn_mcs_set(uint8_t vif_id, uint8_t val);
 uint8_t lmac_bcn_mcs_get(uint8_t vif_id);
+extern bool g_bcn_1m[2];
+static inline void lmac_bcn_1m_set(uint8_t vif_id, bool enable)
+{
+	g_bcn_1m[vif_id] = enable;
+}
+static inline bool lmac_bcn_1m_get(uint8_t vif_id)
+{
+	return g_bcn_1m[vif_id];
+}
 
 void lmac_rc_initialize();
 void lmac_rc_node_initialize (int i, PER_NODE *n);
@@ -232,6 +259,10 @@ void lmac_rc_restore_org_param(void);
 
 void lmac_rc_show_rc_info(void);
 void lmac_rc_get_rc_info(uint32_t* ewma, uint16_t* update_interval_ms, uint16_t* probe_interval_ms);
+#if defined(INCLUDE_RC_4M_PROFILE)
+void lmac_rc_set_profile(uint8_t profile);
+uint8_t lmac_rc_get_profile(void);
+#endif
 
 
 uint8_t lmac_get_max_rc_bandwidth(int vif_id);
@@ -247,6 +278,7 @@ uint8_t lmac_rc_get_mode2_mcs (uint8_t vif_id, uint16_t aid);
 double lmac_rc_mcs_to_rate (uint8_t vif_id, uint8_t bw, uint8_t mcs);
 
 void lmac_rc_channel_updated (/* uint8_t vif_id, */ bw_t bw);
+void lmac_rc_hold_channel_update(bool hold);
 
 #endif /* HAL_LMAC_RATE_CONTROL_H */
 

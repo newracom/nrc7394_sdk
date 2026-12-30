@@ -63,9 +63,56 @@ enum nrc_ps_gpio_ext {
  *
  * @param sleep_ms: duration for deep sleep. The unit is ms. (>= 1000ms)
  *
+ * @note Fast connect: after a power-on restore of the link the SDK holds
+ *       the first such request made while connected (it blocks; not
+ *       connected, the call sleeps alone and is not held) until the AP
+ *       has answered the restore's probe: normally 2.5 s after the
+ *       restore (4.5 s with PMF), up to 5.3 s (7.3 s) on the 210-station
+ *       base; never more than 5.5 s (11.5 s), 9.2 s (15.2 s) on the
+ *       210-station base. It fails if the link went; from an interrupt,
+ *       the timer, tcpip or supplicant task or before the scheduler it
+ *       fails at once; do not call it from the SYSTEM Task (console;
+ *       the task the watchdog watches) (see
+ *       nrc_wifi_get_recovered_by_fast_connect()).
+ * @note Call it once the device has its IP. A packet still waiting for
+ *       its ARP reply would be lost in deep sleep: connected, the call first
+ *       waits for that reply, up to 1 s (with TWT: the agreed wake interval
+ *       + 1 s up to a 10 s interval, else 3 s), before the PM1. Without a
+ *       reply (server off, wrong address) that packet is dropped and the
+ *       device sleeps: check the server's answer and send it again. Not
+ *       from the tcpip thread (an lwIP callback): there it cannot wait.
+ * @note Connected without TWT, the PM1 goes once there has been no TX or RX
+ *       for the idle time set by nrc_ps_set_nontim_idle_ms() (default 30 ms),
+ *       so a frame still in its retries is sent first; the call returns that
+ *       much later. RX delays the PM1 only while frames keep coming closer
+ *       than the idle time. If the PM1 gets no ACK within 20 s or the link is
+ *       lost, it returns NRC_FAIL and the device stays awake.
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ *         On NRC_FAIL the device stays awake. Check nrc_wifi_get_state():
+ *         - WIFI_STATE_CONNECTED: call it again to sleep.
+ *         - WIFI_STATE_DISCONNECTED (link lost): connect again first. Called
+ *           without a link, it sleeps alone and the wake has no link either.
+ *         NRC_ERR_TWT_NO_AGREEMENT: TWT is started but the AP has not agreed
+ *         yet; the device stays awake. Check nrc_ps_twt_get_status() and
+ *         call again, or call nrc_ps_twt_stop() to sleep without TWT.
+ *         Test for failure with != NRC_SUCCESS.
  ***********************************************/
 nrc_err_t nrc_ps_deep_sleep(uint64_t sleep_ms);
+
+/**********************************************
+ * @fn nrc_err_t nrc_ps_set_nontim_idle_ms(uint32_t ms)
+ *
+ * @brief Set the idle time a connected nonTIM sleep (nrc_ps_deep_sleep()
+ *        without TWT) waits with no TX or RX before it sends its PM1.
+ *
+ * @param ms: 0 sleeps at once (the earlier behavior), 1 ~ 10000 ms.
+ *
+ * @note The value is not kept over a deep sleep: after each wake it is 30 ms
+ *       again, so call it in the app start code to keep another value.
+ *
+ * @return NRC_SUCCESS, or NRC_FAIL if ms is over 10000. Default 30 ms.
+ ***********************************************/
+nrc_err_t nrc_ps_set_nontim_idle_ms(uint32_t ms);
 
 /**********************************************
  * @fn nrc_err_t nrc_ps_sleep_alone(uint64_t sleep_ms)
@@ -78,6 +125,11 @@ nrc_err_t nrc_ps_deep_sleep(uint64_t sleep_ms);
  * @param sleep_ms: duration for deep sleep. The unit is ms. (>= 1000ms)
  *                  Listen interval should be greater than sleep duration
  *
+ * @note Fast connect: not held after a power-on restore of the link (a
+ *       sleep that leaves the link: nothing to keep). The sleeps that keep
+ *       it are held until the AP has answered the restore's probe
+ *       (nrc_ps_wifi_tim_deep_sleep(), nrc_ps_deep_sleep();
+ *       nrc_wifi_get_recovered_by_fast_connect() has the details).
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/
 nrc_err_t nrc_ps_sleep_alone(uint64_t sleep_ms);
@@ -101,13 +153,38 @@ nrc_err_t nrc_ps_sleep_forever();
  *        The WiFi wakes up if Traffic Indication Map signal received or sleep duration expired.
  *        If sleep_ms is set to 0, the device will wakeup only for TIM traffic.
  *
- * @param idle_timout_ms: wait time before entering the modem sleep. The unit is ms.  (0 <= time < 10000ms)
+ * @param idle_timout_ms: wait time before entering the modem sleep. The unit is ms.  (0 <= time <= 10000ms;
+ *                        a larger value is replaced by 100ms)
  *
  * @param sleep_ms: duration for deep sleep. The unit is ms. (0(not use) or time >= 1000ms)
  *                  Listen interval should be greater than sleep duration
+ *                  With TWT on, the wake comes at the first SP after sleep_ms
  *
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ *         On NRC_FAIL the device stays awake. Check nrc_wifi_get_state():
+ *         - WIFI_STATE_CONNECTED: call it again to sleep.
+ *         - WIFI_STATE_DISCONNECTED (link lost): connect again first. Called
+ *           without a link, it always fails.
+ *         NRC_ERR_TWT_NO_AGREEMENT: TWT is started but the AP has not agreed
+ *         yet; the device stays awake. Check nrc_ps_twt_get_status() and
+ *         call again, or call nrc_ps_twt_stop() to sleep without TWT.
+ *         Test for failure with != NRC_SUCCESS.
  *
+ * @note Fast connect: after a power-on restore of the link the SDK holds
+ *       the first such request (it blocks) until the AP has answered the
+ *       restore's probe: normally 2.5 s after the restore (4.5 s with
+ *       PMF), up to 5.3 s (7.3 s) on the 210-station base; never more
+ *       than 5.5 s (11.5 s), 9.2 s (15.2 s) on the 210-station base. It
+ *       fails if the link went; from an interrupt, the timer, tcpip or
+ *       supplicant task or before the scheduler it fails at once (see
+ *       nrc_wifi_get_recovered_by_fast_connect()).
+ * @note Call it once the device has its IP. A packet still waiting for
+ *       its ARP reply would be lost in deep sleep: the call first waits for
+ *       that reply, up to 1 s (with TWT: the agreed wake interval + 1 s up
+ *       to a 10 s interval, else 3 s), before the PM1. Without a reply
+ *       (server off, wrong address) that packet is dropped and the device
+ *       sleeps: check the server's answer and send it again. Not from the
+ *       tcpip thread (an lwIP callback): there it cannot wait.
  * @NOTE tim-mode deep sleep consumpts more power than nontim by checking beacons periodically during deep sleep
  ***********************************************/
 nrc_err_t nrc_ps_wifi_tim_deep_sleep(uint32_t idle_timout_ms, uint32_t sleep_ms);
@@ -172,8 +249,12 @@ nrc_err_t nrc_ps_set_wakeup_source(uint8_t wakeup_source);
  * @fn nrc_err_t nrc_ps_wakeup_reason(uint8_t *reason);
  *
  * @brief   Get the wakeup reason
+ *        After an abnormal wakeup (beacon loss in TIM deep sleep, invalid retention) it reports
+ *        NRC_WAKEUP_REASON_COLDBOOT, but the user data is kept: load it on every boot.
  *
- * @param reason: NRC_WAKEUP_REASON_COLDBOOT : Device boot without sleep.
+ * @param reason: NRC_WAKEUP_REASON_COLDBOOT : Device boot without sleep
+ *                  (also a power-on / reset that fast connect restored the
+ *                  link from flash on: the retention was cleared).
  *                NRC_WAKEUP_REASON_RTC : NONTIM sleep wakeup after time expired.
  *                NRC_WAKEUP_REASON_GPIO : Wakeup after GPIO asserted.
  *                NRC_WAKEUP_REASON_TIM : TIM mode sleep wakeup.
@@ -283,6 +364,11 @@ nrc_err_t  nrc_ps_add_gpio_callback(bool net_init, scheduled_callback func);
  *
  * @brief    Start the scheduled deep sleep configured using nrc_ps_add_schedule.
  *
+ * @note Fast connect: not held after a power-on restore of the link (a
+ *       sleep that leaves the link: nothing to keep). The sleeps that keep
+ *       it are held until the AP has answered the restore's probe
+ *       (nrc_ps_wifi_tim_deep_sleep(), nrc_ps_deep_sleep();
+ *       nrc_wifi_get_recovered_by_fast_connect() has the details).
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/
 nrc_err_t nrc_ps_start_schedule();
@@ -294,6 +380,11 @@ nrc_err_t nrc_ps_start_schedule();
  *        This function is used to sleep after none-scheduled wakeup such as GPIO interrupt.
  *
  *
+ * @note Fast connect: not held after a power-on restore of the link (a
+ *       sleep that leaves the link: nothing to keep). The sleeps that keep
+ *       it are held until the AP has answered the restore's probe
+ *       (nrc_ps_wifi_tim_deep_sleep(), nrc_ps_deep_sleep();
+ *       nrc_wifi_get_recovered_by_fast_connect() has the details).
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/
 nrc_err_t nrc_ps_resume_deep_sleep();
@@ -304,6 +395,10 @@ nrc_err_t nrc_ps_resume_deep_sleep();
  * @brief Saves user-specific data into the retention memory for later retrieval.
  *        This function allows applications to store data that persists across
  *        deep sleep or other power-saving states.
+ *
+ *        The data is stored from the start of the area. nrc_wifi_set_config()
+ *        of wifi_common keeps its copy of WIFI_CONFIG at the end of the same
+ *        area, so an application using it must stay in front of that copy.
  *
  * @param data Pointer to the data to be saved.
  * @param size Size of the data to be saved in bytes. It must not exceed the
@@ -319,6 +414,7 @@ nrc_err_t nrc_ps_save_user_data(void* data, uint16_t size);
  * @brief Loads previously saved user-specific data from the retention memory.
  *        This function retrieves data stored by `nrc_ps_save_user_data` and
  *        copies it into the provided buffer.
+ *        Call it on every boot: an abnormal wakeup reports a cold boot but keeps the data.
  *
  * @param data Pointer to the buffer where the loaded data will be stored.
  * @param size Size of the buffer in bytes. It must not exceed the size of the
@@ -370,6 +466,111 @@ nrc_err_t nrc_wifi_ps_send_null_data(bool pm, int mcs);
  * @return If successful, returns NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/
 nrc_err_t nrc_wifi_ps_disable_null_data_pm0(bool disable);
+
+/** TWT setup command a STA sends (802.11 TWT Setup Command) */
+typedef enum {
+	NRC_TWT_SETUP_REQUEST = 0,	/* AP chooses the parameters */
+	NRC_TWT_SETUP_SUGGEST = 1,	/* AP may change the parameters */
+	NRC_TWT_SETUP_DEMAND = 2,	/* AP accepts these or rejects */
+} nrc_twt_setup_t;
+
+/** STA TWT settings (nrc_ps_twt_set_config()) */
+typedef struct {
+	uint64_t wake_interval_us;	/* TWT wake interval in us (e.g. 524288) */
+	uint32_t service_period_us;	/* SP (nominal minimum wake duration) in us, 256 us unit, up to 65280; 0: 65280 */
+	nrc_twt_setup_t setup;		/* setup command */
+	bool unannounced;		/* not supported: must be false (set_config fails) */
+	bool sp_only;			/* with deep sleep: TX only in the SP, sleep at its end */
+	bool dtim_wake;			/* TIM sleep: also check each DTIM beacon for group traffic (more power) */
+} nrc_twt_config_t;		/* zero-initialize it (memset or = {0}) before setting fields */
+
+/** STA TWT status (nrc_ps_twt_get_status()) */
+typedef struct {
+	bool active;			/* a TWT agreement with the AP is in use */
+	bool ap_support;		/* the AP answers TWT */
+	bool in_service;		/* now inside a service period */
+	uint64_t wake_interval_us;	/* agreed wake interval; 0: no agreement */
+	uint32_t service_period_us;	/* agreed SP */
+	uint64_t remaining_us;		/* time left in the current SP; 0 outside */
+	bool enabled;			/* nrc_ps_twt_start() called, also before the AP agrees */
+	uint64_t req_interval_us;	/* wake interval to request; 0 after nrc_ps_twt_stop() */
+} nrc_twt_status_t;		/* zero-initialize it; rebuild the app (the size changed) */
+
+/**********************************************
+ * @fn nrc_err_t nrc_ps_twt_set_config(const nrc_twt_config_t *config)
+ *
+ * @brief Set the STA TWT parameters (vif 0, station mode only).
+ *        Call before nrc_ps_twt_start(), before or after association.
+ *        With an agreement in use, the STA tears it down and sets it up
+ *        again with the new parameters.
+ *
+ * @param config: TWT settings. See nrc_twt_config_t.
+ *
+ * @note The STA sleeps between SPs only in a deep sleep: nrc_ps_deep_sleep()
+ *       wakes it every SP, nrc_ps_wifi_tim_deep_sleep() for DL or at the
+ *       first SP after sleep_ms. Inside an SP it sleeps after the dynamic
+ *       PS idle timeout or at the SP end, whichever comes first.
+ * @note TIM sleep checks only the beacon before each SP, so group
+ *       traffic (e.g. a broadcast ARP request) can wait a whole wake
+ *       interval. dtim_wake = true also checks each DTIM beacon and wakes
+ *       for group traffic, at the cost of a wake per DTIM period.
+ * @return NRC_SUCCESS, or NRC_FAIL on a bad value, unannounced = true
+ *         (not supported), a non-STA vif or a build without TWT.
+ *         The AP decides the interval it agrees: check
+ *         nrc_ps_twt_get_status() for the agreement and its interval.
+ ***********************************************/
+nrc_err_t nrc_ps_twt_set_config(const nrc_twt_config_t *config);
+
+/**********************************************
+ * @fn nrc_err_t nrc_ps_twt_start(void)
+ *
+ * @brief Enable TWT. The STA requests TWT at association, or right away
+ *        when already associated.
+ *
+ *        TX without deep sleep (no sleep API, used for certification):
+ *        frames are sent only inside the SP; ones sent outside it wait for
+ *        the next SP.
+ *        TX with deep sleep (nrc_ps_wifi_tim_deep_sleep / nrc_ps_deep_sleep):
+ *        frames go out at once, also outside the SP. The STA sleeps once
+ *        every frame is sent and, for TIM, it has been idle for idle_ms, so
+ *        the app may call the sleep API right after sending. A frame still
+ *        queued at the SP end can keep the STA awake up to the next SP.
+ *        The call returns when the AP has acked PM1; the sleep can come later.
+ *        nrc_twt_config_t.sp_only = true keeps deep sleep SP-only: the STA
+ *        sleeps at each SP end and frames still queued then are dropped.
+ *
+ *        Called again while TWT is on but no agreement runs (the AP rejected
+ *        it or did not answer), it sends the TWT Setup again. Space out such
+ *        calls when the AP keeps rejecting TWT.
+ *
+ * @return NRC_SUCCESS, or NRC_FAIL if no TWT config was set or the interval
+ *         is too short for the SP (TWT stays off), a non-STA vif or a build
+ *         without TWT.
+ ***********************************************/
+nrc_err_t nrc_ps_twt_start(void);
+
+/**********************************************
+ * @fn nrc_err_t nrc_ps_twt_stop(void)
+ *
+ * @brief Tear down the TWT agreement and disable TWT.
+ *        TWT stays off after a deep sleep wake. nrc_ps_twt_start() in the
+ *        same boot uses the wake interval set before; after a wake, call
+ *        nrc_ps_twt_set_config() first. Calling it again does nothing.
+ *
+ * @return NRC_SUCCESS, or NRC_FAIL on a non-STA vif or a build without TWT.
+ ***********************************************/
+nrc_err_t nrc_ps_twt_stop(void);
+
+/**********************************************
+ * @fn nrc_err_t nrc_ps_twt_get_status(nrc_twt_status_t *status)
+ *
+ * @brief Read the STA TWT state.
+ *
+ * @param status: filled on success. See nrc_twt_status_t.
+ *
+ * @return NRC_SUCCESS, or NRC_FAIL on a NULL pointer or a build without TWT.
+ ***********************************************/
+nrc_err_t nrc_ps_twt_get_status(nrc_twt_status_t *status);
 
 
 #ifdef __cplusplus

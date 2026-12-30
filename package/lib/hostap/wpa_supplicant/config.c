@@ -3449,7 +3449,9 @@ void wpa_config_update_psk(struct wpa_ssid *ssid)
 	wpa_hexdump_key(MSG_MSGDUMP, "PSK (from passphrase)",
 			ssid->psk, PMK_LEN);
 	ssid->psk_set = 1;
-	system_modem_api_ps_set_pmk(ssid->psk, PMK_LEN);
+	/* The retained PMK is the STA uplink's; a SoftAP PSK must not replace it */
+	if (ssid->mode != WPAS_MODE_AP)
+		system_modem_api_ps_set_pmk(ssid->psk, PMK_LEN);
 #endif /* CONFIG_NO_PBKDF2 */
 }
 

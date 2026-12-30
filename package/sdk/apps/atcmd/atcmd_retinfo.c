@@ -51,6 +51,8 @@ void atcmd_retinfo_init (void)
 			retinfo_atcmd_size, retinfo_user_size);
 	_atcmd_info(" - basic: addr=%p size=%d", &g_atcmd_retinfo->basic, sizeof(g_atcmd_retinfo->basic));
 
+	_atcmd_info(" - wifi: addr=%p size=%d", &g_atcmd_retinfo->wifi, sizeof(g_atcmd_retinfo->wifi));
+
 	ASSERT(retinfo_atcmd_size <= retinfo_user_size); 	
 }
 
@@ -59,5 +61,12 @@ void *atcmd_retinfo_basic_addr (void)
 	ASSERT(g_atcmd_retinfo);
 
 	return &g_atcmd_retinfo->basic;
+}
+
+void *atcmd_retinfo_wifi_addr (void)
+{
+	ASSERT(g_atcmd_retinfo);
+
+	return &g_atcmd_retinfo->wifi;
 }
 

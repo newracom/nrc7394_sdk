@@ -67,7 +67,6 @@ static int connect_to_server(WIFI_CONFIG *param)
 {
 	int sockfd;
 	struct sockaddr_in dest_addr;
-	int ret = 0;
 	int flag;
 	struct timeval tv;
 
@@ -154,10 +153,13 @@ static void send_data_to_server(WIFI_CONFIG *param, uint32_t send_data_size)
 	int data_index = 0;
 	int ret;
 	int err_retry = 0;
+	size_t sent = 0;
 
 	buf = (char*)nrc_mem_malloc(send_data_size);
-	if(!buf)
+	if(!buf) {
 		nrc_usr_print("%s: buffer allocation failed! size:%d\n", __func__, send_data_size);
+		return;
+	}
 
 	for (i = 0; i < (send_data_size-1); i++) {
 		buf[i] = 'A' + data_index;
@@ -178,11 +180,10 @@ static void send_data_to_server(WIFI_CONFIG *param, uint32_t send_data_size)
 						(void*)&client, uxTaskPriorityGet(NULL), NULL);
 #endif
 
-		while (1) {
-			ret = send(sockfd, buf, length, 0);
+		while (sent < length) {
+			ret = send(sockfd, buf + sent, length - sent, 0);
 			if(ret > 0) {
-				nrc_usr_print("%s sent %d bytes\n", __func__, length);
-				break;
+				sent += ret;
 			} else if(ret == 0) {
 				nrc_usr_print("%s Connection closed by the peer.\n", __func__);
 				break;
@@ -193,14 +194,17 @@ static void send_data_to_server(WIFI_CONFIG *param, uint32_t send_data_size)
 						_delay_ms(100);
 						nrc_usr_print("%s sent retry %d\n", __func__, err_retry);
 					} else {
-						nrc_usr_print("%s stopped : %d(%s)\n", __func__, ret, lwip_strerr(ret));
+						nrc_usr_print("%s stopped : %d(%s)\n", __func__, err, strerror(err));
 						break;
 					}
 				} else {
-					nrc_usr_print("%s stopped : %d(%s)\n", __func__, ret, lwip_strerr(ret));
+					nrc_usr_print("%s stopped : %d(%s)\n", __func__, err, strerror(err));
 					break;
 				}
 			}
+		}
+		if (sent == length) {
+			nrc_usr_print("%s sent %d bytes\n", __func__, (int)sent);
 		}
 	}
 
@@ -216,9 +220,9 @@ static void send_data_to_server(WIFI_CONFIG *param, uint32_t send_data_size)
 		/* One can remove below delay and the server will eventually clean up the server socket
 		   when the TCP FIN timeout reached. */
 		_delay_ms(300);
-		if(buf)
-			nrc_mem_free(buf);
 	}
+	if (buf)
+		nrc_mem_free(buf);
 }
 
 void enter_gpio_wakeup_mode(int wakeup_gpio)

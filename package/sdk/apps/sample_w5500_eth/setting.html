@@ -2,7 +2,7 @@
 <html lang="en-us">
 <head>
 <meta http-equiv="content-type" content="text/html; charset=utf-8">
-<title>Newracom Wireleass Bridge</title>
+<title>Newracom Wireless Bridge</title>
 <style type="text/css">
 html {
 color: #000;
@@ -33,51 +33,9 @@ min-width: 750px;
 </head>
 <body onload="initPage()">
 <script type="text/javascript">
-var channels = {
-US: [
-[9025, 1],[9035, 1],[9045, 1],[9055, 1],[9065, 1],
-[9075, 1],[9085, 1],[9095, 1],[9105, 1],[9115, 1],
-[9125, 1],[9135, 1],[9145, 1],[9155, 1],[9165, 1],
-[9175, 1],[9185, 1],[9195, 1],[9205, 1],[9215, 1],
-[9225, 1],[9235, 1],[9245, 1],[9255, 1],[9265, 1],
-[9275, 1],[9030, 2],[9050, 2],[9070, 2],[9090, 2],
-[9110, 2],[9130, 2],[9150, 2],[9170, 2],[9190, 2],
-[9210, 2],[9230, 2],[9250, 2],[9270, 2],[9060, 4],
-[9100, 4],[9140, 4],[9180, 4],[9220, 4],[9260, 4]],
-EU: [
-[8635, 1],[8645, 1],[8655, 1],[8665, 1],[8675, 1]],
-CN: [
-[7495, 1],[7505, 1],[7515, 1],[7525, 1],[7535, 1],
-[7545, 1],[7555, 1],[7565, 1],[7500, 2],[7520, 2],
-[7540, 2],[7560, 2],[7510, 4],[7550, 4]],
-NZ: [
-[9155, 1],[9165, 1],[9175, 1],[9185, 1],[9195, 1],
-[9205, 1],[9215, 1],[9225, 1],[9235, 1],[9245, 1],
-[9255, 1],[9265, 1],[9275, 1],[9170, 2],[9190, 2],
-[9210, 2],[9230, 2],[9250, 2],[9270, 2],[9180, 4],
-[9220, 4],[9260, 4]],
-AU: [
-[9155, 1],[9165, 1],[9175, 1],[9185, 1],[9195, 1],
-[9205, 1],[9215, 1],[9225, 1],[9235, 1],[9245, 1],
-[9255, 1],[9265, 1],[9275, 1],[9170, 2],[9190, 2],
-[9210, 2],[9230, 2],[9250, 2],[9270, 2],[9180, 4],
-[9220, 4],[9260, 4]],
-JP: [
-[9210, 1],[9230, 1],[9240, 1],[9250, 1],[9260, 1],
-[9270, 1],[9235, 2],[9245, 2],[9255, 2],[9265, 2],
-[9245, 4],[9255, 4]],
-K1: [
-[9215, 1],[9225, 1]],
-TW: [
-[8390, 1],[8400, 1],[8410, 1],[8420, 1],[8430, 1],
-[8440, 1],[8450, 1],[8460, 1],[8470, 1],[8480, 1],
-[8490, 1],[8500, 1],[8510, 1],[8395, 2],[8415, 2],
-[8435, 2],[8455, 2],[8475, 2],[8495, 2],[8405, 4],
-[8445, 4],[8485, 4]],
-K2: [
-[9255, 1],[9265, 1],[9275, 1],[9285, 1],[9295, 1],
-[9305, 1],[9270, 2],[9290, 2]]
-};
+var channels = %%WIFI_CHANNELS%%
+var channel_now = %%WIFI_CHANNEL_NOW%%
+var running_country = %%WIFI_COUNTRY_NOW%%
 var security = [["none", "None"], ["wpa2", "WPA2"], ["wpa3_owe", "WPA3-OWE"], ["wpa3_sae", "WPA3-SAE"]];
 var websocket;
 function initPage() {
@@ -87,6 +45,9 @@ var security = %%WIFI_SECURITY%%
 var password = %%WIFI_PASSWORD%%
 var country = %%WIFI_COUNTRY%%
 var channel = %%WIFI_CHANNEL%%
+var bw = %%WIFI_BW%%
+var bssid = %%WIFI_BSSID%%
+var hide_ssid = %%WIFI_HIDE_SSID%%
 var ip_mode = %%WIFI_IP_MODE%%
 var static_ip = %%WIFI_STATIC_IP%%
 var dhcp_server = %%WIFI_DHCP_SERVER%%
@@ -104,9 +65,28 @@ var nm = netmask.split('.')
 var gw = gateway.split('.')
 document.getElementById('mode').value = mode
 document.getElementById('ssid').value = ssid
+document.getElementById('bssid').value = bssid
+document.getElementById('bssid_lock').checked = bssid !== ''
+document.getElementById('hide_ssid').value = hide_ssid
 document.getElementById('password').value = password
+var country_select = document.getElementById('country')
+removeOptions(country_select)
+for (const cc in channels) {
+var cc_option = document.createElement("option");
+cc_option.value = cc
+cc_option.text = cc
+country_select.appendChild(cc_option);
+}
+if (!channels[country]) {
+channels[country] = [[channel, 0]]
+var country_option = document.createElement("option");
+country_option.value = country
+country_option.text = country
+document.getElementById('country').appendChild(country_option);
+}
 document.getElementById('country').value = country
-setChannels(country)
+setBandwidths(country, bw ? bw : channelBw(country, channel))
+fillChannels()
 document.getElementById('channel').value = channel
 document.getElementById('ip_mode').value = ip_mode
 document.getElementById('static_ip1').value = ipv4[0]
@@ -145,46 +125,226 @@ updateConnTimeout(conn_timeout)
 updateDisconnTimeout(disconn_timeout)
 updateTxPowerType(txpower_type)
 document.getElementById('security').value = security
+updateScanCountry()
 }
 function removeOptions(dropdown) {
 while (dropdown.options.length > 0) {
 dropdown.remove(0);
 }
 }
+function modeChanged(curMode) {
+changeMode(curMode)
+var country = document.getElementById('country').value
+var bw_val = document.getElementById('bw').value
+setBandwidths(country, curMode == 'sta' ? 0 : (bw_val == 0 ? '' : bw_val))
+fillChannels()
+var chan_select = document.getElementById('channel')
+if (curMode != 'sta' && chan_select.value == 0 && chan_select.options.length > 0)
+chan_select.value = chan_select.options[0].value
+}
 function changeMode(curMode) {
 hideShowChannel(curMode)
+hideShowSta(curMode)
 setSecurity(curMode)
 hideShowDHCPServer(curMode)
 }
-function setChannels(country_val) {
-var chan_select = document.getElementById('channel')
-removeOptions(chan_select)
-for (const chan of channels[country_val]) {
+function addOption(dropdown, value, text) {
 var option = document.createElement("option");
-option.value = chan[0];
-var chan_string = (chan[0].toFixed(1) / 10.0).toFixed(1);
-if (chan[1] == 1)
-option.text = chan_string + ' - 1 MHZ'
-else if (chan[1] == 2)
-option.text = chan_string + ' - 2 MHZ'
-else if (chan[1] == 4)
-option.text = chan_string + ' - 4 MHZ'
-else
-option.text = 'error'
-chan_select.appendChild(option);
+option.value = value
+option.text = text
+dropdown.appendChild(option);
 }
+function channelBw(country_val, freq) {
+for (const chan of channels[country_val]) {
+if (chan[0] == freq)
+return chan[1]
+}
+return 0
+}
+function setBandwidths(country_val, chosen) {
+var bw_select = document.getElementById('bw')
+var seen = []
+removeOptions(bw_select)
+if (document.getElementById('mode').value == 'sta')
+addOption(bw_select, 0, 'Auto (scan all channels)')
+for (const chan of channels[country_val]) {
+if (seen.indexOf(chan[1]) < 0 && !(chan[1] == 0 && bw_select.options.length > 0)) {
+seen.push(chan[1])
+addOption(bw_select, chan[1], chan[1] == 0 ? '-' : chan[1] + ' MHz')
+}
+}
+if (document.getElementById('mode').value != 'sta' && seen.indexOf(0) < 0)
+addOption(bw_select, 0, 'Any (Auto channel)')
+bw_select.value = chosen
+if (bw_select.value === '' && bw_select.options.length > 0)
+bw_select.value = bw_select.options[0].value
+}
+function updateScanCountry() {
+var changed = document.getElementById('country').value !== running_country
+document.getElementById('scan_btn').disabled = changed
+document.getElementById('chscan_btn').disabled = changed
+if (changed) {
+document.getElementById('scan_msg').textContent = 'Save and reboot to scan in this country'
+document.getElementById('chscan_msg').textContent = 'Save and reboot to scan in this country'
+}
+}
+function setChannels(country_val) {
+updateScanCountry()
+removeOptions(document.getElementById('ap_list'))
+removeOptions(document.getElementById('ch_list'))
+aps = []
+chs = []
+setBandwidths(country_val, document.getElementById('bw').value)
+fillChannels()
+}
+function fillChannels() {
+var chan_select = document.getElementById('channel')
+var country_val = document.getElementById('country').value
+var bw_val = Number(document.getElementById('bw').value)
+var chosen = chan_select.value
+removeOptions(chan_select)
+if (bw_val == 0 && document.getElementById('mode').value == 'sta')
+addOption(chan_select, 0, 'Auto')
+for (const chan of channels[country_val]) {
+if (chan[1] == bw_val && chan[0] != 0)
+addOption(chan_select, chan[0], (chan[0] / 10.0).toFixed(1) + ' MHz')
+}
+if (document.getElementById('mode').value != 'sta' && channelBw(country_val, channels[country_val][0][0]) != 0)
+addOption(chan_select, 0, 'Auto (least busy' + (channel_now ? ', now ' + (channel_now / 10.0).toFixed(1) + ' MHz' : '') + ')')
+chan_select.value = chosen
+if (chan_select.value === '' && chan_select.options.length > 0)
+chan_select.value = chan_select.options[0].value
+}
+var chs = []
+function scanChannels() {
+var btn = document.getElementById('chscan_btn')
+var msg = document.getElementById('chscan_msg')
+var list = document.getElementById('ch_list')
+btn.disabled = true
+msg.textContent = 'Scanning... (the AP sends nothing for some seconds)'
+fetch('/chscan?bw=' + document.getElementById('bw').value + '&country=' + encodeURIComponent(document.getElementById('country').value)).then(function (r) { return r.json() }).then(function (d) {
+btn.disabled = false
+if (d.error) {
+msg.textContent = 'Scan failed: ' + d.error
+return
+}
+chs = d.results
+removeOptions(list)
+addOption(list, '', 'the ' + chs.length + ' least busy')
+for (var i = 0; i < chs.length; i++)
+addOption(list, i, (chs[i][0] / 10.0).toFixed(1) + ' MHz, ' + chs[i][1] + ' MHz wide, busy ' + (chs[i][2] / 10.0).toFixed(1) + '%')
+list.style = chs.length ? '' : 'display:none;'
+msg.textContent = chs.length ? '' : 'No channel'
+}).catch(function () {
+btn.disabled = false
+msg.textContent = 'Scan failed'
+})
+}
+function chChosen(index) {
+if (index === '')
+return
+var ch = chs[Number(index)]
+var chan_select = document.getElementById('channel')
+var before = [document.getElementById('bw').value, chan_select.value]
+setBandwidths(document.getElementById('country').value, ch[1])
+fillChannels()
+chan_select.value = ch[0]
+if (chan_select.value === '') {
+setBandwidths(document.getElementById('country').value, before[0])
+fillChannels()
+chan_select.value = before[1]
+}
+}
+function showStations() {
+var btn = document.getElementById('stations_btn')
+var msg = document.getElementById('stations_msg')
+var out = document.getElementById('stations_list')
+btn.disabled = true
+fetch('/stations').then(function (r) { return r.json() }).then(function (d) {
+btn.disabled = false
+if (d.error) {
+msg.textContent = 'Failed: ' + d.error
+return
+}
+var lines = []
+for (const s of d.stations)
+lines.push(s.mac + '  AID ' + s.aid + '  RSSI ' + s.rssi + ' dBm  SNR ' + s.snr + ' dB  MCS tx ' + s.tx_mcs + ' / rx ' + s.rx_mcs)
+out.textContent = lines.join('\n')
+msg.textContent = d.stations.length + ' connected'
+}).catch(function () {
+btn.disabled = false
+msg.textContent = 'Failed'
+})
+}
+var aps = []
+function scanAps() {
+var btn = document.getElementById('scan_btn')
+var msg = document.getElementById('scan_msg')
+var list = document.getElementById('ap_list')
+btn.disabled = true
+msg.textContent = 'Searching... (the wireless link may drop for a few seconds)'
+fetch('/scan?country=' + encodeURIComponent(document.getElementById('country').value)).then(function (r) { return r.json() }).then(function (d) {
+btn.disabled = false
+if (d.error) {
+msg.textContent = 'Search failed: ' + d.error
+return
+}
+aps = d.results
+removeOptions(list)
+addOption(list, '', aps.length + ' found')
+for (var i = 0; i < aps.length; i++) {
+var sec_text = aps[i].sec
+for (const secval of security) {
+if (secval[0] == aps[i].sec)
+sec_text = secval[1]
+}
+addOption(list, i, aps[i].ssid + ' (' + aps[i].rssi + ' dBm, ' + (aps[i].freq / 10.0).toFixed(1) + ' MHz, ' + sec_text + ', ' + aps[i].bssid + ')')
+}
+list.style = aps.length ? '' : 'display:none;'
+msg.textContent = aps.length ? '' : 'No AP found'
+}).catch(function () {
+btn.disabled = false
+msg.textContent = 'Search failed'
+})
+}
+function apChosen(index) {
+if (index === '')
+return
+var ap = aps[Number(index)]
+setBandwidths(document.getElementById('country').value, 0)
+fillChannels()
+document.getElementById('channel').value = 0
+document.getElementById('ssid').value = ap.ssid
+if (ap.sec) {
+document.getElementById('security').value = ap.sec
+hideShowPasswd(ap.sec)
+}
+document.getElementById('bssid').value = document.getElementById('bssid_lock').checked ? ap.bssid : ''
+}
+function bssidLockChanged() {
+var list = document.getElementById('ap_list')
+if (!document.getElementById('bssid_lock').checked)
+document.getElementById('bssid').value = ''
+else if (list.value !== '')
+document.getElementById('bssid').value = aps[Number(list.value)].bssid
+}
+function hideShowSta(curMode) {
+document.getElementById("sta_div").style = curMode == 'sta' ? "" : "display:none;"
+document.getElementById("ap_div").style = curMode == 'sta' ? "display:none;" : ""
+document.getElementById("chscan_div").style = curMode == 'sta' ? "display:none;" : ""
 }
 function setSecurity(mode_val) {
 var security_select = document.getElementById('security')
+var chosen = security_select.value
 removeOptions(security_select)
 for (const secval of security) {
 var option = document.createElement("option");
 option.value = secval[0]
 option.text = secval[1]
 security_select.appendChild(option);
-if (mode_val == 'ap' && secval[0] == 'wpa2')
-break;
 }
+if (chosen)
+security_select.value = chosen
 }
 function hideShowPasswd(curSecurity) {
 var pwd_div = document.getElementById("password_div");
@@ -220,11 +380,7 @@ dhcp_div.style = "display:none;"
 }
 }
 function hideShowChannel(curMode) {
-var channel_div = document.getElementById("channel_div");
-if (curMode == 'sta')
-channel_div.style = "display:none;"
-else
-channel_div.style = ""
+document.getElementById("channel_div").style = ""
 }
 function hideShowAdvanced(isChecked) {
 var advanced_div = document.getElementById("advanced_div");
@@ -267,7 +423,7 @@ document.getElementById('txpower_type').value = txpower_type;
 <div class="yui-g">
 <form id="settingsForm" action="/update_settings" method="get">
 <p style="text-align: left;">Wi-Fi Mode&nbsp;&nbsp;
-<select name="mode" id="mode" onclick="changeMode(this.value)">
+<select name="mode" id="mode" onchange="modeChanged(this.value)">
 <option value="ap">AP</option>
 <option value="sta">STA</option>
 </select>
@@ -277,9 +433,33 @@ document.getElementById('txpower_type').value = txpower_type;
 &nbsp;&nbsp;&nbsp; &nbsp; &nbsp;&nbsp; <input name="ssid" id="ssid" value="halow_demo"
 maxlength="32" type="text">
 </p>
+<div id="ap_div" class="ap_div" style="">
+<p style="text-align: left;">SSID broadcast&nbsp;
+<select name="hide_ssid" id="hide_ssid">
+<option value="0">Shown</option>
+<option value="1">Hidden (stations must be given the SSID)</option>
+<option value="2">Hidden, SSID cleared (for stations that do not take an empty SSID)</option>
+</select>
+</p>
+<p style="text-align: left;"><button type="button" id="stations_btn" onclick="showStations()">Connected stations</button>
+<span id="stations_msg"></span>
+</p>
+<pre id="stations_list" style="text-align: left;"></pre>
+</div>
+<div id="sta_div" class="sta_div" style="display:none;">
+<p style="text-align: left;"><button type="button" id="scan_btn" onclick="scanAps()">Search</button>
+<select id="ap_list" onchange="apChosen(this.value)" style="display:none;">
+</select>
+<span id="scan_msg"></span>
+</p>
+<p style="text-align: left;">AP address&nbsp;&nbsp; <input name="bssid" id="bssid" maxlength="17" size="17"
+placeholder="any" type="text">
+<input id="bssid_lock" onclick="bssidLockChanged()" type="checkbox"> only the AP chosen above
+</p>
+</div>
 <p style="text-align: left;">Security&nbsp;&nbsp;&nbsp;
 &nbsp;&nbsp;&nbsp;
-<select name="security" id="security" onclick="hideShowPasswd(this.value)">
+<select name="security" id="security" onchange="hideShowPasswd(this.value)">
 <option value="none">None</option>
 <option value="wpa2">WPA2</option>
 <option value="wpa3_owe">WPA3-OWE</option>
@@ -288,32 +468,34 @@ maxlength="32" type="text">
 </p>
 <div id="password_div" class="password_div" style="display:none;">
 <p style="text-align: left;">Password&nbsp;&nbsp; &nbsp; <input name="password" id="password"
-minlength="8" maxlength="32" type="password">
+minlength="8" maxlength="63" type="password">
 </p>
 </div>
 <p style="text-align: left;">Country&nbsp;&nbsp;&nbsp;
 &nbsp;&nbsp; &nbsp;
-<select name="country" id="country" onclick="setChannels(this.value)">
-<option value="US">US</option>
-<option value="JP">JP</option>
-<option value="K1">K1</option>
-<option value="K2">K2</option>
-<option value="TW">TW</option>
-<option value="EU">EU</option>
-<option value="CN">CN</option>
-<option value="NZ">NZ</option>
-<option value="AU">AU</option>
+<select name="country" id="country" onchange="setChannels(this.value)">
 </select>
 </p>
 <div id="channel_div" class="channel_div" style="">
+<p style="text-align: left;">Bandwidth&nbsp;
+<select name="bw" id="bw" onchange="fillChannels()">
+</select>
+</p>
 <p style="text-align: left;">Channel&nbsp;&nbsp;&nbsp;
 &nbsp;&nbsp;&nbsp;
 <select name="channel" id="channel">
 </select>
 </p>
+<div id="chscan_div" class="chscan_div" style="">
+<p style="text-align: left;"><button type="button" id="chscan_btn" onclick="scanChannels()">Scan channels</button>
+<select id="ch_list" onchange="chChosen(this.value)" style="display:none;">
+</select>
+<span id="chscan_msg"></span>
+</p>
+</div>
 </div>
 <p style="text-align: left;">IP Address &nbsp;&nbsp;
-<select name="ip_mode" id="ip_mode" onclick="hideShowStaticIPv4(this.value)">
+<select name="ip_mode" id="ip_mode" onchange="hideShowStaticIPv4(this.value)">
 <option value="static_ip">Static</option>
 <option value="dynamic_ip">DHCP</option>
 </select>
@@ -353,12 +535,12 @@ id="dhcp_server" type="checkbox"> </p>
 type="checkbox"> </p>
 <p> </p>
 <div id="advanced_div" class="advanced_div" style="display:none;">
-<p> <label for="bcn_interval">BCN Interval</label> <input min="0" max="300" step="10"
-name="bcn_interval" id="bcn_interval" oninput="updateBCNInterval(this.value)" type="text">
+<p> <label for="bcn_interval">BCN Interval</label> <input min="0" max="65535"
+name="bcn_interval" id="bcn_interval" oninput="updateBCNInterval(this.value)" type="number">
 <output for="bcn_interval" id="bcn_interval_output">ms</output>
 </p>
-<p> <label for="txpower">TX Power</label> <input min="0" max="20" name="txpower"
-id="txpower" oninput="updateTxpower(this.value)" type="text"> <output for="txpower"
+<p> <label for="txpower">TX Power</label> <input min="0" max="255" name="txpower"
+id="txpower" oninput="updateTxpower(this.value)" type="number"> <output for="txpower"
 id="txpower_output">dBm</output> </p>
 <p style="text-align: left;">TX POWER Type&nbsp;&nbsp;
 <select name="txpower_type" id="txpower_type">
@@ -367,21 +549,21 @@ id="txpower_output">dBm</output> </p>
 <option value="fixed">Fixed</option>
 </select>
 </p>
-<p> <label for="bss_max_idle">BSS Max Idle</label> <input min="0" max="2147483648"
-name="bss_max_idle" id="bss_max_idle" oninput="updateBssMaxIdle(this.value)" type="text">
+<p> <label for="bss_max_idle">BSS Max Idle</label> <input min="0" max="2147483647"
+name="bss_max_idle" id="bss_max_idle" oninput="updateBssMaxIdle(this.value)" type="number">
 <output for="bss_max_idle" id="bss_max_idle_output"></output>
 </p>
-<p> <label for="bss_retry_cnt">BSS Retry Count</label> <input min="0" max="10" step="1"
-name="bss_retry_cnt" id="bss_retry_cnt" oninput="updateBssRetryCnt(value)" type="text">
+<p> <label for="bss_retry_cnt">BSS Retry Count</label> <input min="0" max="2147483647"
+name="bss_retry_cnt" id="bss_retry_cnt" oninput="updateBssRetryCnt(value)" type="number">
 <output for="bss_retry_cnt" id="bss_retry_cnt_output"></output>
 </p>
-<p> <label for="conn_timeout">Connection Timeout</label> <input min="0" max="100000" step="1"
-name="conn_timeout" id="conn_timeout" oninput="updateConnTimeout(this.value)" type="text">
+<p> <label for="conn_timeout">Connection Timeout</label> <input min="0" max="2147483647"
+name="conn_timeout" id="conn_timeout" oninput="updateConnTimeout(this.value)" type="number">
 <output for="conn_timeout" id="conn_timeout_output">ms</output>
 </p>
-<p> <label for="disconn_timeout">Disconnection Timeout</label> <input min="0" max="100000" step="1"
+<p> <label for="disconn_timeout">Disconnection Timeout</label> <input min="0" max="2147483647"
 name="disconn_timeout" id="disconn_timeout" oninput="updateDisconnTimeout(this.value)"
-type="text">
+type="number">
 <output for="disconn_timeout" id="disconn_timeout_output">ms</output>
 </p>
 </div>

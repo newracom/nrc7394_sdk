@@ -9,10 +9,10 @@
 
 #if ! defined(INCLUDE_IBSS)
 #define MAX_HOOKS		18
-#define MAX_ELEM_HOOKS	18
+#define MAX_ELEM_HOOKS	21
 #else
 #define MAX_HOOKS		20
-#define MAX_ELEM_HOOKS	20
+#define MAX_ELEM_HOOKS	23
 #endif
 
 typedef struct {

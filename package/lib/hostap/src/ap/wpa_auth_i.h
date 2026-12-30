@@ -53,6 +53,10 @@ struct wpa_state_machine {
 	bool EAPOLKeyRequest;
 	bool MICVerified;
 	bool GUpdateStationKeys;
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	/* NRC: GTK rekey pacing - marked by a rekey round, Group M1 not sent */
+	bool GUpdatePaced;
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 	u8 ANonce[WPA_NONCE_LEN];
 	u8 SNonce[WPA_NONCE_LEN];
 	u8 alt_SNonce[WPA_NONCE_LEN];
@@ -237,6 +241,13 @@ struct wpa_authenticator {
 #ifdef CONFIG_P2P
 	struct bitfield *ip_pool;
 #endif /* CONFIG_P2P */
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	/* NRC: GTK rekey pacing - the round's stations and start, its timeout
+	 * not registered (retried at the next state machine step) */
+	unsigned int pace_n;
+	struct os_reltime pace_t0;
+	bool pace_stalled;
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 };
 
 

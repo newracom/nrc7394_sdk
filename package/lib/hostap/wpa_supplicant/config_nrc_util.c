@@ -299,8 +299,23 @@ struct wpa_config * wpa_config_read(const char *name, struct wpa_config *config)
 	if (!name)
 		return NULL;
 
-	if (!config)
+	if (!config) {
 		config = wpa_config_alloc_empty(NULL, NULL);
+		if (!config)
+			return NULL;
+#ifdef CONFIG_SAE
+		/* NRC defaults: derive only group 19 unless explicitly configured.
+		 * Explicit global configuration can override these defaults below.
+		 */
+		char groups[] = "sae_groups=19";
+		char pwe[] = "sae_pwe=2";
+		if (wpa_config_process_global(config, groups, -1) < 0 ||
+		    wpa_config_process_global(config, pwe, -1) < 0) {
+			wpa_config_free(config);
+			return NULL;
+		}
+#endif
+	}
 
 	/* IEEE 802.11 draft; 11-18-1177-02-000m */
 	for (i = 0; i < 4; i++)

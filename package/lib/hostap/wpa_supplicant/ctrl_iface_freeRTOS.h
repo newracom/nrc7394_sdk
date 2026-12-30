@@ -27,7 +27,6 @@ typedef struct
 	uint32_t reserved0:31;
 	uint32_t dns_addr[2];
 #endif
-#if defined(CONFIG_DPP)
 	uint8_t dpp_configurator_id;
 	uint8_t dpp_pfs;
 	uint8_t dpp_akm;
@@ -42,7 +41,6 @@ typedef struct
 	uint8_t *dpp_pmkid;
 	uint8_t *dpp_pmk;
 	uint8_t dpp_pmk_len;
-#endif
 	const char *country;
 	const char *ssid;
 	const char *bssid;
@@ -70,12 +68,28 @@ int wpas_config_global_set(int vif_id, const char *name, char *value);
 int wpas_get_scan_selected_result(int vif_id, struct wpa_scan_res **scan_res, void **selected_ssid);
 void nrc_ps_get_rconf(ctrl_iface_recovery_t *config);
 int wpas_nrc_get_sae_state(struct wpa_supplicant *wpa_s);
+/* ssid->sae_pwe, read on the application's side (ctrl_iface_freeRTOS.c) */
+struct wpa_ssid;
+int wpas_nrc_ssid_sae_pwe(const struct wpa_ssid *ssid);
+uint32_t wpas_nrc_auth_control_defer(struct wpa_supplicant *wpa_s);
 #if defined(INCLUDE_SOFT_AP)
 struct hostapd_iface * wpas_nrc_get_ap_iface(struct wpa_supplicant *wpa_s);
 int wpas_ap_remove_sta(int vif_id, uint16_t aid);
 int wpas_ap_update_sta(int vif_id, const uint8_t *addr);
 int wpas_ap_retent(int vif_id);
 bool wpas_ap_recovery(int vif_id, void (*set_network_id)(int vif_id, int net_id));
+/* the running SoftAP's GTK rekey period, s (main_freeRTOS.c) */
+int wpas_ap_set_group_rekey(int vif_id, int sec);
+int wpas_ap_get_group_rekey(int vif_id);
+/* the SoftAP's vendor IEs, for the driver's vendor command (main_freeRTOS.c) */
+struct hostapd_data;
+int wpas_ap_vendor_ie(struct hostapd_data *hapd, u32 vendor_id, unsigned int subcmd,
+		      const u8 *data, size_t data_len);
+#if defined(WSIO_TEST_CMDS) && WSIO_TEST_CMDS
+/* test builds only (main_freeRTOS.c) */
+int wpas_ap_test_rekey_gtk(int vif_id);
+int wpas_ap_test_sta_diag(int vif_id, const uint8_t *addr, char *buf, size_t len);
+#endif
 #else
 static inline struct hostapd_iface * wpas_nrc_get_ap_iface(struct wpa_supplicant *wpa_s){return NULL;};
 static inline int wpas_ap_remove_sta(int vif_id, uint16_t aid) {return 0;};

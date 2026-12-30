@@ -146,6 +146,7 @@ void dhcp_coarse_tmr(void);
 void dhcp_fine_tmr(void);
 #if STATIC_ARP_ENTRY_DHCP_SERVER
 int dhcp_get_state(struct netif *netif);
+void wlif_add_dhcp_server_arp(struct netif *netif, const ip4_addr_t *server);
 #endif /* STATIC_ARP_ENTRY_DHCP_SERVER */
 void print_dhcp_info(struct dhcp *dhcp);
 dhcp_renew_status_t wait_for_dhcp_renewing_done(struct netif *netif, int max_wait_ms);

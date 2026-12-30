@@ -29,6 +29,8 @@ typedef struct auto_agg_tx_conf_info {
 void nrc_show_auto_aggr_tx(uint8_t vif_id);
 int nrc_set_auto_aggr_tx(uint8_t vif_id, uint8_t tid, uint8_t max_agg_num);
 void nrc_set_auto_aggr_tx_all(uint8_t vif_id);
+void nrc_restore_auto_aggr_tx(uint8_t vif_id);
+uint8_t nrc_auto_aggr_tx_max(uint8_t vif_id, uint8_t ac);
 
 #endif
 
@@ -41,7 +43,10 @@ struct bu_info {
 };
 
 struct bu_queue {
-	TimerHandle_t 			timer;
+	/* Absolute time (ms, same clock as bu_info.age) at which the oldest
+	 * buffered unit ages out. 0 means nothing is pending, i.e. this queue
+	 * is skipped by the SoftAP-wide sweep timer. */
+	uint32_t			expire;
 	struct dl_list			list;
 };
 
@@ -60,12 +65,25 @@ int nrc_send_forged_unprot_deauth(int vif, const uint8_t *peer,
 #endif
 int nrc_send_action(int vif, uint8_t *addr, uint8_t *payload, uint16_t payload_len);
 int nrc_send_action_tx_status(int vif, const uint8_t *dst, const uint8_t *src,
-		const uint8_t *bssid, const uint8_t *payload, uint16_t payload_len, uint32_t wait);
+		const uint8_t *bssid, const uint8_t *payload, uint16_t payload_len, uint32_t wait,
+		bool *acked);
 int nrc_add_sec_hdr(struct nrc_wpa_key *key, uint8_t *pos);
 int nrc_send_addba_req(int vif, int tid, uint8_t* addr);
 int nrc_send_delba_req(int vif, int tid, uint8_t* addr);
 void nrc_bu_queue_init(struct nrc_wpa_if* intf, struct nrc_wpa_sta *sta);
 void nrc_bu_queue_deinit(struct nrc_wpa_if* intf, struct nrc_wpa_sta *sta);
 void nrc_set_ps_state(struct nrc_wpa_sta *sta, bool pm);
+
+#if defined(INCLUDE_WSIO_PORT) && defined(INCLUDE_SOFT_AP_PS_SUPPORT)
+/* SoftAP: a unicast with no route, once to every 4-address station; returns
+ * the number of stations sent to, or a negative TX code (driver_nrc_tx.c) */
+int nrc_transmit_from_8023_flood(uint8_t vif_id, uint8_t **frames, uint16_t len[], int n_frames,
+				 int max_copies);
+/* nrc_transmit_from_8023_mb() whose unicast TX result goes to the WSIO port
+ * under wsio_tag (0: none); txf NRC_WSIO_PORT_TXF_* (driver_nrc_wsio_port.h),
+ * this frame only */
+int nrc_transmit_from_8023_tag(uint8_t vif_id, uint8_t **frames, uint16_t len[], int n_frames,
+			       uint16_t wsio_tag, uint8_t txf);
+#endif
 
 #endif // _DRIVER_NRC_TX_H_

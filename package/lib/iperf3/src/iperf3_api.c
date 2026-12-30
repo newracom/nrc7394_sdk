@@ -557,6 +557,19 @@ int iperf3_parse_arguments(struct iperf3_test *test, int argc, char **argv) {
             break;
         }
 
+        if (strncmp(arg, "--rcv-timeout", 13) == 0 && (arg[13] == '\0' || arg[13] == '=')) {
+            char *val = arg[13] ? &arg[14] : (i + 1 < argc ? argv[++i] : NULL);
+            int ms = val ? atoi(val) : 0;
+
+            if (ms <= 0 || ms > 3600000) {
+                fprintf(stderr, "Invalid --rcv-timeout (1..3600000 ms)\n");
+                return -1;
+            }
+            test->rcv_timeout_ms = ms;
+            ++i;
+            continue;
+        }
+
         /* single dash only */
         char opt = arg[1];
         char *val = NULL;
@@ -837,6 +850,8 @@ iperf3_recv(struct iperf3_test *test, fd_set *read_setP)
 		i_errno = IESTREAMREAD;
 		return r;
 	    }
+	    if (r > 0)
+		iperf3_gettimeofday(&test->last_rx);
 	    test->bytes_sent += r;
 	    ++test->blocks_sent;
 	    FD_CLR(sp->socket, read_setP);
@@ -859,6 +874,7 @@ iperf3_init_test(struct iperf3_test *test)
 
     /* Init each stream. */
 	iperf3_gettimeofday(&now);
+    test->last_rx = now;
     SLIST_FOREACH(sp, &test->streams, streams) {
 	sp->result->start_time = now;
     }
@@ -2416,6 +2432,51 @@ iperf3_add_stream(struct iperf3_test *test, struct iperf3_stream *sp)
         SLIST_INSERT_AFTER(prev, sp, streams);
         sp->id = i;
     }
+}
+
+/*
+ * Receiver with no data for --rcv-timeout (default 10 s): print the result so
+ * far, tell the peer and end the test, so a vanished sender does not hang it.
+ * Caps *timeout at cap so select() wakes up to check. Returns 1 when ended.
+ */
+int
+iperf3_rcv_timeout(struct iperf3_test *test, struct timeval **timeout, struct timeval *cap)
+{
+    int to = test->rcv_timeout_ms ? test->rcv_timeout_ms : 10000;
+    struct iperf3_stream *sp;
+    struct timeval now;
+    int64_t ms;
+
+    if (test->state != TEST_RUNNING || test->sender)
+	return 0;
+    if (timeout) {
+	cap->tv_sec = 0;
+	cap->tv_usec = 200000;
+	if (!*timeout || (*timeout)->tv_sec > 0 || (*timeout)->tv_usec > cap->tv_usec)
+	    *timeout = cap;
+	return 0;
+    }
+    iperf3_gettimeofday(&now);
+    ms = (int64_t)(now.tv_sec - test->last_rx.tv_sec) * 1000 +
+	 (now.tv_usec - test->last_rx.tv_usec) / 1000;
+    if (ms < to)
+	return 0;
+
+    iperf3_err(test, "error - no data for %d ms (--rcv-timeout)", to);
+    test->done = 1;
+    cpu_util(test->cpu_util);
+    test->stats_callback(test);
+    test->state = DISPLAY_RESULTS;
+    test->reporter_callback(test);
+    test->state = (test->role == 'c') ? CLIENT_TERMINATE : SERVER_TERMINATE;
+    (void) Nwrite(test->ctrl_sck, (char*) &test->state, sizeof(signed char), Ptcp);
+    SLIST_FOREACH(sp, &test->streams, streams) {
+	FD_CLR(sp->socket, &test->read_set);
+	FD_CLR(sp->socket, &test->write_set);
+	close(sp->socket);
+    }
+    test->state = IPERF3_DONE;
+    return 1;
 }
 
 void

@@ -9,6 +9,9 @@
 #include "epd_status_display.h"
 #ifdef SMART_CONNECTION_ENABLE
 #include "api_smart_conn.h"
+#if defined(INCLUDE_SMART_CONN)
+#include "smart_conn_console.h"	/* sc_console_tuning_load() */
+#endif
 #endif /* SMART_CONNECTION_ENABLE */
 
 #include "multi_role_config.h"
@@ -35,6 +38,131 @@ static uint16_t provisioned = 0;
 #ifndef SC_SCAN_DURATION
 #define SC_SCAN_DURATION (SC_SCAN_INTERVAL /5)
 #endif
+
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+/*
+ * The AID-path Smart Connection (make CONFIG_SMART_CONN = 2) makes the first
+ * join of a relay's and a station's uplink (smart_connection_set_network(),
+ * as sample_wsio_tree's node does): its path rules judge the parents from
+ * boot - R3 with the path saved before a reboot, R5, hop_max, no parent
+ * without a path - so a relay that rebooted does not join its own former
+ * child, and two orphaned relays do not join each other. The application's
+ * part follows the join: the DHCP client and the bridge port (wifi_common's
+ * event handler, WIFI_EVT_CONNECT_SUCCESS), the IP wait and the relay's
+ * SoftAP (the role's start, as after its own join before).
+ *
+ * Smart Connection judges a first join's candidates by their IE with the
+ * path score only (api_smart_conn_net.c sc_fj_pick_bss(); with the tiers it
+ * joins the strongest BSS of the SSID, rules or not): the path score for
+ * the first join, the tiers - this sample's - from the association on.
+ *
+ * Smart Connection not started: the role joins as before and starts it
+ * after the join (multi_role_system_init()).
+ */
+static smart_connection_param_t *s_sc_param;	/* multi_role_system_init()'s */
+static bool s_sc_running;			/* started by sc_uplink_start() */
+static volatile bool s_sc_joining;		/* sc_uplink_join() in its join */
+/* the network's SSID: a provisioned relay's wifi_config.ssid becomes its
+ * SoftAP's (start_relay()) */
+static char s_sc_ssid[sizeof(wifi_config.ssid)];
+
+bool multi_role_sc_running(void)
+{
+	return s_sc_running;
+}
+
+/*
+ * The first join (smart_connection_network_t join; Smart Connection's scan
+ * task): the Wi-Fi config's own join (wifi_connect_with_vif(): its security,
+ * PMK / SAE / auth control settings, fast connect as configured) to the BSS
+ * picked, at its BSSID, channel, bandwidth and the join's timeout; the
+ * config's own values back after it. The BSS was just heard answering a
+ * probe: the join's scans probe it too (nrc_wifi_join_pin(), released by
+ * Smart Connection after the join) - a passive scan dwell is short of a
+ * 2000 TU beacon interval.
+ */
+static tWIFI_STATUS sc_uplink_join(void *ctx, int vif, const smart_connection_join_t *j)
+{
+	WIFI_CONFIG *cfg = &wifi_config;
+	uint8_t keep_bssid[sizeof(cfg->bssid)], keep_ssid[sizeof(cfg->ssid)], mac[6];
+	uint8_t keep_bw = cfg->bw;
+	uint16_t keep_ch = cfg->channel;
+	uint32_t keep_to = cfg->conn_timeout;
+	tWIFI_STATUS st;
+
+	(void)ctx;
+	s_sc_joining = true;
+	memcpy(keep_bssid, cfg->bssid, sizeof(keep_bssid));
+	memcpy(keep_ssid, cfg->ssid, sizeof(keep_ssid));
+	snprintf((char *)cfg->bssid, sizeof(cfg->bssid), "%s", j->bssid);
+	snprintf((char *)cfg->ssid, sizeof(cfg->ssid), "%s",
+		 j->ssid && *j->ssid ? j->ssid : s_sc_ssid);
+	if (j->freq)
+		cfg->channel = j->freq;
+	if (j->bw)
+		cfg->bw = j->bw;
+	cfg->conn_timeout = j->timeout_ms;
+	if (sc_console_parse_mac(j->bssid, mac) &&
+	    nrc_wifi_join_pin(vif, mac, true, 0) != WIFI_SUCCESS)
+		app_log(DEBUG_LEVEL_ALWAYS, NULL, "[SC] first join: scans not active (vif %d)\n", vif);
+	st = wifi_connect_with_vif(vif, cfg);
+	cfg->conn_timeout = keep_to;
+	cfg->channel = keep_ch;
+	cfg->bw = keep_bw;
+	memcpy(cfg->ssid, keep_ssid, sizeof(keep_ssid));
+	memcpy(cfg->bssid, keep_bssid, sizeof(keep_bssid));
+	s_sc_joining = false;
+	return st;
+}
+
+/*
+ * The roamer's start with the network, its STA vif initialised: Smart
+ * Connection joins (or takes the link fast connect restored); back once
+ * the STA is associated and the join returned. NRC_FAIL: not started.
+ */
+static nrc_err_t sc_uplink_start(int vif, int ip_idx)
+{
+	smart_connection_param_t *p = s_sc_param;
+	smart_connection_network_t n;
+
+	if (!p)
+		return NRC_FAIL;
+	snprintf(s_sc_ssid, sizeof(s_sc_ssid), "%s", (char *)wifi_config.ssid);
+	memset(&n, 0, sizeof(n));
+	n.ssid[0] = s_sc_ssid;
+	n.security = wifi_config.security_mode;
+	n.password = (const char *)wifi_config.password;
+	n.scan_freq = wifi_config.scan_freq_list;
+	n.scan_freq_num = wifi_config.scan_freq_num;
+	n.bw = wifi_config.bw;
+	n.bssid = (const char *)wifi_config.bssid;
+	n.join = sc_uplink_join;
+	if (smart_connection_set_network(&n) != NRC_SUCCESS) {
+		app_log(DEBUG_LEVEL_ALWAYS, NULL, "[SC] network not taken: the role joins\n");
+		return NRC_FAIL;
+	}
+	smart_connection_set_parent_select(SC_PARENT_SELECT_SCORE);
+	p->vif = vif;
+	p->ip_idx = ip_idx;
+	p->role = SC_ROLE_ROAMER;
+	if (start_smart_connection(p) != NRC_SUCCESS) {
+		app_log(DEBUG_LEVEL_ALWAYS, NULL, "Failed to start SmartConn: the role joins\n");
+		smart_connection_set_parent_select(SC_PARENT_SELECT_TIERS);
+		(void)smart_connection_set_network(NULL);
+		return NRC_FAIL;
+	}
+	s_sc_running = true;
+	app_log(DEBUG_LEVEL_ALWAYS, NULL, "[SC] Smart Connection makes the first join (vif %d)\n", vif);
+	while (nrc_wifi_get_state(vif) != WIFI_STATE_CONNECTED || s_sc_joining)
+		_delay_ms(200);
+	smart_connection_set_parent_select(SC_PARENT_SELECT_TIERS);
+	app_log(DEBUG_LEVEL_ALWAYS, NULL, "[SC] uplink associated (vif %d), parent selection: tiers\n", vif);
+	return NRC_SUCCESS;
+}
+#define SC_STARTED()	(s_sc_running)
+#else
+#define SC_STARTED()	0
+#endif /* SMART_CONNECTION_ENABLE && INCLUDE_SMART_CONN */
 
 static nrc_err_t start_softap(nvs_handle_t nvs_handle)
 {
@@ -91,6 +219,12 @@ static nrc_err_t start_station(nvs_handle_t nvs_handle)
 	/* 255 : about 25 sec (beacon interval * BEACON_LOSS_DETECTION_COUNT) */
 	nrc_wifi_set_beacon_loss_detection(WLAN0_INTERFACE, true, BEACON_LOSS_DETECTION_COUNT);
 
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+	/* Smart Connection's first join (sc_uplink_start()); not started: the
+	 * station's own scan and join below */
+	if (sc_uplink_start(WLAN0_INTERFACE, WLAN0_INTERFACE) == NRC_SUCCESS)
+		goto joined;
+#endif
 	do {
 		//no need to do scan to find AP after STA is recovered by fast connect or power save
 		if (nrc_wifi_get_recovered_by_fast_connect(0) ||
@@ -136,6 +270,9 @@ static nrc_err_t start_station(nvs_handle_t nvs_handle)
 		}
 	} while (1);
 
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+joined:
+#endif
 	if (nrc_wifi_get_recovered_by_fast_connect(STA_INTERFACE) && ip4_addr_isany(netif_ip4_addr(interface))) {
 		if (wifi_config.ip_mode !=  WIFI_STATIC_IP) {
 			wifi_station_dhcpc_start(STA_INTERFACE);
@@ -213,6 +350,20 @@ static nrc_err_t start_relay(nvs_handle_t nvs_handle)
 		return NRC_FAIL;
 	}
 
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+	/* Smart Connection's first join (sc_uplink_start()) on the STA vif as
+	 * relay_connect_to_ap() sets it up (nothing to set up for a link fast
+	 * connect restored), which then goes on from the association; not
+	 * started: relay_connect_to_ap()'s own scan and join */
+	if (!nrc_wifi_get_recovered_by_fast_connect(STA_INTERFACE)) {
+		if (wifi_init_with_vif(STA_INTERFACE, &wifi_config) != WIFI_SUCCESS) {
+			app_log(DEBUG_LEVEL_ERROR, NULL, "[%s] Fail for wifi_init_with_vif\n", __func__);
+			return NRC_FAIL;
+		}
+		netif_set_default(nrc_netif[STA_INTERFACE]);
+	}
+	(void)sc_uplink_start(STA_INTERFACE, BRIDGE_INTERFACE);
+#endif
 	if (relay_connect_to_ap(&wifi_config) == NRC_FAIL) {
 		app_log(DEBUG_LEVEL_ERROR, NULL, "[%s] Connection to %s failed.\n",
 					  __func__,
@@ -228,8 +379,13 @@ static nrc_err_t start_relay(nvs_handle_t nvs_handle)
 
 	uint16_t s1g_freq = 0;
 	if (nrc_wifi_get_channel_freq(STA_INTERFACE, &s1g_freq) != WIFI_SUCCESS) {
-		app_log(DEBUG_LEVEL_ERROR, NULL, "[%s] Failed to retrieve channg186el frequency...\n", __func__);
+		app_log(DEBUG_LEVEL_ERROR, NULL, "[%s] Failed to retrieve channel frequency\n", __func__);
 		return NRC_FAIL;
+	}
+
+	uint8_t bw = 0;
+	if (nrc_wifi_get_channel_bandwidth(STA_INTERFACE, &bw) != WIFI_SUCCESS){
+		app_log(DEBUG_LEVEL_ERROR, NULL, "[%s]  Use the default bandwidth when BW is not specified\n", __func__);
 	}
 
 	/* check if relay ssid exists in NVS */
@@ -241,6 +397,7 @@ static nrc_err_t start_relay(nvs_handle_t nvs_handle)
 		app_log(DEBUG_LEVEL_ALWAYS, NULL, "relay ssid : %s\n", wifi_config.ssid);
 	}
 	wifi_config.channel = s1g_freq;
+	wifi_config.bw = bw;
 
 	if (relay_start_softap(&wifi_config) == NRC_FAIL) {
 		app_log(DEBUG_LEVEL_ERROR, NULL, "[%s] Soft AP with ssid %s failed.\n",
@@ -378,6 +535,25 @@ nrc_err_t multi_role_system_init(nvs_handle_t nvs_handle)
 		nvs_set_str(nvs_handle, "system_role", "relay");
 		system_type = role = ROLE_RELAY;
 	}
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+	/* the AID-path Smart Connection (make CONFIG_SMART_CONN = 2): the tuning
+	 * its console saved in NVS (scsigmin, scsigmargin, scdead, scfind) over
+	 * the values above, before any start; no key saved: these values */
+	sc_console_tuning_load(&smart_connection);
+	/* a relay's and a station's start hand it to Smart Connection's first
+	 * join (sc_uplink_start()) */
+	s_sc_param = &smart_connection;
+	/* No NVS system_role (not one that could not be read): the default is
+	 * written, as the branch above means to - get_system_role() takes a
+	 * missing key for ROLE_RELAY, so that branch does not run for it. */
+	if (role == ROLE_RELAY) {
+		char r[16];
+		size_t len = sizeof(r);
+
+		if (nvs_get_str(nvs_handle, "system_role", r, &len) == NVS_ERR_NVS_NOT_FOUND)
+			nvs_set_str(nvs_handle, "system_role", "relay");
+	}
+#endif /* SMART_CONNECTION_ENABLE && INCLUDE_SMART_CONN */
 	memset(ssid, 0x0, sizeof(ssid));
 	memcpy(ssid, wifi_config.ssid, sizeof(ssid));
 
@@ -412,13 +588,36 @@ nrc_err_t multi_role_system_init(nvs_handle_t nvs_handle)
 #ifdef SMART_CONNECTION_ENABLE
 			smart_connection.vif = 0;
 			smart_connection.role = SC_ROLE_ROAMER;
-			if (start_smart_connection(&smart_connection) != NRC_SUCCESS) {
+			/* running: it made the first join (sc_uplink_start()) */
+			if (!SC_STARTED() && start_smart_connection(&smart_connection) != NRC_SUCCESS) {
 				app_log(DEBUG_LEVEL_ALWAYS, NULL, "Failed to start SmartConn\n");
 			}
 #endif /* SMART_CONNECTION_ENABLE */
 			return NRC_SUCCESS;
 		case ROLE_RELAY:
 			app_log(DEBUG_LEVEL_ALWAYS, NULL, "Relay:\r\n");
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+			/* A relay beacon Smart Connection switched off (relay beacon
+			 * off: only with "sc bp on" and "sc rp on", off by default)
+			 * stays off over a power loss when fast connect restored the
+			 * SoftAP, it runs, and nobody came back with it; in every
+			 * other case the SoftAP beacons (as sample_wsio_tree's relay,
+			 * nrc_wsio_tree_softap_restored()). */
+			if (nrc_wifi_get_recovered_by_fast_connect(AP_INTERFACE) &&
+			    (nrc_wifi_get_state(AP_INTERFACE) == WIFI_STATE_SOFTAP_START ||
+			     nrc_wifi_get_state(AP_INTERFACE) == WIFI_STATE_DHCPS_START))
+				smart_connection_relay_restore(AP_INTERFACE);
+			/* Fast connect restored the SoftAP but not the uplink: the
+			 * children are back on us long before start_relay() has an
+			 * uplink and Smart Connection starts. Tell them now that
+			 * their parent is orphaned (hop -1). */
+			if (nrc_wifi_get_recovered_by_fast_connect(AP_INTERFACE) &&
+			    nrc_wifi_get_state(STA_INTERFACE) != WIFI_STATE_CONNECTED) {
+				smart_connection.vif = STA_INTERFACE;
+				smart_connection.role = SC_ROLE_ROAMER;
+				smart_connection_advertise_orphan(&smart_connection);
+			}
+#endif /* SMART_CONNECTION_ENABLE && INCLUDE_SMART_CONN */
 			start_relay(nvs_handle);
 			#ifdef SUPPORT_TCP_CLI
 			tcp_cli_init();
@@ -435,7 +634,8 @@ nrc_err_t multi_role_system_init(nvs_handle_t nvs_handle)
 			smart_connection.vif = 1;
 			smart_connection.ip_idx = BRIDGE_INTERFACE;
 			smart_connection.role = SC_ROLE_ROAMER;
-			if (start_smart_connection(&smart_connection) != NRC_SUCCESS) {
+			/* running: it made the first join (sc_uplink_start()) */
+			if (!SC_STARTED() && start_smart_connection(&smart_connection) != NRC_SUCCESS) {
 				app_log(DEBUG_LEVEL_ALWAYS, NULL, "Failed to start SmartConn\n");
 			}
 #endif /* SMART_CONNECTION_ENABLE */

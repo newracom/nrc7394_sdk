@@ -351,6 +351,34 @@ size_t xPortGetMinimumEverFreeHeapSize( void )
 }
 /*-----------------------------------------------------------*/
 
+#ifdef NRC_FREERTOS
+/* NRC: the largest allocation that can succeed now (its block less the
+ * block header): the free total says nothing of a fragmented heap */
+size_t xPortGetLargestFreeBlockSize( void )
+{
+BlockLink_t *pxBlock;
+size_t xMax = 0;
+
+	vTaskSuspendAll();
+	{
+		if( pxEnd != NULL )
+		{
+			for( pxBlock = xStart.pxNextFreeBlock; pxBlock != pxEnd; pxBlock = pxBlock->pxNextFreeBlock )
+			{
+				if( pxBlock->xBlockSize > xMax )
+				{
+					xMax = pxBlock->xBlockSize;
+				}
+			}
+		}
+	}
+	( void ) xTaskResumeAll();
+
+	return xMax > xHeapStructSize ? xMax - xHeapStructSize : 0;
+}
+/*-----------------------------------------------------------*/
+#endif /* NRC_FREERTOS */
+
 void vPortInitialiseBlocks( void )
 {
 	/* This just exists to keep the linker quiet. */

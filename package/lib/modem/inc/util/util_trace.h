@@ -93,7 +93,19 @@ extern void oledPrintf(int x, int y,  int Fontsize, char *format, ...);
 extern int oledFill(unsigned char ucData);
 extern void oledWriteFlashBlock(uint8_t *s, int iLen);
 
-#define xPRINT(x, format, ...)		system_printf(format, ##__VA_ARGS__)
+#if !defined(RELEASE) && defined(INCLUDE_HAL_LOG)
+#define xPRINT_A(format, ...)	hal_log_printf(HAL_LOG_FORCE, format, ##__VA_ARGS__)
+#define xPRINT_V(format, ...)	hal_log_printf(HAL_LOG_DEBUG, format, ##__VA_ARGS__)
+#define xPRINT_I(format, ...)	hal_log_printf(HAL_LOG_INFO, format, ##__VA_ARGS__)
+#define xPRINT_E(format, ...)	hal_log_printf(HAL_LOG_ERROR, format, ##__VA_ARGS__)
+#define xPRINT_VR(format, ...)	hal_log_printf(HAL_LOG_ERROR, format, ##__VA_ARGS__)
+#else
+#define xPRINT_A(format, ...)	system_printf(format, ##__VA_ARGS__)
+#define xPRINT_V(format, ...)	system_printf(format, ##__VA_ARGS__)
+#define xPRINT_I(format, ...)	system_printf(format, ##__VA_ARGS__)
+#define xPRINT_E(format, ...)	system_printf(format, ##__VA_ARGS__)
+#define xPRINT_VR(format, ...)	system_printf(format, ##__VA_ARGS__)
+#endif
 
 //#if !defined(RELEASE) && !defined(UCODE)
 #if !defined(UCODE)
@@ -102,7 +114,7 @@ extern void oledWriteFlashBlock(uint8_t *s, int iLen);
 #if !defined(BOOT_LOADER)
 #define CPA(format, ...)	\
 do {						\
-	system_printf(format, ##__VA_ARGS__);\
+	xPRINT_A(format, ##__VA_ARGS__);\
 } while (0)
 #else
 #define CPA(format, ...) do{}while (0)
@@ -111,7 +123,7 @@ do {						\
 #if defined(INCLUDE_TRACE_ALWAYS)
 #define A(format, ...)	\
 do {						\
-	system_printf(format, ##__VA_ARGS__);\
+	xPRINT_A(format, ##__VA_ARGS__);\
 } while (0)
 #else
 #define A(format, ...) do{}while (0)
@@ -121,7 +133,7 @@ do {						\
 #define V(x, format, ...)	\
 do {						\
 	if(TL_VB >= g_trace_map[x].level)		{\
-		xPRINT(x, format, ##__VA_ARGS__);	}\
+		xPRINT_V(format, ##__VA_ARGS__);	}\
 } while (0)
 
 #define VCOND(x)			\
@@ -139,7 +151,7 @@ do {						\
 #define I(x, format, ...) 		\
 do {						\
 	if (TL_INFO >= g_trace_map[x].level)	{\
-		xPRINT(x, format, ##__VA_ARGS__);	}\
+		xPRINT_I(format, ##__VA_ARGS__);	}\
 } while (0)
 
 #define ICOND(x)			\
@@ -156,7 +168,7 @@ do {						\
 #define E(x, format, ...)		\
 do {						\
 	if (TL_ERR >= g_trace_map[x].level)		{\
-		xPRINT(x, format, ##__VA_ARGS__);	}\
+		xPRINT_E(format, ##__VA_ARGS__);	}\
 } while (0)
 
 #define ECOND(x)			\
@@ -164,13 +176,25 @@ do {						\
 	if (TL_ERR < g_trace_map[x].level)		{\
 		return;								}\
 } while (0)
+
+/* A debug trace kept in images built without INCLUDE_TRACE_VERBOSE (V() is
+ * empty there): silent until the module's log level is set to verbose at
+ * run time - "set log <module> verbose" ("show log" lists the modules; a
+ * reset restores the defaults). */
+#define VR(x, format, ...)	\
+do {						\
+	if (TL_VB >= g_trace_map[x].level)		{\
+		xPRINT_VR(format, ##__VA_ARGS__);	}\
+} while (0)
 #else
 #define E(x, format, ...)	do{}while(0)
 #define ECOND(x)			do{}while(0)
+#define VR(x, format, ...)	do{}while(0)
 #endif /* #if defined(INCLUDE_TRACE_ERROR) */
 
 #else
 #define A(format, ...)	do{}while(0)
+#define VR(x, format, ...)	do{}while(0)
 #define V(x, format, ...)	do{}while(0)
 #define I(x, format, ...) 	do{}while(0)
 #define E(x, format, ...)	do{}while(0)

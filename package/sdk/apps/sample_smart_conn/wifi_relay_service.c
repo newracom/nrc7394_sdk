@@ -104,7 +104,7 @@ nrc_err_t relay_connect_to_ap(WIFI_CONFIG* param)
 
 	dhcp_server = param->dhcp_server;
 
-	if (nrc_wifi_get_recovered_by_fast_connect(STA_INTERFACE)) {
+	if (nrc_wifi_get_recovered_by_fast_connect(STA_INTERFACE) || RELAY_UPLINK_JOINED()) {
 		goto connected;
 	}
 
@@ -242,27 +242,7 @@ nrc_err_t nrc_add_bridge()
 		return NRC_FAIL;
 	}
 
-	/*
-	 * This is already performed in setup_wifi_bridge_interface.
-	 * Why do we need this again?
-	 * For Relay Recovery, bridge address will be invalid if we set it again.
-	 * - In setup_wifi_bridge_interface, bridge mac is based on netif 0 mac.
-	 *   but here, bridge mac is based on netif 1 (STA_INTERFACE).
-	 */
-#if 0
-	/* set MAC address for the bridge interface as station interface MAC address */
-	/* Set third octet to be one added to third octet of station interface. */
-	memcpy(br_netif.hwaddr, nrc_netif[STA_INTERFACE]->hwaddr, 6);
-	if (br_netif.hwaddr[3] < 0xff) {
-		br_netif.hwaddr[3]++;
-		/* Check if br_netif HW mac with AP interface and if they are the same */
-		if (memcmp(br_netif.hwaddr, nrc_netif[AP_INTERFACE]->hwaddr, 6) == 0) {
-			br_netif.hwaddr[3]++;
-		}
-	} else {
-		br_netif.hwaddr[3] = 0;
-	}
-#endif
+	/* setup_wifi_bridge_interface() shares WLAN1's MAC, including on recovery. */
 	return NRC_SUCCESS;
 }
 

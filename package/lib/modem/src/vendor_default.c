@@ -82,6 +82,35 @@ static void ps_gpio_init(enum sys_operation operation)
 #else
 	uint32_t gpio_mask = 0x02040C00;
 #endif
+
+#if defined(CONFIG_SC16IS75X_CONSOLE)
+	/* Keep the SC16IS752 console bus pins -- ps_gpio_init must not reset them.
+	 * Defaults match sc16is752_console.c if pins are not set by Makefile. */
+#if defined(CONFIG_SC16IS75X_CON_SPI)
+#ifndef CONFIG_SC16IS75X_CON_PIN_MISO
+#define CONFIG_SC16IS75X_CON_PIN_MISO  25
+#endif
+#ifndef CONFIG_SC16IS75X_CON_PIN_MOSI
+#define CONFIG_SC16IS75X_CON_PIN_MOSI  28
+#endif
+#ifndef CONFIG_SC16IS75X_CON_PIN_CLK
+#define CONFIG_SC16IS75X_CON_PIN_CLK   29
+#endif
+#ifndef CONFIG_SC16IS75X_CON_PIN_CS
+#define CONFIG_SC16IS75X_CON_PIN_CS    30
+#endif
+	gpio_mask &= ~(BIT(CONFIG_SC16IS75X_CON_PIN_MISO) | BIT(CONFIG_SC16IS75X_CON_PIN_MOSI) |
+		       BIT(CONFIG_SC16IS75X_CON_PIN_CLK) | BIT(CONFIG_SC16IS75X_CON_PIN_CS));
+#else
+#ifndef CONFIG_SC16IS75X_CON_PIN_SDA
+#define CONFIG_SC16IS75X_CON_PIN_SDA  6
+#endif
+#ifndef CONFIG_SC16IS75X_CON_PIN_SCL
+#define CONFIG_SC16IS75X_CON_PIN_SCL  7
+#endif
+	gpio_mask &= ~(BIT(CONFIG_SC16IS75X_CON_PIN_SDA) | BIT(CONFIG_SC16IS75X_CON_PIN_SCL));
+#endif
+#endif
 #endif
 
 	/* -------- DIR -------- */

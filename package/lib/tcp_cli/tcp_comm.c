@@ -88,38 +88,54 @@ void *tcp_comm_get_output_callback()
  *
  * @param pvParameters Unused.
  */
+#define TCP_COMM_LISTEN_RETRY_MAX   5
+#define TCP_COMM_LISTEN_RETRY_DELAY_MS 500
+
 static void tcp_comm_server_task(void *pvParameters)
 {
 	(void)pvParameters;
 	struct sockaddr_in server_addr, client_addr;
 	socklen_t client_addr_len = sizeof(client_addr);
 	char recv_buffer[BUFFER_SIZE];
+	int attempt;
 
-	tcp_server_fd = socket(AF_INET, SOCK_STREAM, 0);
+	for (attempt = 0; attempt < TCP_COMM_LISTEN_RETRY_MAX; attempt++) {
+		tcp_server_fd = socket(AF_INET, SOCK_STREAM, 0);
+		if (tcp_server_fd < 0) {
+			CPA("socket creation failed\n");
+			vTaskDelay(pdMS_TO_TICKS(TCP_COMM_LISTEN_RETRY_DELAY_MS));
+			continue;
+		}
+
+		int opt = 1;
+		setsockopt(tcp_server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+		memset(&server_addr, 0, sizeof(server_addr));
+		server_addr.sin_family      = AF_INET;
+		server_addr.sin_addr.s_addr = INADDR_ANY;
+		server_addr.sin_port        = htons(TCP_PORT);
+
+		if (bind(tcp_server_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
+			CPA("bind failed, retry %d/%d\n", attempt + 1, TCP_COMM_LISTEN_RETRY_MAX);
+			close(tcp_server_fd);
+			tcp_server_fd = -1;
+			vTaskDelay(pdMS_TO_TICKS(TCP_COMM_LISTEN_RETRY_DELAY_MS));
+			continue;
+		}
+
+		if (listen(tcp_server_fd, 1) < 0) {
+			CPA("listen failed, retry %d/%d\n", attempt + 1, TCP_COMM_LISTEN_RETRY_MAX);
+			close(tcp_server_fd);
+			tcp_server_fd = -1;
+			vTaskDelay(pdMS_TO_TICKS(TCP_COMM_LISTEN_RETRY_DELAY_MS));
+			continue;
+		}
+
+		break;
+	}
+
 	if (tcp_server_fd < 0) {
-		CPA("socket creation failed\n");
-		vTaskDelete(NULL);
-		return;
-	}
-
-	int opt = 1;
-	setsockopt(tcp_server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
-	memset(&server_addr, 0, sizeof(server_addr));
-	server_addr.sin_family      = AF_INET;
-	server_addr.sin_addr.s_addr = INADDR_ANY;
-	server_addr.sin_port        = htons(TCP_PORT);
-
-	if (bind(tcp_server_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
-		CPA("bind failed\n");
-		close(tcp_server_fd);
-		vTaskDelete(NULL);
-		return;
-	}
-
-	if (listen(tcp_server_fd, 1) < 0) {
-		CPA("listen failed\n");
-		close(tcp_server_fd);
+		CPA("giving up on TCP CLI server after %d attempts\n", TCP_COMM_LISTEN_RETRY_MAX);
 		vTaskDelete(NULL);
 		return;
 	}

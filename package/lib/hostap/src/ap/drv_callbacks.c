@@ -771,7 +771,9 @@ void hostapd_notif_disassoc(struct hostapd_data *hapd, const u8 *addr)
 	sta->flags &= ~(WLAN_STA_AUTH | WLAN_STA_ASSOC);
 	hostapd_set_sta_flags(hapd, sta);
 	wpa_auth_sm_event(sta->wpa_sm, WPA_DISASSOC);
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	sta->acct_terminate_cause = RADIUS_ACCT_TERMINATE_CAUSE_USER_REQUEST;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	ieee802_1x_notify_port_enabled(sta->eapol_sm, 0);
 	ap_free_sta(hapd, sta);
 }

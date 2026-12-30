@@ -60,13 +60,26 @@ void spi_dma_write(uint8_t *data, uint32_t size);
  * @brief Read data from SPI interface using DMA for given address
  *        and save the data to user supplied buffer.
  *
- * @param addr : SPI peripheral address.
- * @param data : buffer to transferred data to be saved.
- * @param size : size for how much data to be read.
+ * @param addr : TX buffer of size bytes (command/address, then dummy bytes),
+ *               clocked out while data is received.
+ * @param data : buffer of size bytes for the received data.
+ * @param size : number of bytes clocked on SPI (1..4095).
  *
  * @return NONE
  ***********************************************/
 void spi_dma_read(uint8_t *addr, uint8_t *data, uint32_t size);
+
+
+/* Checked master helpers: 0 on completion, -1 on invalid arguments, DMA
+ * errors, timeout or short PIO tail. Caller serializes the singleton bus.
+ * size is the complete SPI frame, including command_size bytes, and must be
+ * 1..NRC_DMA_XFER_SIZE_MAX - 1 (4095); any other size fails. data has
+ * size bytes; command needs only command_size bytes. Remaining TX bytes are
+ * 0xff. Existing void APIs retain their full-buffer calling convention. */
+nrc_err_t nrc_spi_dma_write_checked(const uint8_t *data, uint32_t size);
+nrc_err_t nrc_spi_dma_read_command_checked(const uint8_t *command, uint32_t command_size,
+		uint8_t *data, uint32_t size);
+
 
 /**********************************************
  * @fn spi_dma_transfer(uint8_t *tx_data, uint8_t *rx_data, uint32_t size)
@@ -107,9 +120,10 @@ int nrc_spi_slave_dma_init(spi_device_t *spi);
  *
  * @param spi     : A pointer for spi configuration.
  * @param dst_buf : Destination buffer to store received data.
- * @param size    : Number of bytes to receive.
+ * @param size    : Number of bytes to receive (1..4095).
  *
- * @return 0 if successful, -1 otherwise.
+ * @return 0 if successful. Otherwise a negative value: -1 invalid argument,
+ *         -2..-5 DMA setup or start failure.
  ***********************************************/
 int nrc_spi_slave_arm_rxdma(spi_device_t *spi, uint8_t *dst_buf, uint16_t size);
 
@@ -159,9 +173,10 @@ int nrc_spi_slave_rx_error(void);
  *
  * @param spi     : A pointer for spi configuration.
  * @param src_buf : Source buffer containing data to send to master.
- * @param size    : Number of bytes to transmit.
+ * @param size    : Number of bytes to transmit (1..4095).
  *
- * @return 0 if successful, -1 otherwise.
+ * @return 0 if successful. Otherwise a negative value: -1 invalid argument,
+ *         -2..-4 DMA setup or start failure.
  ***********************************************/
 int nrc_spi_slave_arm_txdma(spi_device_t *spi, const uint8_t *src_buf, uint16_t size);
 

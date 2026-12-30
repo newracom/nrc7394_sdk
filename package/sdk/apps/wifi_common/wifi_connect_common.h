@@ -77,6 +77,9 @@ tWIFI_STATUS wifi_start_softap(WIFI_CONFIG *param);
  **********************************************************************/
 tWIFI_STATUS wifi_init_with_vif(int vif, WIFI_CONFIG *param);
 
+/* Apply the loaded TX power configuration to a prepared interface. */
+tWIFI_STATUS wifi_apply_tx_power(int vif, const WIFI_CONFIG *param);
+
 /*********************************************************************
  * @fn wifi_deinit_with_vif
  *

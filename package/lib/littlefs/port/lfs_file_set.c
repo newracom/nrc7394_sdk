@@ -28,21 +28,27 @@ int lfs_file_set_create_all(const lfs_file_set_t *set,
 
     for (uint32_t i = 0; i < set->count; i++) {
         const lfs_file_entry_t *e = &set->entries[i];
+        lfs_port_scratch_t *s;
+        int ret;
 
-        /* malloc instead of nrc_mem_malloc */
-        uint8_t *buf = (uint8_t *)malloc(e->size);
-        if (!buf) return -1;
+        /* The initial content is built in the shared data area; the write
+         * itself only uses the shared file cache. */
+        if (e->size > sizeof(s->data)) {
+            LFS_ERROR("%s: %lu B > %lu B shared data area\n", e->name,
+                (unsigned long)e->size, (unsigned long)sizeof(s->data));
+            return -1;
+        }
+        s = lfs_port_scratch_take();
+        if (!s) return -1;
 
         if (init_cb) {
-            init_cb(buf, e->size, user_ctx, i);
+            init_cb(s->data, e->size, user_ctx, i);
         } else {
-            memset(buf, 0x00, e->size);
+            memset(s->data, 0x00, e->size);
         }
 
-        int ret = lfs_file_write_with_crc(lfs, e->name, buf, e->size);
-
-        /* free instead of nrc_mem_free */
-        free(buf);
+        ret = lfs_file_write_with_crc(lfs, e->name, s->data, e->size);
+        lfs_port_scratch_give();
 
         if (ret != 0) return ret;
     }
@@ -161,11 +167,15 @@ int lfs_file_set_remove_all(const lfs_file_set_t *set, bool remove_backup)
 
     for (uint32_t i = 0; i < set->count; i++) {
         const lfs_file_entry_t *e = &set->entries[i];
-        lfs_remove(lfs, e->name);
+        int ret = lfs_port_write_gate();
+        if (ret) return ret;
+        lfs_port_recover(lfs_remove(lfs, e->name));
         if (remove_backup) {
             char bak[64];
             if (lfs_file_make_backup_name(e->name, bak, sizeof(bak)) == 0) {
-                lfs_remove(lfs, bak);
+                ret = lfs_port_write_gate();
+                if (ret) return ret;
+                lfs_port_recover(lfs_remove(lfs, bak));
             }
         }
     }

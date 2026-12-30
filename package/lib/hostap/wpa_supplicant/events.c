@@ -2367,8 +2367,8 @@ static int wpas_select_network_from_last_scan(struct wpa_supplicant *wpa_s,
 			}
 			wpa_s->scanning_retry_count++;
 #endif /* INCLUDE_SCAN_BACKOFF */
-			int timeout_sec = wpa_s->scan_interval;
-			int timeout_usec = 0;
+			int timeout_sec, timeout_usec;
+			nrc_scan_retry_wait(wpa_s->scan_interval, &timeout_sec, &timeout_usec);
 #ifdef CONFIG_P2P
 			int res;
 
@@ -4860,6 +4860,7 @@ static void wpas_event_assoc_reject(struct wpa_supplicant *wpa_s,
 		wpa_printf(MSG_DEBUG, "OWE: Try next supported DH group");
 		wpas_connect_work_done(wpa_s);
 		wpa_supplicant_mark_disassoc(wpa_s);
+		sme_set_assoc_reject_retry(wpa_s);
 		wpa_supplicant_connect(wpa_s, bss, ssid);
 		return;
 	}
@@ -4895,6 +4896,7 @@ static void wpas_event_assoc_reject(struct wpa_supplicant *wpa_s,
 		wpa_s->dpp_pfs_fallback = 1;
 		wpas_connect_work_done(wpa_s);
 		wpa_supplicant_mark_disassoc(wpa_s);
+		sme_set_assoc_reject_retry(wpa_s);
 		wpa_supplicant_connect(wpa_s, bss, ssid);
 		return;
 	}
@@ -5323,6 +5325,11 @@ void wpa_supplicant_event(void *ctx, enum wpa_event_type event,
 			break;
 
 		wpa_s->assoc_freq = data->ch_switch.freq;
+		/* NRC: a one-channel scan list on the old channel (a restored link's) follows the link */
+		if (wpa_s->current_ssid->scan_freq &&
+		    wpa_s->current_ssid->scan_freq[0] == wpa_s->current_ssid->frequency &&
+		    !wpa_s->current_ssid->scan_freq[1])
+			wpa_s->current_ssid->scan_freq[0] = data->ch_switch.freq;
 		wpa_s->current_ssid->frequency = data->ch_switch.freq;
 		if (wpa_s->current_bss &&
 		    wpa_s->current_bss->freq != data->ch_switch.freq) {

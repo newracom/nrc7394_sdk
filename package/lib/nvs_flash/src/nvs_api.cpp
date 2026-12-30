@@ -24,7 +24,20 @@
 
 static const char* TAG = "nvs";
 
+#ifndef CONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED
+#define CONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED 0
+#endif
+
+#if CONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED
+/* Always null, but not a null constant: GCC 11+ flags a call through a
+ * constant null 'this' (-Wnonnull) even in the dead branches below. */
+static const struct {
+    operator AesCtrCipher *() const { return nullptr; }
+    AesCtrCipher *operator->() const { return nullptr; }
+} g_aes_cipher = {};
+#else
 static AesCtrCipher *g_aes_cipher = nullptr;
+#endif
 
 class NVSHandleEntry : public intrusive_list_node<NVSHandleEntry> {
 public:
@@ -169,6 +182,11 @@ extern "C" nvs_err_t nvs_flash_init(void)
 
 extern "C" nvs_err_t nvs_set_encrypt(const unsigned char* key, const unsigned char* nonce)
 {
+#if CONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED
+    (void) key;
+    (void) nonce;
+    return NVS_ERR_NVS_ENCR_NOT_SUPPORTED;
+#else
     if (!key || !nonce) {
         return NVS_ERR_INVALID_ARG;
     }
@@ -183,14 +201,21 @@ extern "C" nvs_err_t nvs_set_encrypt(const unsigned char* key, const unsigned ch
     }
     g_aes_cipher = cipher;
     return NVS_OK;
+#endif
 }
 
 extern "C" void nvs_clear_encrypt()
 {
+    if (CONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED) {
+        return;
+    }
+
+#if !CONFIG_NVS_RUNTIME_ENCRYPTION_DISABLED
     if (g_aes_cipher) {
         delete g_aes_cipher;
         g_aes_cipher = nullptr;
     }
+#endif
 }
 
 extern "C" nvs_err_t nvs_flash_erase_partition(const char *part_name)
@@ -916,3 +941,64 @@ extern "C" void nvs_release_iterator(nvs_iterator_t it)
 {
     free(it);
 }
+
+/* NVS is linked: Smart Connection's objects, built with NVS, reference this
+ * symbol (sdk/api/smart_conn/api_smart_conn_dyn.c), so an application that
+ * starts Smart Connection without CONFIG_NVS_FLASH = y fails to link naming
+ * the fix rather than an NVS function. An absolute symbol: no section, no
+ * byte in any image. */
+__asm__(".globl nrc_smart_conn_needs_CONFIG_NVS_FLASH_y\n"
+	".set nrc_smart_conn_needs_CONFIG_NVS_FLASH_y, 1\n");
+
+#if defined(INCLUDE_FAST_CONNECT)
+#include "nvs_fc_norestore.h"
+/*
+ * Fast connect's internal "do not restore" mark (nvs_fc_norestore.h;
+ * system_modem_api.c has weak no-ops for an application without NVS): the
+ * key "fc_norestore" (u8 1) - an STA record erase failed, the next cold
+ * boot does not restore it and erases it again. Not a user setting. Here,
+ * in the NVS library, so that every application with NVS keeps it
+ * (wifi_common's NVS keys, ATCMD's own, a customer's). Usable before the
+ * scheduler starts.
+ */
+
+extern "C" int nrc_get_nvs_fc_norestore(void)
+{
+	nvs_handle_t h;
+	uint8_t v = 0;
+	nvs_err_t err = nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READONLY, &h);
+
+	if (err == NVS_ERR_NVS_NOT_FOUND)
+		return 0;
+	if (err != NVS_OK)
+		return -1;
+	err = nvs_get_u8(h, NVS_FC_NORESTORE_KEY, &v);
+	nvs_close(h);
+	if (err == NVS_ERR_NVS_NOT_FOUND)
+		return 0;
+	return err == NVS_OK ? (v != 0) : -1;
+}
+
+extern "C" bool nrc_set_nvs_fc_norestore(bool set)
+{
+	nvs_handle_t h;
+	nvs_err_t err = nvs_open(NVS_DEFAULT_NAMESPACE, NVS_READWRITE, &h);
+
+	if (err != NVS_OK)
+		return false;
+	if (set) {
+		err = nvs_set_u8(h, NVS_FC_NORESTORE_KEY, 1);
+	} else {
+		err = nvs_erase_key(h, NVS_FC_NORESTORE_KEY);
+		if (err == NVS_ERR_NVS_NOT_FOUND)
+			err = NVS_OK;
+	}
+	if (err == NVS_OK)
+		err = nvs_commit(h);
+	nvs_close(h);
+	return err == NVS_OK;
+}
+
+/* the link guard (nvs_fc_norestore.h): this NVS has the mark */
+NVS_FC_MARK_NVS();
+#endif /* INCLUDE_FAST_CONNECT */

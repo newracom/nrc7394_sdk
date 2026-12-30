@@ -7,8 +7,56 @@
 
 extern struct netif br_netif;
 
+static uint16_t auto_channel;
+
+uint16_t ap_auto_channel(void)
+{
+	return auto_channel;
+}
+
+/**
+ * @brief the channel of an AP set to "Auto" (channel 0)
+ *
+ * The least busy channel of the bandwidth set (0 = of any bandwidth). If the
+ * scan fails, the country's first channel of that bandwidth: the AP starts.
+ */
+static void pick_channel(WIFI_CONFIG* param)
+{
+	OPT_CH_RESULTS best = { 0 };
+	const CHANNEL_MAPPING_TABLE* table;
+	int n = 1;
+	int index, j;
+
+	if (nrc_wifi_softap_get_best_ch((int)param->bw, 100, &best, &n, param->scan_freq_list,
+			param->scan_freq_num) == WIFI_SUCCESS && n > 0 && best.s1g_freq != 0) {
+		nrc_usr_print("[%s] least busy: freq=%u bw=%u cca=%u\n", __func__, best.s1g_freq, best.bw, best.cca);
+		param->channel = best.s1g_freq;
+		param->bw = best.bw;
+		return;
+	}
+
+	index = (int)system_get_cc_index((const char*)param->country);
+	table = index < COUNTRY_CODE_MAX ? get_channel_mapping_tables(index) : NULL;
+	for (j = 0; table && table[j].s1g_freq != 0; j++) {
+		int bw = 1 << table[j].chan_spacing;
+
+		if (table[j].chan_spacing > BW_4M || (param->bw != 0 && bw != param->bw))
+			continue;
+		nrc_usr_print("[%s] no scan result, first channel: freq=%u bw=%d\n", __func__, table[j].s1g_freq, bw);
+		param->channel = table[j].s1g_freq;
+		param->bw = bw;
+		return;
+	}
+}
+
 nrc_err_t start_softap(WIFI_CONFIG* param)
 {
+	/* "Auto" stays the setting: the channel taken is for this run only */
+	uint16_t channel = param->channel;
+	uint8_t bw = param->bw;
+	bool pick = param->channel == 0 && !param->ap_chmgr;
+	tWIFI_STATUS status;
+
 	/* set initial wifi configuration */
 	param->scan_period = 0;
 	while(1) {
@@ -21,7 +69,15 @@ nrc_err_t start_softap(WIFI_CONFIG* param)
 		}
 	}
 	nrc_usr_print ("\033[31m [%s] calling wifi_start_softap \033[39m\n", __func__);
-	if (wifi_start_softap(param) != WIFI_SUCCESS) {
+	if (pick)
+		pick_channel(param);
+	status = wifi_start_softap(param);
+	if (pick) {
+		auto_channel = param->channel;
+		param->channel = channel;
+		param->bw = bw;
+	}
+	if (status != WIFI_SUCCESS) {
 		nrc_usr_print ("[%s] ASSERT! Fail to start softap\n", __func__);
 		return NRC_FAIL;
 	}

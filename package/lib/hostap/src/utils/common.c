@@ -1296,8 +1296,64 @@ char * get_param(const char *cmd, const char *param)
 static void * (* const volatile memset_func)(void *, int, size_t) = memset;
 static u8 forced_memzero_val;
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+/*
+ * NRC diag: the root's usage fault (PC 0x10408000) was a
+ * tail call through a corrupted memset_func. Report the first time it is
+ * seen wrong, with who noticed it, then put memset back so the image
+ * lives on to report more.
+ */
+#include "system_common.h"
+
+int nrc_apdiag_memset_ok(const char *where, const void *ctx)
+{
+	static u8 reported;
+	void * (*f)(void *, int, size_t) = memset_func;
+
+	if (f == memset)
+		return 1;
+	if (!reported) {
+		reported = 1;
+		system_printf("[APDIAG] memset_func corrupt %p (memset %p) at %s %p\n",
+			      f, memset, where, ctx);
+	}
+	*(void * (*volatile *)(void *, int, size_t)) &memset_func = memset;
+	return 0;
+}
+
+/* NRC diag: CRC-16/CCITT-FALSE, to tell keys apart in a log
+ * without printing them */
+u16 nrc_apdiag_crc16(const u8 *data, size_t len)
+{
+	u16 crc = 0xFFFF;
+	size_t i;
+	int b;
+
+	for (i = 0; i < len; i++) {
+		crc ^= (u16) data[i] << 8;
+		for (b = 0; b < 8; b++)
+			crc = (crc & 0x8000) ? (u16) ((crc << 1) ^ 0x1021) : (u16) (crc << 1);
+	}
+	return crc;
+}
+
+/* "[APDIAG] ptk <how> <mac> aid <n> tk_crc <crc16>" (here, in flash: the
+ * driver's set_key runs from RAM) */
+void nrc_apdiag_ptk(const char *how, const u8 *addr, unsigned aid,
+		       const u8 *tk, size_t tk_len)
+{
+	system_printf("[APDIAG] ptk %s " MACSTR " aid %u tk_crc %04x\n",
+		      how, MAC2STR(addr), aid, (unsigned) nrc_apdiag_crc16(tk, tk_len));
+}
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
+
 void forced_memzero(void *ptr, size_t len)
 {
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (memset_func != memset)
+		nrc_apdiag_memset_ok("forced_memzero",
+					__builtin_return_address(0));
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	memset_func(ptr, 0, len);
 	if (len)
 		forced_memzero_val = ((u8 *) ptr)[0];

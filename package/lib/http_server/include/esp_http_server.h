@@ -331,8 +331,11 @@ esp_err_t httpd_stop(httpd_handle_t handle);
 /* Max supported HTTP request header length */
 #define HTTPD_MAX_REQ_HDR_LEN 1024
 
-/* Max supported HTTP request URI length */
+/* Max supported HTTP request URI length (an app may give its own:
+ * -DHTTPD_MAX_URI_LEN=n, the size of httpd_req_t's uri[]) */
+#ifndef HTTPD_MAX_URI_LEN
 #define HTTPD_MAX_URI_LEN 512
+#endif
 
 /**
  * @brief HTTP Request Data Structure

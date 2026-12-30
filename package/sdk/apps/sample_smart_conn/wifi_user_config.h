@@ -79,7 +79,8 @@
 
 #define NRC_WIFI_LISTEN_INTERVAL_DEFAULT 0	//
 
-#define NRC_WIFI_SCAN_PERIOD 110 // (unit:ms) Scan period(dwell time)
+#define NRC_WIFI_SCAN_PERIOD \
+	((NRC_WIFI_SCAN_MODE == WIFI_SCAN_MODE_PASSIVE) ? (NRC_WIFI_BCN_INTERVAL + 10) : 110) // (unit:ms) dwell time
 
 #define NRC_WIFI_CCA_THRES_DEFAULT -65
 

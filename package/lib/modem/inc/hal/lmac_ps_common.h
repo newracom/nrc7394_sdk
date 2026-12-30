@@ -204,11 +204,26 @@ ps_state lmac_ps_get_state();
 void lmac_ps_set_pm0_sent(bool sent);
 bool lmac_ps_get_pm0_sent();
 
+#if defined(INCLUDE_PS_POLL)
+bool lmac_ps_poll_enabled(void);
+void lmac_ps_poll_start(uint8_t vif_id);
+void lmac_ps_poll_rx(uint8_t vif_id, bool more_data);
+void lmac_ps_poll_beacon(uint8_t vif_id, bool tim);
+void lmac_ps_poll_stop(void);
+#else
+static inline bool lmac_ps_poll_enabled(void) { return false; }
+static inline void lmac_ps_poll_start(uint8_t vif_id) {}
+static inline void lmac_ps_poll_rx(uint8_t vif_id, bool more_data) {}
+static inline void lmac_ps_poll_beacon(uint8_t vif_id, bool tim) {}
+static inline void lmac_ps_poll_stop(void) {}
+#endif
+
 /* API for SDK */
 void lmac_ps_go_sleep_alone(uint8_t mode, uint64_t duration);
 int lmac_ps_set_sleep(uint8_t sleep_mode, uint64_t interval_ms);
 
 /* Retention APIs */
+void lmac_ps_set_ret_mcs10_permit(bool enable);
 bool lmac_ps_get_target_wake();
 void lmac_ps_detect_qosdata_fail();
 static void lmac_ps_go_deepsleep();
@@ -248,6 +263,22 @@ void lmac_ps_set_ip_addr(uint32_t ipaddr, uint32_t netmask, uint32_t gwaddr);
 void lmac_ps_set_dns_server(uint32_t ipaddr1, uint32_t ipaddr2);
 #endif
 void lmac_ps_set_ip_mode(uint32_t ip_mode);
+/*
+ * lmac_ps_set_ip_mode(): the PS hooks set the mode after the address, whose
+ * change already wrote the STA record with the mode before. With fast
+ * connect a change of the mode alone is the record's too (deferred, as a
+ * failed address write), when the retention has an address.
+ */
+#if defined(INCLUDE_STANDALONE) && defined(INCLUDE_FAST_CONNECT)
+#define LMAC_PS_IP_MODE_SET(ret, mode) do { \
+	bool chg_ = (ret)->ip_info.ip_mode != (mode); \
+	(ret)->ip_info.ip_mode = (mode); \
+	if (chg_ && (ret)->ip_info.ip_addr) \
+		system_modem_api_write_fc_sta_deferred(); \
+} while (0)
+#else
+#define LMAC_PS_IP_MODE_SET(ret, mode)	((ret)->ip_info.ip_mode = (mode))
+#endif
 void lmac_ps_set_ucode_wake_src(uint8_t source);
 void lmac_ps_set_init_retention();
 void lmac_ps_set_rf_reg_dump(uint32_t *dump_val);
@@ -266,6 +297,11 @@ int lmac_ps_get_qos_null_pm1_ack_flag();
 void lmac_ps_set_usr_timer(uint8_t vif_id, uint32_t timeout_ms);
 void lmac_ps_set_target_wake(uint8_t wake);
 void lmac_ps_set_statype(uint8_t vif_id, uint8_t sta_type);
+#if defined(INCLUDE_FAST_CONNECT)
+bool lmac_ps_claim_sta_vif(uint8_t vif_id, bool force);
+bool lmac_ps_is_sta_vif(int8_t vif_id);
+#endif
+bool lmac_ps_get_tx_wake(void);
 void lmac_ps_set_aid(uint16_t aid);
 void lmac_ps_set_channel(uint16_t freq);
 void lmac_ps_set_rc_mode (uint8_t mode);
@@ -314,6 +350,7 @@ void lmac_ps_set_bw_4m_2m_prim_loc(int8_t loc);
 
 /* Dynamic PS API */
 void lmac_dyn_ps_init();
+void lmac_dyn_ps_restart(void);
 uint32_t lmac_dyn_ps_get_timeout(uint8_t vif_id);
 int lmac_dyn_ps_set_timeout(uint8_t vif_id, uint32_t dps_timeout_ms);
 void lmac_dyn_ps_check_timeout(uint8_t vif_id);
@@ -328,6 +365,14 @@ void lmac_dyn_ps_set_last_tx_tsf();
 uint32_t lmac_dyn_ps_get_last_tx_tsf();
 uint32_t lmac_dyn_ps_get_last_tx_diff();
 bool lmac_ps_wait_for_ack(uint32_t timeout);
+bool lmac_ps_link_lost(void);
+int lmac_ps_wait_for_ack_sp(uint32_t timeout, bool sp_retry);
+void lmac_ps_clear_ack(void);
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+void lmac_ps_set_ap_tpc_support(uint8_t value);
+void lmac_ps_set_support_tpc(uint8_t enable);
+bool lmac_ps_get_support_tpc();
+#endif
 
 extern lmac_ps_info g_lmac_ps_info;
 

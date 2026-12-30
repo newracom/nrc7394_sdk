@@ -48,6 +48,12 @@ public:
      * Return the partition size in bytes.
      */
     virtual uint32_t get_size() = 0;
+
+    /* no read-only NVS partitions */
+    bool get_readonly()
+    {
+        return false;
+    }
 };
 
 } // nvs

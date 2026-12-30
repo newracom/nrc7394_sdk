@@ -1,0 +1,3 @@
+# The SDK this Canopy WebUI came with (setup_package.sh); packaging/build_deb.sh reads it
+sdk_version=1.3.7
+sdk_rev=136caaa

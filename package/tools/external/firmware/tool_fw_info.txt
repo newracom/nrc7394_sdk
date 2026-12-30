@@ -1,4 +1,0 @@
-[Tool Firmware Information]
- - DATE: 2026-05-07 15:58:54
- - Commit ID: 18908bc21d63519af0916fa52e795352f47ae817
-

@@ -21,6 +21,7 @@ struct byte_stream {
 	int offset;
 	uint8_t pool_id;
 	uint8_t bs_frame_type;
+	uint8_t alloc_fail;
 	struct prealloc_buffer *pb;
 };
 

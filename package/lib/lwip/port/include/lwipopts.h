@@ -39,7 +39,7 @@
 #define TCPIP_THREAD_STACKSIZE LWIP_TASK_STACK_SIZE
 
 #define DEFAULT_TCP_RECVMBOX_SIZE 16
-#define DEFAULT_UDP_RECVMBOX_SIZE 16
+#define DEFAULT_UDP_RECVMBOX_SIZE 64
 #define DEFAULT_RAW_RECVMBOX_SIZE 16
 #define DEFAULT_ACCEPTMBOX_SIZE 8
 #define TCPIP_MBOX_SIZE 16
@@ -65,6 +65,23 @@ extern int ip4_input_nat(struct pbuf *p, struct netif *inp);
 
 #define LWIP_HOOK_IP4_INPUT		ip4_input_nat
 #endif /* SUPPORT_ETHERNET_ACCESSPOINT */
+
+/* JIRA#IS-1140: ask for the previously held address in DHCPDISCOVER (nrc_lwip.c) */
+#include <stdint.h>
+struct netif;
+extern uint32_t nrc_dhcp_requested_ip(struct netif *netif, uint8_t msg_type);
+#define LWIP_HOOK_DHCP_APPEND_OPTIONS(netif, dhcp, state, msg, msg_type, options_len_ptr)	\
+	do {																			\
+		/* dhcp_rebind() also passes DHCP_DISCOVER: check the state too */	\
+		uint32_t _rip = nrc_dhcp_requested_ip(netif,							\
+			(state) == DHCP_STATE_SELECTING ? (msg_type) : 0);					\
+		if (_rip) {																	\
+			*(options_len_ptr) = dhcp_option(*(options_len_ptr), (msg)->options,		\
+				DHCP_OPTION_REQUESTED_IP, 4);											\
+			*(options_len_ptr) = dhcp_option_long(*(options_len_ptr), (msg)->options,	\
+				lwip_ntohl(_rip));														\
+		}																			\
+	} while (0)
 #if LWIP_BRIDGE
 #define BRIDGEIF_PORT_NETIFS_OUTPUT_DIRECT 1
 #define BRIDGEIF_MAX_PORTS 2
@@ -82,6 +99,12 @@ extern int ip4_input_nat(struct pbuf *p, struct netif *inp);
 
 #define LWIP_NETIF_STATUS_CALLBACK  1
 #define LWIP_NETIF_LINK_CALLBACK    1
+/* Extended netif status callback: notifies address add/remove/state changes
+ * (used by Matter to refresh DNS-SD on IPv6 address changes). Matter only, so
+ * other applications build as before. */
+#if defined(CONFIG_MATTER)
+#define LWIP_NETIF_EXT_STATUS_CALLBACK 1
+#endif
 
 #define LWIP_NETIF_HOSTNAME         1
 
@@ -176,7 +199,7 @@ this.
  * ATTENTION: this does not work when tcpip_input() is called from
  * interrupt context!
  */
-#define LWIP_TCPIP_CORE_LOCKING_INPUT   1
+#define LWIP_TCPIP_CORE_LOCKING_INPUT   0
 
 /* ---------- Memory options ---------- */
 /* MEM_ALIGNMENT: should be set to the alignment of the CPU for which
@@ -235,7 +258,7 @@ a lot of data that needs to be copied, this should be set high. */
 /* The following four are used only with the sequential API and can be
    set to 0 if the application only will use the raw API. */
 /* MEMP_NUM_NETBUF: the number of struct netbufs. */
-#define MEMP_NUM_NETBUF         MEMP_NUM_TCP_PCB
+#define MEMP_NUM_NETBUF         64
 /* MEMP_NUM_NETCONN: the number of struct netconns. */
 #define MEMP_NUM_NETCONN        MEMP_NUM_TCP_PCB
 /* MEMP_NUM_APIMSG: the number of struct api_msg, used for
@@ -267,6 +290,10 @@ a lot of data that needs to be copied, this should be set high. */
 /* PBUF_POOL_SIZE: the number of buffers in the pbuf pool. */
 #if defined(TS8266) || defined(TR6260) || defined(NRC7392)
 #define PBUF_POOL_SIZE          5
+#elif defined(CONFIG_MATTER)
+/* Matter packet buffers come from this pool and share it with HaLow RX
+ * (MRP retransmission, subscriptions and CASE can overlap). */
+#define PBUF_POOL_SIZE          24
 #else
 #define PBUF_POOL_SIZE          18
 #endif
@@ -323,7 +350,10 @@ a lot of data that needs to be copied, this should be set high. */
 
 /* ---------- ARP options ---------- */
 #define LWIP_ARP		1
+/* An app may size it for its network (-DARP_TABLE_SIZE=n, at most 127). */
+#ifndef ARP_TABLE_SIZE
 #define ARP_TABLE_SIZE 100
+#endif
 #define ETHARP_TABLE_MATCH_NETIF        1
 #define ARP_QUEUEING                    1
 

@@ -12,28 +12,10 @@
 
 extern nvs_handle_t nvs_handle;
 
-/* Helper function to correctly match bridge interface */
-/* Assumption is the relay will have the same mac address as softap interface except 4th octet. */
-static int compare_mac_special(uint8_t *addr1, uint8_t *addr2, size_t len)
-{
-	if (!addr1 || !addr2) {
-		return -1;
-	}
-
-	for (int i = 0; i < len; i++) {
-		if (i == 3) {
-			continue;
-		}
-		if (addr1[i] != addr2[i]) {
-			return -1;
-		}
-	}
-	return 0;
-}
 
 nrc_err_t get_station_rssi_snr(uint8_t *addr, uint8_t *snr_ap, int8_t *rssi_ap)
 {
-	if (!snr_ap || !rssi_ap) {
+	if (!addr || !snr_ap || !rssi_ap) {
 		app_log(DEBUG_LEVEL_ERROR,  NULL, "[%s] Invalid input parameters\n", __func__);
 		return NRC_FAIL;
 	}
@@ -46,7 +28,7 @@ nrc_err_t get_station_rssi_snr(uint8_t *addr, uint8_t *snr_ap, int8_t *rssi_ap)
 	if (role == ROLE_SOFTAP || role == ROLE_RELAY) {
 		if (nrc_wifi_softap_get_sta_list(WLAN0_INTERFACE, &list, sizeof(list)) == WIFI_SUCCESS) {
 			for (int i = 0; i < list.total_num; i++) {
-				if (compare_mac_special(list.sta[i].addr, addr, 6) == 0) {
+				if (memcmp(list.sta[i].addr, addr, 6) == 0) {
 					*snr_ap = list.sta[i].snr;
 					*rssi_ap = list.sta[i].rssi;
 					return NRC_SUCCESS;
@@ -144,7 +126,7 @@ int build_packet_with_comm_header(uint8_t *dest_buf, const uint8_t *payload, int
 	struct comm_header *header = (struct comm_header *)dest_buf;
 	WIFI_CONFIG *config = get_system_config();
 
-	if (!config || !config->ssid) {
+	if (!config) {
 		return 0;
 	}
 

@@ -17,6 +17,9 @@
 #include <timers.h>
 #include "system_common.h"
 #include "system_modem_api.h"
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+#include "nrc_drbg.h"
+#endif
 
 extern void *pvPortMalloc2( size_t xWantedSize, uint32_t extra );
 
@@ -25,19 +28,38 @@ void os_sleep(os_time_t sec, os_time_t usec)
 	vTaskDelay(pdMS_TO_TICKS(sec * 1000 + (usec+1) / 1000));
 }
 
+/*
+ * Uptime in milliseconds that keeps counting across the 32-bit tick wrap
+ * (2^32 ticks, 49.7 days at 1 kHz). The kernel's overflow count supplies the
+ * upper 32 bits. The tick interrupt is masked while both counters are read so
+ * they come from the same tick. The FROM_ISR mask is used instead of
+ * taskENTER_CRITICAL() so that a caller in an ISR or inside a
+ * system_irq_save() section does not get interrupts unmasked on return.
+ */
+static uint64_t os_uptime_ms(void)
+{
+	TimeOut_t now;
+	UBaseType_t mask;
+	uint64_t ticks;
+
+	mask = portSET_INTERRUPT_MASK_FROM_ISR();
+	vTaskInternalSetTimeOutState(&now);
+	portCLEAR_INTERRUPT_MASK_FROM_ISR(mask);
+
+	ticks = ((uint64_t)(uint32_t)now.xOverflowCount << 32) |
+		(uint32_t)now.xTimeOnEntering;
+
+	return ticks * (1000 / configTICK_RATE_HZ);
+}
+
 int os_get_time(struct os_time *t)
 {
-    int unit = 1000/configTICK_RATE_HZ;
-	TickType_t cur = xTaskGetTickCount()*unit;
-#if 1
-	// At cur = 998 -> sec = 0, usec = 998000
-	t->sec = cur / (unit*configTICK_RATE_HZ);
-	t->usec = (cur % (unit*configTICK_RATE_HZ)) * 1000;
-#else
-	// At cur = 998 -> sec = 0, usec = 0 Why?
-	t->sec = (cur + 1) / (unit*configTICK_RATE_HZ);
-	t->usec = (cur % unit*configTICK_RATE_HZ)*1000;
-#endif
+	uint64_t ms = os_uptime_ms();
+	uint64_t sec = ms / 1000;
+
+	/* At ms = 998 -> sec = 0, usec = 998000 */
+	t->sec = (os_time_t)sec;
+	t->usec = (os_time_t)(ms - sec * 1000) * 1000;
 
 	return 0;
 }
@@ -62,7 +84,8 @@ void * os_memdup(const void *src, size_t len)
 
 int os_get_reltime(struct os_reltime *t)
 {
-	// TODO:
+	/* os_get_time() already returns monotonic uptime that survives the
+	 * tick wrap, so eloop timeouts and age checks can use it directly. */
 	struct os_time cur;
 	os_get_time(&cur);
 	t->sec = cur.sec;
@@ -92,9 +115,23 @@ void os_daemonize_terminate(const char *pid_file)
 
 int os_get_random(unsigned char *buf, size_t len)
 {
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+	/* Keys and nonces come from here: platform DRBG, or fail. */
+	size_t off, n;
+
+	for (off = 0; off < len; off += n) {
+		n = len - off > NRC_DRBG_MAX_REQUEST ?
+			NRC_DRBG_MAX_REQUEST : len - off;
+		if (nrc_drbg_get(buf + off, n) != NRC_DRBG_SUCCESS) {
+			os_memset(buf, 0, len);
+			return -1;
+		}
+	}
+#else
 	int i;
 	for (i = 0 ;i < len; i++)
 		buf[i] = os_random();
+#endif
 	return 0;
 }
 
@@ -228,13 +265,15 @@ char * os_strdup(const char *s)
 {
 	char *dup = NULL;
 	register size_t result = 0;
-	size_t len = strlen(s) + 1;
+	size_t len;
 #if defined(INCLUDE_BUF_TRACKER)
 #if (__arm__)
-	__asm volatile ("MOV %0, LR\n" : "=r" (result) );
+	/* before the strlen() call overwrites LR; "memory" keeps it there */
+	__asm volatile ("MOV %0, LR\n" : "=r" (result) : : "memory");
 #endif
 #endif
 
+	len = strlen(s) + 1;
 	dup= pvPortMalloc2(len, result);
 
 	if (!dup)

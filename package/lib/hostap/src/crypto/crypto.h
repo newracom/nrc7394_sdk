@@ -967,6 +967,16 @@ struct crypto_ecdh;
 struct crypto_ecdh * crypto_ecdh_init(int group);
 
 /**
+ * crypto_ecdh_prealloc - Prepare an ephemeral key pair ahead of time
+ *
+ * Optional hint that lets the crypto backend generate an ephemeral key pair
+ * before it is needed, so that crypto_ecdh_init() can return one without
+ * doing the scalar multiplication inline. Backends that do not precompute
+ * anything do not implement this.
+ */
+void crypto_ecdh_prealloc(void);
+
+/**
  * crypto_ecdh_init2 - Initialize elliptic curve Diffie–Hellman context with a
  * given EC key
  * @group: Identifying number for the ECC group (IANA "Group Description"

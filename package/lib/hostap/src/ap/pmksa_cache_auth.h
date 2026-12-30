@@ -42,6 +42,11 @@ struct radius_das_attrs;
 struct rsn_pmksa_cache *
 pmksa_cache_auth_init(void (*free_cb)(struct rsn_pmksa_cache_entry *entry,
 				      void *ctx), void *ctx);
+#ifdef CONFIG_NRC_LEAN_AP
+/* NRC: eviction order of a full cache */
+void pmksa_cache_auth_set_in_use_cb(struct rsn_pmksa_cache *pmksa,
+				    int (*in_use_cb)(const u8 *spa, void *ctx));
+#endif /* CONFIG_NRC_LEAN_AP */
 void pmksa_cache_auth_deinit(struct rsn_pmksa_cache *pmksa);
 struct rsn_pmksa_cache_entry *
 pmksa_cache_auth_get(struct rsn_pmksa_cache *pmksa,

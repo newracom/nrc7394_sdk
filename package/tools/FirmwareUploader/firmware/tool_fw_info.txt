@@ -1,0 +1,30 @@
+[Tool Firmware Information]
+ - DATE: 2026-10-02 17:42:59
+ - Commit ID: bbe14919aa705e21a33873c8bf9637f2c9ca7979
+ - XIP bootloaders (nrc7394_boot_xip*.bin): 2026-12-23, the source of the above
+   (master 9ea12b57cb) plus 8d9193bcfd (MACSW-1403), GNU Arm Embedded 10.3-2021.10
+
+ - nrc7394_boot.bin (18032 bytes)
+     2nd bootloader, loaded into RAM by the mask-ROM (no secure build variant exists)
+     build: make select target=nrc7394.boot
+     the NORMAL tab loads it as is, the SECURE BOOT tab the signed copy, the eFuse Programming Tool either
+ - nrc7394_boot_xip.bin (20552 bytes)
+     normal XIP bootloader linked at 0x0 (NORMAL tab)
+     build: make select target=nrc7394.boot+xip
+ - nrc7394_boot_xip_5s_wait.bin (40464 bytes)
+     normal XIP bootloader linked at 0x0, waiting 5 s for a download trigger at power-up (NORMAL tab)
+     build: make select target=nrc7394.boot+xip+wait
+ - nrc7394_boot_xip_secure.bin (39984 bytes)
+     secure XIP bootloader linked at 0x3000; verifies the XIP firmware once secure boot is enabled in the eFuse
+     build: make select target=nrc7394.boot+xip+secure
+     flash layout: map info 0x1000, image 0x3000, boot vector copied to 0x0 (SECURE BOOT tab); no 5 s-wait variant
+ - nrc7394_standalone_xip_hello_world_4M.bin (908072 bytes)
+     sample XIP firmware (4 MB flash), unsigned
+     build: make select target=nrc7394.standalone APP_NAME=hello_world
+
+ The images are unsigned. For secure boot, sign the 2nd bootloader, the secure
+ XIP bootloader and the firmware with the Secure Boot Signing Tool
+ (NRC7394_SecureBootSigningTool.exe or .py), which writes <image>_signed.bin
+ (image || secure info) next to each one; the SECURE BOOT tab of the Unified
+ Firmware Flash Tool takes only the signed files, the eFuse Programming Tool
+ takes the 2nd bootloader unsigned or signed.

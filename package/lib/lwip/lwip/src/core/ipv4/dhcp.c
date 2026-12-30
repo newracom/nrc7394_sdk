@@ -749,6 +749,13 @@ dhcp_handle_ack(struct netif *netif, struct dhcp_msg *msg_in)
     ip_addr_set_ip4_u32_val(dns_addr, lwip_htonl(dhcp_get_option_value(dhcp, DHCP_OPTION_IDX_DNS_SERVER + n)));
     dns_setserver(n, &dns_addr);
   }
+  /* The server gave fewer DNS servers than there are slots: clear the rest,
+   * so that an address set before does not stay as the secondary. */
+  if (n > 0) {
+    for (; n < LWIP_DHCP_PROVIDE_DNS_SERVERS; n++) {
+      dns_setserver(n, NULL);
+    }
+  }
 #endif /* LWIP_DHCP_PROVIDE_DNS_SERVERS */
 }
 
@@ -1209,6 +1216,9 @@ dhcp_bind(struct netif *netif)
 
   netif_set_addr(netif, &dhcp->offered_ip_addr, &sn_mask, &gw_addr);
   /* interface is used by routing now that an address is set */
+#if STATIC_ARP_ENTRY_DHCP_SERVER
+  wlif_add_dhcp_server_arp(netif, ip_2_ip4(&dhcp->server_ip_addr));
+#endif /* STATIC_ARP_ENTRY_DHCP_SERVER */
 
   dhcp_event_send(netif, DHCP_EVENT_BOUND);
 }
@@ -1535,6 +1545,13 @@ int dhcp_get_state(struct netif *netif)
   struct dhcp *dhcp = netif_dhcp_data(netif);
 
   return dhcp->state;
+}
+
+/* default when the port (wlif.c) is replaced: no static entry, as without the ACK snoop */
+__attribute__((weak)) void wlif_add_dhcp_server_arp(struct netif *netif, const ip4_addr_t *server)
+{
+  LWIP_UNUSED_ARG(netif);
+  LWIP_UNUSED_ARG(server);
 }
 #endif /* STATIC_ARP_ENTRY_DHCP_SERVER */
 

@@ -57,4 +57,27 @@ void hal_dl_discard_all();
 bool is_ndp(struct lmac_rx_h_data *rx);
 bool is_ndp_preq(struct lmac_rx_h_data *rx);
 bool is_ndp_paging(struct lmac_rx_h_data *rx);
+/* NRC diag [APDIAG] (lmac_rxdrop_diag.c): the LMAC RX drops of a
+ * transmitter, n[] = mic, key, notok; the once-a-second report hook; the
+ * line of an idle expiry (rx_ago_s UINT32_MAX: no data RX since the join) */
+void lmac_rxdrop_diag_get(const uint8_t *ta, uint32_t n[3]);
+void lmac_rxdrop_diag_tick(void);
+void lmac_rxdrop_diag_evict_log(const uint8_t *addr, uint32_t rx_ago_s);
+
+/*
+ * A SoftAP's Probe Request / Authentication from a station the full station
+ * table (MAX_STA) has no room for: returns drop. A many-station SoftAP
+ * (INCLUDE_AP_MANY_STA) counts the Authentications and logs them once per
+ * 10 s - a station it can never take otherwise only sees its commits go
+ * unanswered.
+ */
+#if defined(INCLUDE_AP_MANY_STA)
+int lmac_ap_full_drop(GenericMacHeader *gmh, int drop);
+#else
+static inline int lmac_ap_full_drop(GenericMacHeader *gmh, int drop)
+{
+	(void)gmh;
+	return drop;
+}
+#endif
 #endif /* LMAC_DOWNLINK_H */

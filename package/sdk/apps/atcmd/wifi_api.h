@@ -27,7 +27,9 @@
 #define __ATCMD_WIFI_API_H__
 /**********************************************************************************************/
 
+#if defined(SUPPORT_LWIP)
 #include "lwip/dhcp.h"
+#endif
 
 enum IF_MODE
 {
@@ -181,7 +183,9 @@ extern void wifi_api_init_if_mode (void);
 extern int wifi_api_get_if_mode (void);
 extern int wifi_api_set_if_mode (int mode);
 
+#if defined(SUPPORT_LWIP)
 extern struct netif *wifi_api_get_netif (void);
+#endif
 
 extern int16_t wifi_api_get_s1g_freq (uint16_t non_s1g_freq);
 extern int wifi_api_get_supported_channels (const char *country, wifi_channels_t *channels);
@@ -239,7 +243,8 @@ extern int wifi_api_get_scan_freq (uint16_t freq[], uint8_t *n_freq);
 extern int wifi_api_set_scan_freq (uint16_t freq[], uint8_t n_freq);
 extern int wifi_api_set_scan_background (int short_interval, int signal_threshold, int long_interval);
 
-extern int wifi_api_get_beacon_interval (uint16_t *beacon_interval);
+extern int wifi_api_get_beacon_interval (uint16_t *beacon_interval, bool ap);
+extern int wifi_api_set_beacon_interval (uint16_t beacon_interval, bool ap);
 
 extern int wifi_api_get_listen_interval (uint16_t *listen_interval, uint32_t *listen_interval_tu);
 extern int wifi_api_set_listen_interval (uint16_t listen_interval);
@@ -266,12 +271,17 @@ extern int wifi_api_set_hostname (char *hostname);
 extern int wifi_api_get_ip4_address (char *address, char *netmask, char *gateway);
 extern int wifi_api_set_ip4_address (char *address, char *netmask, char *gateway);
 
+#if defined(SUPPORT_LWIP)
 extern int wifi_api_start_dhcp_client (uint32_t timeout_msec, dhcpc_event_cb_t event_cb[]);
 extern void wifi_api_stop_dhcp_client (void);
 extern int wifi_api_get_dhcp_lease_time (void);
+#endif
 
 extern int wifi_api_start_deep_sleep (uint32_t timeout, uint8_t gpio);
 extern bool wifi_api_wakeup_done (void);
+
+extern int wifi_api_set_twt (uint32_t interval, bool unannounced);
+extern int wifi_api_get_twt (uint32_t *interval, bool *active, uint32_t *agreed, uint32_t *remain);
 
 #ifdef CONFIG_ATCMD_SOFTAP
 extern int wifi_api_start_softap (int bw, int freq,
@@ -288,8 +298,10 @@ extern int wifi_api_get_sta_info (int aid, char *maddr, int8_t *rssi, uint8_t *s
 
 extern int wifi_api_set_bss_max_idle (uint16_t period, uint8_t retry_cnt);
 
+#if defined(SUPPORT_LWIP)
 extern int wifi_api_start_dhcp_server (void);
 extern int wifi_api_stop_dhcp_server (void);
+#endif
 
 extern int wifi_api_get_sta_ip4_address (uint8_t *macaddr, char *str_ipaddr);
 

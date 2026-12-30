@@ -149,13 +149,13 @@ typedef struct {
 #define RF_CAL_TXPWR_LUT_LENGTH_A      64
 #define RF_CAL_TXPWR_LUT_LENGTH_B      64
 #define RF_CAL_CHANNEL_INFO_LUT_LENGTH 16
-#define RF_CAL_SLOT_HEADER_SIZE        16
+#define RF_CAL_SLOT_HEADER_SIZE        12 // == SF_SLOT_DATA_OFFSET, the real sf_slot_t/eeprom_slot_t header size
 #define RF_CAL_SECTOR_SIZE             4096
 #define RF_CAL_MAX_SIZE_WITHOUT_SLOT   (RF_CAL_SECTOR_SIZE - RF_CAL_SLOT_HEADER_SIZE)
 #define RF_CAL_MAX_INT32_BUF_SIZE      16
-#define RF_CAL_MAX_DATA_COUNT          8
+#define RF_CAL_MAX_DATA_COUNT          7 // (RF_CAL_MAX_SIZE_WITHOUT_SLOT - RF_CAL_MAIN_HEADER_SIZE) / sizeof(rf_cal_data_t) = 4076/512 = 7
 #define RF_CAL_MAIN_HEADER_SIZE        8
-#define RF_CAL_DATA_SIZE               512
+#define RF_CAL_DATA_SIZE               512 // == sizeof(rf_cal_data_t), verified by compiling the struct below
 
 #define RF_CAL_ENCODE_BW(x) (__builtin_ctz(x))
 #define RF_CAL_DECODE_BW(x) (1 << x)
@@ -164,14 +164,19 @@ typedef struct {
 #define RF_CAL_FREQ_OFFSET_KEY_VALUE_PER_LINE  4
 
 // EEPROM
+#define EEPROM_TOTAL_SIZE                    4096
+#define EEPROM_START_ADDR                    0x0
 #define EEPROM_SLOT_INFO_SIZE                12
-#define EEPROM_SYSCONFIG_ADDR                0x0
+#define EEPROM_SYSCONFIG_SECTOR_ADDR         EEPROM_START_ADDR
 #define EEPROM_SYSCONFIG_SIZE                SYSCONFIG_SIZE
-#define EEPROM_SYSCONFIG_SECTOR_SIZE         EEPROM_SLOT_INFO_SIZE + EEPROM_SYSCONFIG_SIZE
-#define EEPROM_RF_CAL_ADDR                   0x0320
-#define EEPROM_RF_CAL_MAX_DATA_COUNT         5
-#define EEPROM_RF_CAL_MAX_DATA_SIZE          RF_CAL_MAIN_HEADER_SIZE + (EEPROM_RF_CAL_MAX_DATA_COUNT*RF_CAL_DATA_SIZE)
-#define EEPROM_RF_CAL_SECTOR_SIZE            EEPROM_SLOT_INFO_SIZE + EEPROM_RF_CAL_MAX_DATA_SIZE
+#define EEPROM_SYSCONFIG_SECTOR_SIZE         (EEPROM_SLOT_INFO_SIZE + EEPROM_SYSCONFIG_SIZE)
+#define EEPROM_RF_CAL_SECTOR_ADDR            0x0320
+#define EEPROM_RF_CAL_MAX_DATA_COUNT         3 // = RF_CAL_CACHE_MAX_DATA_COUNT; 12+8+3*512=1556 fits within EEPROM_TOTAL_SIZE(4096) from EEPROM_RF_CAL_SECTOR_ADDR(0x320)
+#define EEPROM_RF_CAL_MAX_DATA_SIZE          (RF_CAL_MAIN_HEADER_SIZE + (EEPROM_RF_CAL_MAX_DATA_COUNT*RF_CAL_DATA_SIZE))
+#define EEPROM_RF_CAL_SECTOR_SIZE            (EEPROM_SLOT_INFO_SIZE + EEPROM_RF_CAL_MAX_DATA_SIZE)
+#define EEPROM_SYSCONFIG_RF_CAL_GAP_SIZE      (EEPROM_RF_CAL_SECTOR_ADDR - (EEPROM_SYSCONFIG_SECTOR_ADDR + EEPROM_SYSCONFIG_SECTOR_SIZE)) // 20 Bytes
+#define EEPROM_RF_CAL_RESERVED_SIZE           (EEPROM_TOTAL_SIZE - (EEPROM_RF_CAL_SECTOR_ADDR + EEPROM_RF_CAL_SECTOR_SIZE)) // bytes left after the RF cal sector
+
 /////////////////
 // MAIN HEADER //
 /////////////////
@@ -247,7 +252,7 @@ typedef struct {
 	};
 } rf_cal_field_valid_t;
 
-// 20 Bytes
+// 24 Bytes
 typedef struct {
 	uint16_t                segment_valid : 8;
 	uint16_t                id            : 8;
@@ -255,6 +260,7 @@ typedef struct {
 	rf_cal_op_tx_bw_t       op_tx_bw;
 	rf_cal_txpwr_cal_info_t txpwr_cal_info;
 	rf_cal_field_valid_t    field_valid;
+	uint32_t                reserved; // tail padding for 8-byte struct alignment
 } rf_cal_data_header_t;
 
 ///////////////
@@ -289,7 +295,7 @@ typedef struct {
 	uint16_t bw   :  2;
 } rf_cal_freq_bw_to_txpwr_offset_t;
 
-// 320 Bytes (2 x 64 + 4 x 48)
+// 384 Bytes (2 x 64 + 4 x 64)
 typedef struct {
 	int16_t                          lut_txgain_to_txpwr        [RF_CAL_TXPWR_LUT_LENGTH_A];
 	rf_cal_freq_bw_to_txpwr_offset_t lut_freq_bw_to_txpwr_offset[RF_CAL_TXPWR_LUT_LENGTH_B];
@@ -356,11 +362,19 @@ typedef struct {
 	uint32_t                        reserved2[3];
 } rf_cal_data_body_t;
 
-// 448 Biytes
+// 512 Bytes (header 24 + body 488)
 typedef struct {
 	rf_cal_data_header_t header;
 	rf_cal_data_body_t   body;
 } rf_cal_data_t;
+
+// Catches silent drift between the struct above and the size/count constants it's built from.
+// A negative array size below means one of these no longer holds - fix the constant, not this line.
+typedef char rf_cal_data_size_check         [(sizeof(rf_cal_data_t) == RF_CAL_DATA_SIZE) ? 1 : -1];
+typedef char rf_cal_flash_capacity_check    [(RF_CAL_MAIN_HEADER_SIZE + (RF_CAL_MAX_DATA_COUNT * sizeof(rf_cal_data_t)) <= RF_CAL_MAX_SIZE_WITHOUT_SLOT) ? 1 : -1];
+typedef char rf_cal_eeprom_capacity_check    [(EEPROM_SLOT_INFO_SIZE + RF_CAL_MAIN_HEADER_SIZE + (EEPROM_RF_CAL_MAX_DATA_COUNT * sizeof(rf_cal_data_t)) <= EEPROM_RF_CAL_SECTOR_SIZE) ? 1 : -1];
+typedef char eeprom_chip_capacity_check      [((EEPROM_RF_CAL_SECTOR_ADDR + EEPROM_RF_CAL_SECTOR_SIZE) <= EEPROM_TOTAL_SIZE) ? 1 : -1];
+typedef char eeprom_sysconfig_rf_cal_gap_check [((EEPROM_START_ADDR + EEPROM_SYSCONFIG_SECTOR_SIZE) <= EEPROM_RF_CAL_SECTOR_ADDR) ? 1 : -1];
 
 typedef struct {
 	char buf[RF_CAL_MAX_SIZE_WITHOUT_SLOT];
@@ -383,8 +397,51 @@ extern nrc_config_info_t *nrc_config_info;
 #define RF_CAL_DATA  nrc_config_info->rf_cal_data
 //#define RF_CAL_BLOCK nrc_config_info->rf_cal_block
 
+/*
+ * RF calibration cache (retention memory)
+ *
+ * The complete RF calibration block found in storage (main header + pages) is copied
+ * into retention memory once, at boot. Every later lookup - country/worldwide page
+ * selection, 800/900MHz band switch, modem power cycle, deep-sleep wake-up - is served
+ * from this copy, so the storage device (flash or EEPROM) is never accessed after boot.
+ * Storage may hold up to RF_CAL_MAX_DATA_COUNT / EEPROM_RF_CAL_MAX_DATA_COUNT pages. A block
+ * with more pages than the cache keeps its first pages here; a page beyond them is read from
+ * storage when a selection needs it and kept in the last slot (storage_count > data_count).
+ */
+#define RF_CAL_CACHE_MAX_DATA_COUNT    3
+
+/* The EEPROM block must never hold more pages than the cache, which is its only reader. */
+typedef char rf_cal_eeprom_cache_check[(EEPROM_RF_CAL_MAX_DATA_COUNT <= RF_CAL_CACHE_MAX_DATA_COUNT) ? 1 : -1];
+
+typedef struct {
+	uint8_t              valid;         /* block copied from storage and validated */
+	uint8_t              data_count;    /* number of pages held in data[] */
+	uint8_t              storage_count; /* pages in storage */
+	uint8_t              reserved;
+	rf_cal_main_header_t main_header;
+	rf_cal_data_t        data[RF_CAL_CACHE_MAX_DATA_COUNT];
+} nrc_config_rf_cal_cache_t;
+
+/* RF calibration selection state, kept in retention memory so that it survives deep sleep. */
+typedef struct {
+	uint8_t rf_cal_valid;
+	uint8_t sysconfig_valid;
+	uint8_t ww_valid;
+	int8_t  ww_id;
+	uint8_t target_valid;               /* target_* set by the last country-code selection */
+	uint8_t target_id;
+	char    target_country_code[2];
+	uint8_t sjit_workaround1;           /* SJIT module workaround flags (NRC7394) */
+	uint8_t sjit_workaround2;
+	uint8_t rf_cal_transformed;         /* SJIT RF cal transforms already applied to the current RF_CAL_DATA page */
+	uint8_t reserved;
+} nrc_config_rf_cal_state_t;
+
 void API	nrc_config_init();
 void API        nrc_config_enable_sjit_workaround();
+bool API        nrc_config_is_reloaded(void);
+bool API        nrc_config_storage_release(void);   /* weak hook: release storage after the boot-time load */
+bool API        nrc_config_storage_released(void);
 
 void API 	nrc_config_sysconfig_print(sf_sys_config_t *sysconfig, bool hex);
 void API 	nrc_config_sysconfig_user_factory_print(sf_sys_config_t *sysconfig, bool hex);
@@ -412,8 +469,9 @@ bool API 	nrc_config_rf_cal_select_first_filtered_data(rf_cal_data_header_filter
 void API 	nrc_config_rf_cal_select_first_valid_data();
 bool API 	nrc_config_rf_cal_select_data_by_country_code(char *country_code, uint8_t id);
 bool API 	nrc_config_rf_cal_select_data_by_worldwide_code(uint8_t id);
-void API 	nrc_config_rf_cal_cache_init(void);
 bool API 	nrc_config_rf_cal_valid_data_count(uint8_t *data_count);
+bool API 	nrc_config_rf_cal_page_selected(void);       /* a usable page is loaded; the TX power lookup is on the gain-0 fallback otherwise */
+bool API 	nrc_config_rf_cal_get_target(char *country_code, uint8_t *id);  /* target of the last country-code selection */
 
 void API 	nrc_config_load_rf_cal_block(uint8_t* rf_cal_block_data);
 void API 	nrc_config_erase_rf_cal_block(void);
@@ -430,6 +488,22 @@ extern bool rf_cal_valid;
 extern bool ww_valid;
 extern int8_t ww_id;
 
+/*
+ * RF calibration page selection hierarchy
+ *
+ *   1. Exact:        the page whose country code and channel set ID match the request,
+ *                    e.g. JP/1.
+ *   2. Worldwide:    the worldwide page(s) of the band(s) the country operates in, as
+ *                    mapped by the ww*_cc_ids tables below: WW/9 (900MHz), WW/8 (800MHz),
+ *                    WW/7 (700MHz); mixed-band countries try WW/9 first, then WW/8.
+ *   3. Substitution: when WW/8 or WW/9 is absent, the first page the module carries from
+ *                    the band's substitute list (ww8_sub_rf_cc_ids / ww9_sub_rf_cc_ids),
+ *                    in list order. Page IDs are calibration page identities; they do not
+ *                    encode the band.
+ * A failure is reported only when all three steps miss. For a mixed-band country one band
+ * page is enough: the band switch re-selects when the operating frequency changes band.
+ * There is no generic fallback page (the former WW/1 page is not used any more).
+ */
 #define ALL_CC_ID 0xFF
 
 typedef struct {
@@ -443,6 +517,7 @@ static const cc_id_t ww8_ww9_cc_ids[] =
 	{"EU",   ALL_CC_ID},
 	{"TW",   2},
 	{"SG",   2},
+	{"JP",   ALL_CC_ID},
 	{{0, 0}, 0, 0} //END MARKER
 };
 
@@ -462,13 +537,39 @@ static const cc_id_t ww8_cc_ids[] =
 static const cc_id_t ww9_cc_ids[] =
 {
 	{"US",   ALL_CC_ID},
-	{"JP",   ALL_CC_ID},
 	{"KR",   ALL_CC_ID},
 	{"SG",   9},
 	{"AU",   ALL_CC_ID},
 	{"NZ",   ALL_CC_ID},
 	{"TW",   9},
 	{"TW",   3}, //Taiwan-NCC
+	{{0, 0}, 0, 0} //END MARKER
+};
+
+/*
+ * Substitute RF calibration pages for the worldwide pages, in priority order
+ * (step 3 of the hierarchy above).
+ */
+static const cc_id_t ww8_sub_rf_cc_ids[] =
+{
+	{"EU",   1},
+	{"SG",   8},
+	{"TW",   1},
+	{"JP",   8},
+	{{0, 0}, 0, 0} //END MARKER
+};
+
+static const cc_id_t ww9_sub_rf_cc_ids[] =
+{
+	{"US",   1},
+	{"JP",   1},
+	{"KR",   1},
+	{"KR",   2},
+	{"SG",   9},
+	{"TW",   3},
+	{"TW",   9},
+	{"NZ",   1},
+	{"AU",   1},
 	{{0, 0}, 0, 0} //END MARKER
 };
 

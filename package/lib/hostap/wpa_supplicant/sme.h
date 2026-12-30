@@ -9,6 +9,28 @@
 #ifndef SME_H
 #define SME_H
 
+#if defined(CONFIG_SME) && defined(CONFIG_SAE) && defined(CONFIG_DRIVER_FREERTOS)
+int sme_try_assoc_comeback(struct wpa_supplicant *wpa_s,
+			   union wpa_event_data *data);
+void sme_set_assoc_reject_retry(struct wpa_supplicant *wpa_s);
+int sme_assoc_reject_retrying(struct wpa_supplicant *wpa_s);
+#else
+static inline int sme_try_assoc_comeback(struct wpa_supplicant *wpa_s,
+					union wpa_event_data *data)
+{
+	return 0;
+}
+
+static inline void sme_set_assoc_reject_retry(struct wpa_supplicant *wpa_s)
+{
+}
+
+static inline int sme_assoc_reject_retrying(struct wpa_supplicant *wpa_s)
+{
+	return 0;
+}
+#endif
+
 #ifdef CONFIG_SME
 
 void sme_authenticate(struct wpa_supplicant *wpa_s,

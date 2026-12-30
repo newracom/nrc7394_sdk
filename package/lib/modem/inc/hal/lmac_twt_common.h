@@ -139,18 +139,38 @@ typedef struct _TWT_Info {
 typedef struct _ret_twt {
 #if defined(INCLUDE_TWT_NDP_PAGING)
 	uint8_t ptsf_offset             : 4;
-	uint8_t reserved                : 3;
+	uint8_t reserved                : 1;
+	uint8_t dtim_wake               : 1; //TIM sleep: see DTIM beacons too
+	uint8_t ap_std                  : 1; //AP sends no NRC TWT IE
 	uint8_t ndp_paging              : 1;
 #else
 	uint8_t flow_type               : 1; //TODO: place it outside with multi-agreement support
 	uint8_t suspend_tx              : 1; //TODO: place it outside with multi-agreement support
-	uint8_t reserved                : 6;
+	uint8_t ap_std                  : 1; //AP sends no NRC TWT IE
+	uint8_t dtim_wake               : 1; //TIM sleep: see DTIM beacons too
+	uint8_t reserved                : 4;
 #endif /* defined(INCLUDE_TWT_NDP_PAGING) */
 	uint8_t wake_interval_exp;
 	uint16_t wake_interval_mantissa;
-	uint32_t service_period_ms;
+	uint32_t service_period_us;
 	uint64_t start_time_us;
 } __attribute__ ((packed)) ret_twt;
+
+#define TWT_HM_WAKE_MARGIN	500000	/* HM host reloads FW on wake */
+#define TWT_TIM_BCN_DELAY_US	20000	/* AP beacon backoff (5.5 ms measured) + busy channel */
+#define TWT_TIM_UCODE_WAKE_US	30000	/* chip boot + a long beacon frame + RTC drift */
+
+/* TIM wake TSF: just before the latest TBTT whose beacon still leaves fw_us before the SP */
+static inline uint64_t twt_tim_wake_tsf(uint64_t sp_us, uint64_t bi_us, uint64_t fw_us)
+{
+	uint64_t lead_us = fw_us + TWT_TIM_BCN_DELAY_US + bi_us + TWT_TIM_UCODE_WAKE_US;
+
+	/* no BI or SP right after the AP TSF start: wake one BI + FW boot early */
+	if (!bi_us || sp_us < lead_us) {
+		return (sp_us > fw_us + bi_us) ? sp_us - fw_us - bi_us : 0;
+	}
+	return (sp_us - fw_us - TWT_TIM_BCN_DELAY_US) / bi_us * bi_us - TWT_TIM_UCODE_WAKE_US;
+}
 
 void lmac_process_twt(void);
 bool lmac_twt_action_process(uint8_t vif_id, uint8_t *addr, void *action_ptr, uint16_t len, bool is_tx);
@@ -173,6 +193,13 @@ void lmac_twt_send_info(uint8_t vif_id, uint8_t *destaddr, int flow_id, uint64_t
 
 bool lmac_twt_get_enable();
 bool lmac_twt_get_active(void);
+bool lmac_twt_sleep_blocked(int ps_mode);
+void lmac_twt_set_sp_tx_only(bool enable);
+bool lmac_twt_get_sp_tx_only(void);
+struct _GenericMacHeader;
+bool lmac_twt_is_pm1_null(struct _GenericMacHeader *gmh);
+bool lmac_twt_sp_can_hold(uint32_t duration_us);
+bool lmac_twt_pm1_acked(void);
 bool lmac_twt_get_service(void);
 bool lmac_twt_get_agm_exist(uint8_t *addr, uint8_t flow_id);
 bool lmac_twt_set_dynamic_ps_expired(bool expired);
@@ -181,7 +208,11 @@ void lmac_twt_set_initial_margin(uint64_t initial_margin_us, bool force);
 void lmac_twt_set_wake_interval(uint64_t wake_interval_us);
 uint64_t lmac_twt_get_wake_interval(uint8_t flow_id);
 uint64_t lmac_twt_get_remaining_time(uint8_t vif_id);
+uint64_t lmac_twt_get_agg_remaining_time(uint8_t vif_id);
+uint32_t lmac_twt_get_sp_duration(void);
+void lmac_twt_rx_more_data(bool more_data);
 void lmac_twt_set_suspend_tx(bool enable);
+void lmac_twt_scan(bool start);
 bool lmac_twt_get_suspend_tx(void);
 bool lmac_twt_is_requestor(void);
 bool lmac_twt_is_responder(void);
@@ -191,6 +222,35 @@ void lmac_twt_update_start_margin(bool cold_boot);
 void lmac_twt_set_user_time(uint32_t user_time_ms);
 void lmac_twt_set_flow_type(TWT_FLOW_TYPE type);
 void lmac_twt_set_authorized(bool authorized);
+
+/* STA TWT settings for the SDK API; 0 / false keeps the FW default */
+typedef struct lmac_twt_sta_cfg {
+	uint64_t wake_interval_us;
+	uint32_t sp_us;		/* MWD, 256 us unit; 0: 65280 us */
+	uint8_t setup_cmd;	/* 0 request, 1 suggest, 2 demand */
+	bool unannounced;
+	bool sp_limit;		/* PS on: TX only in the SP */
+	bool dtim_wake;		/* TIM: wake at DTIM for group */
+} lmac_twt_sta_cfg_t;
+
+typedef struct lmac_twt_sta_status {
+	bool active;
+	bool ap_support;
+	bool in_service;
+	uint64_t wake_interval_us;	/* agreed; 0: none */
+	uint32_t sp_us;			/* agreed */
+	uint64_t remaining_us;		/* left in this SP */
+	bool enabled;			/* started, agreed or not */
+	uint64_t req_interval_us;	/* to request; 0: stopped */
+} lmac_twt_sta_status_t;
+
+bool lmac_twt_sta_set_config(uint8_t vif_id, const lmac_twt_sta_cfg_t *cfg);
+void lmac_twt_sta_request_again(uint8_t vif_id);
+void lmac_twt_update_sp_only(void);
+void lmac_twt_set_ps_on(bool on);
+void lmac_twt_set_net_ready(bool ready);
+void lmac_twt_set_ip_ready(void);
+void lmac_twt_sta_get_status(uint8_t vif_id, lmac_twt_sta_status_t *st);
 
 #if (TWT_DEBUG != 0)
 uint64_t lmac_twt_get_current_start_time(uint8_t vif_id);

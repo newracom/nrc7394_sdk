@@ -365,11 +365,14 @@ u16 copy_sta_ht_capab(struct hostapd_data *hapd, struct sta_info *sta,
 	if (!ht_capab || !(sta->flags & WLAN_STA_WMM) ||
 	    !hapd->iconf->ieee80211n || hapd->conf->disable_11n) {
 		sta->flags &= ~WLAN_STA_HT;
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 		os_free(sta->ht_capabilities);
 		sta->ht_capabilities = NULL;
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 		return WLAN_STATUS_SUCCESS;
 	}
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	if (sta->ht_capabilities == NULL) {
 		sta->ht_capabilities =
 			os_zalloc(sizeof(struct ieee80211_ht_capabilities));
@@ -380,6 +383,11 @@ u16 copy_sta_ht_capab(struct hostapd_data *hapd, struct sta_info *sta,
 	sta->flags |= WLAN_STA_HT;
 	os_memcpy(sta->ht_capabilities, ht_capab,
 		  sizeof(struct ieee80211_ht_capabilities));
+#else /* NRC: CONFIG_NRC_LEAN_AP */
+	/* Without the per-STA copy there is nothing later stages could read
+	 * back, so keep the STA non-HT. S1G peers carry no HT element. */
+	sta->flags &= ~WLAN_STA_HT;
+#endif /* CONFIG_NRC_LEAN_AP */
 
 	return WLAN_STATUS_SUCCESS;
 }
@@ -431,6 +439,7 @@ void ht40_intolerant_remove(struct hostapd_iface *iface, struct sta_info *sta)
 }
 
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 static void update_sta_ht(struct hostapd_data *hapd, struct sta_info *sta)
 {
 	u16 ht_capab;
@@ -462,6 +471,7 @@ static void update_sta_ht(struct hostapd_data *hapd, struct sta_info *sta)
 	if (ht_capab & HT_CAP_INFO_40MHZ_INTOLERANT)
 		ht40_intolerant_add(hapd->iface, sta);
 }
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 
 
 static void update_sta_no_ht(struct hostapd_data *hapd, struct sta_info *sta)
@@ -481,9 +491,11 @@ static void update_sta_no_ht(struct hostapd_data *hapd, struct sta_info *sta)
 
 void update_ht_state(struct hostapd_data *hapd, struct sta_info *sta)
 {
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	if ((sta->flags & WLAN_STA_HT) && sta->ht_capabilities)
 		update_sta_ht(hapd, sta);
 	else
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 		update_sta_no_ht(hapd, sta);
 
 	if (hostapd_ht_operation_update(hapd->iface) > 0)

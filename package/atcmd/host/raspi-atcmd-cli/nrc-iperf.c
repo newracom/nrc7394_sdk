@@ -1012,6 +1012,9 @@ static void iperf_udp_client_report_from_server (iperf_server_header_t *header)
 	int32_t errors = ntohl(header->error_cnt);
 	int32_t jitter = (ntohl(header->jitter1) * 1000000) + ntohl(header->jitter2);
 
+	if (byte <= 0)
+	   return;
+
 	iperf_log(" Server Report:\n");
 	iperf_log("  %4.1f ~ %4.1f sec  %7sBytes  %7sbits/sec  %.3f ms  %d/%d (%.2g%%)\n",
 					0., time,

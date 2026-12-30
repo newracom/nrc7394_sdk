@@ -16,8 +16,30 @@
 #include "eth.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include "timers.h"
+#include "semphr.h"
 #include "util_trace.h"
+
+#if (configUSE_RECURSIVE_MUTEXES != 1) || (configUSE_TASK_NOTIFICATIONS != 1)
+#error "esp_eth needs recursive mutexes and task notifications"
+#endif
+/* Uninstall must delete the link task and reject calls made from it. */
+#if defined(ETH_DRIVER_ENC28J60)
+/* Its vendor deinit leaves the RX task alive. Do not free its mediator. */
+#define ETH_CAN_UNINSTALL 0
+#else
+#define ETH_CAN_UNINSTALL ((INCLUDE_vTaskDelete == 1) && (INCLUDE_xTaskGetCurrentTaskHandle == 1))
+#endif
+
+#ifndef ETH_LINK_TASK_STACK_SIZE
+#define ETH_LINK_TASK_STACK_SIZE 1024
+#endif
+#ifndef ETH_LINK_TASK_PRIORITY
+#ifdef LWIP_TASK_PRIORITY
+#define ETH_LINK_TASK_PRIORITY LWIP_TASK_PRIORITY
+#else
+#define ETH_LINK_TASK_PRIORITY (tskIDLE_PRIORITY + 1)
+#endif
+#endif
 
 static const char *TAG = "esp_eth";
 #define ETH_CHECK(a, str, goto_tag, ret_value, ...)                               \
@@ -37,7 +59,11 @@ static const char *TAG = "esp_eth";
 /**
  * @brief The Ethernet driver mainly consists of PHY, MAC and
  * the mediator who will handle the request/response from/to MAC, PHY and Users.
- * Ethernet driver adopts an OS timer to check the link status periodically.
+ * A per-driver link task checks the link status periodically while started.
+ * It polls with lock held, and start/stop/uninstall take the same lock, so a
+ * poll (and the on_linkup/on_linkdown callbacks it may run) never overlaps a
+ * state change or teardown. Callbacks run on the link task: they may call
+ * esp_eth_start/esp_eth_stop but not esp_eth_driver_uninstall.
  * This structure preserves some important Ethernet attributes (e.g. speed, duplex, link).
  * Function stack_input is the channel which set by user, it will deliver all received packets.
  * If stack_input is set to NULL, then all received packets will be passed to tcp/ip stack.
@@ -48,11 +74,13 @@ typedef struct {
     esp_eth_mediator_t mediator;
     esp_eth_phy_t *phy;
     esp_eth_mac_t *mac;
-    TimerHandle_t check_link_timer;
+    TaskHandle_t link_task;
+    SemaphoreHandle_t lock; /* recursive: callbacks may call start/stop */
+    TickType_t check_link_period;
     eth_speed_t speed;
     eth_duplex_t duplex;
     eth_link_t link;
-	int ref_count;
+    atomic_int ref_count;
     void *priv;
     int fsm;
     nrc_err_t (*stack_input)(esp_eth_handle_t eth_handle, uint8_t *buffer, uint32_t length, void *priv);
@@ -160,13 +188,25 @@ err:
     return ret;
 }
 
-static void eth_check_link_timer_cb(TimerHandle_t xTimer)
+/* Runs until uninstall deletes it while holding lock, i.e. never mid-poll.
+ * A notification (from start/stop) restarts the period without polling. */
+static void eth_link_task(void *arg)
 {
-    esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)pvTimerGetTimerID(xTimer);
-    esp_eth_phy_t *phy = eth_driver->phy;
-    esp_eth_increase_reference(eth_driver);
-    phy->get_link(phy);
-    esp_eth_decrease_reference(eth_driver);
+    esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)arg;
+    TickType_t wait = portMAX_DELAY;
+    for (;;) {
+        uint32_t notified = ulTaskNotifyTake(pdTRUE, wait);
+        xSemaphoreTakeRecursive(eth_driver->lock, portMAX_DELAY);
+        if (eth_driver->fsm == ESP_ETH_FSM_START) {
+            if (!notified) {
+                eth_driver->phy->get_link(eth_driver->phy);
+            }
+            wait = eth_driver->check_link_period;
+        } else {
+            wait = portMAX_DELAY;
+        }
+        xSemaphoreGiveRecursive(eth_driver->lock);
+    }
 }
 
 ////////////////////////////////User face APIs////////////////////////////////////////////////
@@ -183,11 +223,13 @@ nrc_err_t esp_eth_driver_install(const esp_eth_config_t *config, esp_eth_handle_
     esp_eth_mac_t *mac = config->mac;
     esp_eth_phy_t *phy = config->phy;
     ETH_CHECK(mac && phy, "can't set eth->mac or eth->phy to null", err, NRC_FAIL);
+    TickType_t period = pdMS_TO_TICKS(config->check_link_period_ms);
+    ETH_CHECK(period > 0, "check_link_period_ms too short", err, NRC_FAIL);
     // eth_driver contains an atomic variable, which should not be put in PSRAM
     esp_eth_driver_t *eth_driver = calloc(1, sizeof(esp_eth_driver_t));
     ETH_CHECK(eth_driver, "request memory for eth_driver failed", err, NRC_FAIL);
-	eth_driver->ref_count = 1;
-//    atomic_init(&eth_driver->ref_count, 1);
+    atomic_init(&eth_driver->ref_count, 1);
+    eth_driver->check_link_period = period;
     eth_driver->fsm = ESP_ETH_FSM_STOP;
     eth_driver->mac = mac;
     eth_driver->phy = phy;
@@ -203,109 +245,115 @@ nrc_err_t esp_eth_driver_install(const esp_eth_config_t *config, esp_eth_handle_
     eth_driver->mediator.phy_reg_write = eth_phy_reg_write;
     eth_driver->mediator.stack_input = eth_stack_input;
     eth_driver->mediator.on_state_changed = eth_on_state_changed;
+    eth_driver->lock = xSemaphoreCreateRecursiveMutex();
+    ETH_CHECK(eth_driver->lock, "create eth lock failed", err_lock, NRC_FAIL);
     /* some PHY can't output RMII clock if in reset state, so hardware reset PHY chip firstly */
     phy->reset_hw(phy);
     ETH_CHECK(mac->set_mediator(mac, &eth_driver->mediator) == NRC_SUCCESS, "set mediator for mac failed", err_mediator, NRC_FAIL);
     ETH_CHECK(phy->set_mediator(phy, &eth_driver->mediator) == NRC_SUCCESS, "set mediator for phy failed", err_mediator, NRC_FAIL);
     ETH_CHECK(mac->init(mac) == NRC_SUCCESS, "init mac failed", err_init_mac, NRC_FAIL);
     ETH_CHECK(phy->init(phy) == NRC_SUCCESS, "init phy failed", err_init_phy, NRC_FAIL);
-    eth_driver->check_link_timer = xTimerCreate("eth_link_timer", pdMS_TO_TICKS(config->check_link_period_ms), pdTRUE,
-                                   eth_driver, eth_check_link_timer_cb);
-    ETH_CHECK(eth_driver->check_link_timer, "create eth_link_timer failed", err_create_timer, NRC_FAIL);
+    /* Created last so no failure path has to delete it. */
+    ETH_CHECK(xTaskCreate(eth_link_task, "eth_link", ETH_LINK_TASK_STACK_SIZE, eth_driver,
+                          ETH_LINK_TASK_PRIORITY, &eth_driver->link_task) == pdPASS,
+              "create eth link task failed", err_create_task, NRC_FAIL);
     *out_hdl = (esp_eth_handle_t)eth_driver;
 
     return NRC_SUCCESS;
-err_create_timer:
+err_create_task:
     phy->deinit(phy);
 err_init_phy:
-    mac->deinit(mac);
+    if (mac->deinit(mac) != NRC_SUCCESS) {
+        /* The MAC may still reach the mediator; leak rather than free it. */
+        E(TT_NET, "deinit mac failed, eth_driver leaked\n");
+        return ret;
+    }
 err_init_mac:
 err_mediator:
+    vSemaphoreDelete(eth_driver->lock);
+err_lock:
     free(eth_driver);
 err:
     return ret;
 }
 
+/* Only a stopped driver with no extra reference can be uninstalled. Not
+ * callable from a link callback (rejected) or from inside stack_input
+ * (unsupported: MAC deinit joins the RX task). If phy/mac deinit fails the
+ * driver stays installed and stopped, and the call may be retried. */
 nrc_err_t esp_eth_driver_uninstall(esp_eth_handle_t hdl)
 {
     nrc_err_t ret = NRC_SUCCESS;
     esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)hdl;
     ETH_CHECK(eth_driver, "ethernet driver handle can't be null", err, NRC_FAIL);
-    // check if driver has started
-//    int expected_fsm = ESP_ETH_FSM_STOP;
-//    if (!atomic_compare_exchange_strong(&eth_driver->fsm, &expected_fsm, ESP_ETH_FSM_STOP)) {
-	if (eth_driver->fsm == ESP_ETH_FSM_STOP) {
-		E(TT_NET, "driver not stopped yet");
-        ret = NRC_FAIL;
-        goto err;
-    } else {
-		eth_driver->fsm = ESP_ETH_FSM_STOP;
-	}
-    // don't uninstall driver unless there's only one reference
-//    int expected_ref_count = 1;
-//    if (!atomic_compare_exchange_strong(&eth_driver->ref_count, &expected_ref_count, 0)) {
-	if (eth_driver->ref_count > 1) {
-        E(TT_NET, "%d ethernet reference in use", eth_driver->ref_count);
-        ret = NRC_FAIL;
-        goto err;
-    }
+#if !ETH_CAN_UNINSTALL
+    ETH_CHECK(false, "uninstall needs a quiescent MAC RX task and task deletion support", err, NRC_FAIL);
+#else
+    ETH_CHECK(xTaskGetCurrentTaskHandle() != eth_driver->link_task,
+              "can't uninstall from a link callback", err, NRC_FAIL);
     esp_eth_mac_t *mac = eth_driver->mac;
     esp_eth_phy_t *phy = eth_driver->phy;
-    ETH_CHECK(xTimerDelete(eth_driver->check_link_timer, 0) == pdPASS, "delete eth_link_timer failed", err, NRC_FAIL);
-    ETH_CHECK(phy->deinit(phy) == NRC_SUCCESS, "deinit phy failed", err, NRC_FAIL);
-    ETH_CHECK(mac->deinit(mac) == NRC_SUCCESS, "deinit mac failed", err, NRC_FAIL);
+    xSemaphoreTakeRecursive(eth_driver->lock, portMAX_DELAY);
+    ETH_CHECK(eth_driver->fsm == ESP_ETH_FSM_STOP, "driver not stopped yet", err_unlock, NRC_FAIL);
+    // don't uninstall driver unless there's only one reference
+    int expected_ref_count = 1;
+    ETH_CHECK(atomic_compare_exchange_strong(&eth_driver->ref_count, &expected_ref_count, 0),
+              "%d ethernet reference in use", err_unlock, NRC_FAIL, expected_ref_count);
+    ETH_CHECK(phy->deinit(phy) == NRC_SUCCESS, "deinit phy failed", err_ref, NRC_FAIL);
+    ETH_CHECK(mac->deinit(mac) == NRC_SUCCESS, "deinit mac failed", err_ref, NRC_FAIL);
+    /* We hold lock, so the link task is blocked outside its poll. */
+    vTaskDelete(eth_driver->link_task);
+    xSemaphoreGiveRecursive(eth_driver->lock);
+    vSemaphoreDelete(eth_driver->lock);
     free(eth_driver);
     return NRC_SUCCESS;
+err_ref:
+    atomic_store(&eth_driver->ref_count, 1);
+err_unlock:
+    xSemaphoreGiveRecursive(eth_driver->lock);
+#endif
 err:
     return ret;
 }
 
+/* On failure the driver stays stopped and start may be retried. */
 nrc_err_t esp_eth_start(esp_eth_handle_t hdl)
 {
     nrc_err_t ret = NRC_SUCCESS;
     esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)hdl;
     ETH_CHECK(eth_driver, "ethernet driver handle can't be null", err, NRC_FAIL);
-    // check if driver has started
-//    int expected_fsm = ESP_ETH_FSM_STOP;
-//    if (!atomic_compare_exchange_strong(&eth_driver->fsm, &expected_fsm, ESP_ETH_FSM_START)) {
-	if (eth_driver->fsm == ESP_ETH_FSM_START) {
-        E(TT_NET, "driver started already");
-        ret = NRC_FAIL;
-        goto err;
-    } else {
-		eth_driver->fsm = ESP_ETH_FSM_START;
-	}
-    ETH_CHECK(eth_driver->phy->reset(eth_driver->phy) == NRC_SUCCESS, "reset phy failed", err, NRC_FAIL);
-    ETH_CHECK(xTimerStart(eth_driver->check_link_timer, 0) == pdPASS,
-              "start eth_link_timer failed", err, NRC_FAIL);
-//    ETH_CHECK(esp_event_post(ETH_EVENT, ETHERNET_EVENT_START, &eth_driver, sizeof(eth_driver), 0) == NRC_SUCCESS,
-//              "send ETHERNET_EVENT_START event failed", err_event, NRC_FAIL);
-    return NRC_SUCCESS;
-//err_event:
-//    xTimerStop(eth_driver->check_link_timer, 0);
+    xSemaphoreTakeRecursive(eth_driver->lock, portMAX_DELAY);
+    ETH_CHECK(eth_driver->fsm == ESP_ETH_FSM_STOP, "driver started already", err_unlock, NRC_FAIL);
+    ETH_CHECK(eth_driver->phy->reset(eth_driver->phy) == NRC_SUCCESS, "reset phy failed", err_unlock, NRC_FAIL);
+    eth_driver->fsm = ESP_ETH_FSM_START;
+    xTaskNotifyGive(eth_driver->link_task);
+err_unlock:
+    xSemaphoreGiveRecursive(eth_driver->lock);
 err:
     return ret;
 }
 
+/* On failure the driver stays started (and polled); stop may be retried.
+ * On success a link that was up is reported down via on_linkdown. */
 nrc_err_t esp_eth_stop(esp_eth_handle_t hdl)
 {
     nrc_err_t ret = NRC_SUCCESS;
     esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)hdl;
     ETH_CHECK(eth_driver, "ethernet driver handle can't be null", err, NRC_FAIL);
-    // check if driver has started
-    int expected_fsm = ESP_ETH_FSM_START;
-    if (!atomic_compare_exchange_strong(&eth_driver->fsm, &expected_fsm, ESP_ETH_FSM_STOP)) {
-        E(TT_NET, "driver not started yet");
-        ret = NRC_FAIL;
-        goto err;
-    }
     esp_eth_mac_t *mac = eth_driver->mac;
-    ETH_CHECK(mac->stop(mac) == NRC_SUCCESS, "stop mac failed", err, NRC_FAIL);
-    ETH_CHECK(xTimerStop(eth_driver->check_link_timer, 0) == pdPASS,
-              "stop eth_link_timer failed", err, NRC_FAIL);
-//    ETH_CHECK(esp_event_post(ETH_EVENT, ETHERNET_EVENT_STOP, &eth_driver, sizeof(eth_driver), 0) == NRC_SUCCESS,
-//              "send ETHERNET_EVENT_STOP event failed", err, NRC_FAIL);
-    return NRC_SUCCESS;
+    xSemaphoreTakeRecursive(eth_driver->lock, portMAX_DELAY);
+    ETH_CHECK(eth_driver->fsm == ESP_ETH_FSM_START, "driver not started yet", err_unlock, NRC_FAIL);
+    ETH_CHECK(mac->stop(mac) == NRC_SUCCESS, "stop mac failed", err_unlock, NRC_FAIL);
+    eth_driver->fsm = ESP_ETH_FSM_STOP;
+    xTaskNotifyGive(eth_driver->link_task);
+    if (eth_driver->link == ETH_LINK_UP) {
+        eth_driver->link = ETH_LINK_DOWN;
+        if (eth_driver->on_linkdown && eth_driver->on_linkdown(eth_driver) != NRC_SUCCESS) {
+            E(TT_NET, "link down handler failed\n");
+        }
+    }
+err_unlock:
+    xSemaphoreGiveRecursive(eth_driver->lock);
 err:
     return ret;
 }
@@ -400,9 +448,7 @@ nrc_err_t esp_eth_increase_reference(esp_eth_handle_t hdl)
     nrc_err_t ret = NRC_SUCCESS;
     esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)hdl;
     ETH_CHECK(eth_driver, "ethernet driver handle can't be null", err, NRC_FAIL);
-
-	eth_driver->ref_count++;
-//    atomic_fetch_add(&eth_driver->ref_count, 1);
+    atomic_fetch_add(&eth_driver->ref_count, 1);
     return NRC_SUCCESS;
 err:
     return ret;
@@ -413,8 +459,7 @@ nrc_err_t esp_eth_decrease_reference(esp_eth_handle_t hdl)
     nrc_err_t ret = NRC_SUCCESS;
     esp_eth_driver_t *eth_driver = (esp_eth_driver_t *)hdl;
     ETH_CHECK(eth_driver, "ethernet driver handle can't be null", err, NRC_FAIL);
-	eth_driver->ref_count--;
-//    atomic_fetch_sub(&eth_driver->ref_count, 1);
+    atomic_fetch_sub(&eth_driver->ref_count, 1);
     return NRC_SUCCESS;
 err:
     return ret;

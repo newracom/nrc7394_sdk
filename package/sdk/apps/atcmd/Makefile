@@ -18,19 +18,41 @@ endif
 
 CSRCS += \
 	wifi_api.c \
-	lwip_socket.c \
-	lwip_ping.c \
 	atcmd_main.c \
 	atcmd_core.c \
 	atcmd_param.c \
 	atcmd_basic.c \
 	atcmd_wifi.c \
-	atcmd_socket.c \
 	atcmd_retinfo.c
+
+# Sockets, ping and the DHCP/IP commands need an IP stack; a WSIO-only build
+# (CONFIG_LWIP = n) leaves them out and AT+S*/AT+WPING/AT+WDHCP*/AT+WIPADDR*
+# are then not available.
+ifeq ($(CONFIG_LWIP), y)
+CSRCS += \
+	lwip_socket.c \
+	lwip_ping.c \
+	atcmd_socket.c
+endif
 
 ifeq ($(CONFIG_ATCMD_FOTA),y)
 CSRCS += \
 	atcmd_fota.c
+endif
+
+ifeq ($(ATCMD_WSIO),y)
+# the WSIO tree root: the tree service (CONFIG_WSIO_TREE, sdk/api/module.mk)
+ifeq ($(CONFIG_WSIO_TREE),n)
+$(error CONFIG_WSIO_TREE = n: ATCMD_WSIO = y is a WSIO tree root, which needs the tree service - remove one of the two)
+endif
+CSRCS += \
+	atcmd_wsio.c \
+	atcmd_wsio_tx.c \
+	atcmd_wsio_cfg.c \
+	atcmd_wsio_tree.c \
+	atcmd_canopy.c \
+	atcmd_wsio_fwup.c \
+	atcmd_wsio_test.c
 endif
 
 ifeq ($(CONFIG_ATCMD_USER),y)
@@ -79,6 +101,7 @@ $(info - CONFIG_ATCMD_RELAY=$(CONFIG_ATCMD_RELAY))
 $(info - CONFIG_ATCMD_WPS=$(CONFIG_ATCMD_WPS))
 $(info - CONFIG_ATCMD_FOTA=$(CONFIG_ATCMD_FOTA))
 $(info - CONFIG_ATCMD_FOTA_HTTPS=$(CONFIG_ATCMD_FOTA_HTTPS))
+$(info - ATCMD_WSIO=$(ATCMD_WSIO))
 $(info ------------------------------)
 $(info - CONFIG_ATCMD_USER=$(CONFIG_ATCMD_USER))
 $(info - CONFIG_ATCMD_INTERNAL=$(CONFIG_ATCMD_INTERNAL))

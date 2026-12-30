@@ -17,6 +17,9 @@
 #include "lwip/sys.h"
 #include "lwip/tcpip.h"
 #include "lwip/dhcp.h"
+#if LWIP_IPV6
+#include "lwip/dhcp6.h"
+#endif
 #include "lwip/sockets.h"
 #include "lwip/dns.h"
 #include "lwip/mem.h"
@@ -36,6 +39,14 @@
 #include "api_system.h"
 #include "nvs.h"
 #include "cJSON.h"
+#include "sample_w5500_eth_version.h"
+
+/*
+ * Keep the main object independent of CONFIG_W5500_FOTA. The build system does
+ * not rebuild objects solely because compiler defines changed, so a weak
+ * reference avoids stale enabled objects failing a later disabled link.
+ */
+extern void sample_w5500_fota_start(void) __attribute__((weak));
 
 #if ENABLE_RESET_BUTTON
 #include "button_action.h"
@@ -260,6 +271,7 @@ void check_fw_version(void)
 
 void user_init(void)
 {
+	VERSION_T app_version;
 	spi_device_t w5500_spi;
 	int gpio_int_pin;
 	httpd_handle_t httpd;
@@ -274,6 +286,11 @@ void user_init(void)
 	char** argv;
 
 	nrc_uart_console_enable(true);
+	app_version.major = SAMPLE_W5500_ETH_MAJOR;
+	app_version.minor = SAMPLE_W5500_ETH_MINOR;
+	app_version.patch = SAMPLE_W5500_ETH_PATCH;
+	nrc_set_app_version(&app_version);
+	nrc_set_app_name(SAMPLE_W5500_ETH_APP_NAME);
 #if ENABLE_RESET_BUTTON
 	init_reset_button();
 #endif
@@ -357,6 +374,25 @@ void user_init(void)
 			dhcp_start(&br_netif);
 		}
 
+#if LWIP_IPV6
+		{
+			extern struct netif br_netif;
+			LOCK_TCPIP_CORE();
+			netif_create_ip6_linklocal_address(&br_netif, 1);
+#if LWIP_IPV6_AUTOCONFIG
+			br_netif.ip6_autoconfig_enabled = 1;
+#endif
+#if LWIP_IPV6_DHCP6
+			dhcp6_enable_stateless(&br_netif);
+#endif
+			UNLOCK_TCPIP_CORE();
+			nrc_usr_print("IPv6: on, bridge link-local %s\n",
+				ip6addr_ntoa(netif_ip6_addr(&br_netif, 0)));
+		}
+#else
+		nrc_usr_print("IPv6: not in this build\n");
+#endif /* LWIP_IPV6 */
+
 		/* set DHCP server */
 		if (wifi_config.dhcp_server == 1 && wifi_config.device_mode == WIFI_MODE_AP) {
 			nrc_usr_print("The DHCP server on bridge interface\n");
@@ -372,6 +408,11 @@ void user_init(void)
 			nrc_mem_free(argv);
 		}
 	} else {
+#if LWIP_IPV6
+		nrc_usr_print("IPv6: bridge mode only, not forwarded in NAT mode\n");
+#else
+		nrc_usr_print("IPv6: not in this build\n");
+#endif /* LWIP_IPV6 */
 		nrc_usr_print("Setting eth address to %s...\n", WEB_SERVER_DEFAULT_IP);
 		memset(str, 0x0, sizeof(str));
 		sprintf(str, "eth %s", WEB_SERVER_DEFAULT_IP);
@@ -438,4 +479,7 @@ void user_init(void)
 		nrc_usr_print("[%s] ssid %s security %d channel %d\n", __func__,
 			wifi_config.ssid, wifi_config.security_mode, wifi_config.channel);
 	}
+
+	if (sample_w5500_fota_start)
+		sample_w5500_fota_start();
 }

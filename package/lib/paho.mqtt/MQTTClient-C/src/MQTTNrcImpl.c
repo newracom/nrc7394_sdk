@@ -25,6 +25,16 @@
 
 #include "MQTTNrcImpl.h"
 
+#if defined(NRC_MQTT_TLS_RECOVERY)
+#include "lwip/priv/sockets_priv.h"
+#include "lwip/api.h"
+#include "lwip/priv/tcp_priv.h"
+#include "nrc_ps_type.h"
+#include "mbedtls/platform_util.h"
+#endif
+
+#include <stdbool.h>
+
 #include "lwip/opt.h"
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
@@ -40,10 +50,15 @@
 #if defined( SUPPORT_MBEDTLS )
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
+#include "mbedtls/ssl_ciphersuites.h"
 //#include "mbedtls/certs.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/debug.h"
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+#include "mbedtls/platform_util.h"
+#include "nrc_drbg.h"
+#endif
 #endif
 
 #include "nrc_sdk.h"
@@ -59,14 +74,41 @@ typedef struct {
 	mbedtls_entropy_context entropy;
 	mbedtls_ctr_drbg_context ctr_drbg;
 } mqtt_ssl_t;
+
+#if defined(NRC_TLS_FAST_PROFILE)
+/* Prefer the lowest-cost PFS suites accepted by AWS IoT Core. Keep RSA and
+ * ECDSA server-auth fallbacks so the profile is not tied to one server cert. */
+static const int mqtt_tls_ciphersuites[] = {
+	MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	0
+};
+
+#if MBEDTLS_VERSION_MAJOR >= 3
+/* IANA NamedGroup 23 is secp256r1. */
+static const uint16_t mqtt_tls_groups[] = { 23u, 0u };
+#else
+static const mbedtls_ecp_group_id mqtt_tls_curves[] = {
+	MBEDTLS_ECP_DP_SECP256R1,
+	MBEDTLS_ECP_DP_NONE
+};
+#endif
+#endif
 #endif
 
 int ThreadStart(Thread* thread, void (*fn)(void*), void* arg)
 {
 	int rc = 0;
-	uint16_t usTaskStackSize = (configMINIMAL_STACK_SIZE * 1);
+	uint16_t usTaskStackSize = MQTT_TASK_STACK_SIZE;
 	UBaseType_t uxTaskPriority = uxTaskPriorityGet(NULL); /* set the priority as the same as the calling task*/
 
+	if (thread == NULL || fn == NULL || thread->task != NULL)
+		return pdFAIL;
+
+	thread->stop_requested = pdFALSE;
+	thread->stopped = pdFALSE;
 	rc = xTaskCreate(fn,    /* The function that implements the task. */
 		"MQTTTask",         /* Just a text name for the task to aid debugging. */
 		usTaskStackSize,    /* The stack size is defined in FreeRTOSIPConfig.h. */
@@ -80,6 +122,14 @@ int ThreadStart(Thread* thread, void (*fn)(void*), void* arg)
 void MutexInit(Mutex* mutex)
 {
 	mutex->sem = xSemaphoreCreateMutex();
+}
+
+void MutexDestroy(Mutex* mutex)
+{
+	if (mutex != NULL && mutex->sem != NULL) {
+		vSemaphoreDelete(mutex->sem);
+		mutex->sem = NULL;
+	}
 }
 
 int MutexLock(Mutex* mutex)
@@ -280,21 +330,45 @@ int NetworkDisconnect(Network* n)
 }
 
 #if defined( SUPPORT_MBEDTLS )
+#if !defined(CONFIG_NRC_PLATFORM_ENTROPY)
 u32_t mqtt_avRandom()
 {
 	return (((u32_t)rand() << 16) + rand());
 }
+#endif
 
 static int mqtt_ssl_random(void *p_rng, unsigned char *output, size_t output_len)
 {
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+	unsigned char *start = output;
+	size_t remaining = output_len;
+
+	(void)p_rng;
+	if (output == NULL && output_len != 0u)
+		return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+
+	while (remaining > 0u) {
+		size_t chunk = remaining > NRC_DRBG_MAX_REQUEST ?
+			NRC_DRBG_MAX_REQUEST : remaining;
+
+		if (nrc_drbg_get(output, chunk) != NRC_DRBG_SUCCESS) {
+			mbedtls_platform_zeroize(start, output_len);
+			return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+		}
+		output += chunk;
+		remaining -= chunk;
+	}
+#else
 	uint32_t rnglen = output_len;
 	uint8_t   rngoffset = 0;
 
+	(void)p_rng;
 	while (rnglen > 0) {
 		*(output + rngoffset) = (unsigned char)mqtt_avRandom() ;
 		rngoffset++;
 		rnglen--;
 	}
+#endif
 	return 0;
 }
 
@@ -357,7 +431,20 @@ int mqtt_ssl_read_all(Network *n, unsigned char *buffer, int len, int timeout_ms
 {
 	size_t readLen = 0;
 	int ret = -1;
-	mqtt_ssl_t *ssl = (mqtt_ssl_t *)(n->my_socket);
+	mqtt_ssl_t *ssl;
+	Timer timer;
+	bool use_timeout = timeout_ms > 0;
+
+	if (!n || !buffer || len <= 0)
+		return -1;
+	ssl = (mqtt_ssl_t *)(n->my_socket);
+	if (!ssl)
+		return -1;
+
+	if (use_timeout) {
+		TimerInit(&timer);
+		TimerCountdownMS(&timer, (unsigned int)timeout_ms);
+	}
 
 	mbedtls_ssl_conf_read_timeout(&ssl->ssl_conf, timeout_ms);
 	while (readLen < len) {
@@ -365,13 +452,33 @@ int mqtt_ssl_read_all(Network *n, unsigned char *buffer, int len, int timeout_ms
 		if (ret > 0) {
 			readLen += ret;
 		} else if (ret == 0) {
+			nrc_usr_print("[MQTT] TLS peer closed connection read=%u/%d\n",
+			              (unsigned)readLen, len);
 			return -2; // eof
 		} else if (ret == MBEDTLS_ERR_SSL_TIMEOUT) {
-			return 0;
+			if (readLen == 0)
+				return 0;
+			nrc_usr_print("[MQTT] TLS read timeout after partial packet read=%u/%d\n",
+			              (unsigned)readLen, len);
+			return -1;
+		} else if (ret == MBEDTLS_ERR_SSL_WANT_READ ||
+		           ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+			if (use_timeout && TimerIsExpired(&timer)) {
+				if (readLen == 0)
+					return 0;
+				nrc_usr_print("[MQTT] TLS read poll expired after partial packet "
+				              "read=%u/%d\n", (unsigned)readLen, len);
+				return -1;
+			}
+			vTaskDelay(pdMS_TO_TICKS(1));
 		} else {
 			if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+				nrc_usr_print("[MQTT] TLS peer close notify read=%u/%d\n",
+				              (unsigned)readLen, len);
 				return -2;
 			}
+			nrc_usr_print("[MQTT] TLS read failed rc=%d (-0x%04x) read=%u/%d\n",
+			              ret, (unsigned)(-ret), (unsigned)readLen, len);
 			return -1; //Connnection error
 		}
 	}
@@ -397,6 +504,77 @@ int mqtt_ssl_write_all(Network *n, unsigned char *buffer, int len, int timeout_m
 	return writtenLen;
 }
 
+#define MQTT_TLS_HANDSHAKE_POLL_MS 10u
+
+static int mqtt_ssl_handshake(mqtt_ssl_t *ssl, unsigned int timeout_ms)
+{
+	Timer timer;
+	int ret;
+	int block_ret;
+	bool use_timeout = timeout_ms > 0u;
+#if defined(NRC_TLS_TIMING)
+	TickType_t start_tick;
+	uint32_t want_read_count = 0u;
+	uint32_t want_write_count = 0u;
+#endif
+
+	if (!ssl)
+		return MBEDTLS_ERR_NET_SOCKET_FAILED;
+
+#if defined(NRC_TLS_TIMING)
+	start_tick = xTaskGetTickCount();
+#endif
+
+	if (use_timeout) {
+		if (mbedtls_net_set_nonblock(&ssl->net_ctx) != 0)
+			return MBEDTLS_ERR_NET_SOCKET_FAILED;
+		/* f_recv_timeout takes precedence and blocks forever when its timeout is 0. */
+		mbedtls_ssl_set_bio(&ssl->ssl_ctx, &ssl->net_ctx, mbedtls_net_send,
+		                    mbedtls_net_recv, NULL);
+		TimerInit(&timer);
+		TimerCountdownMS(&timer, timeout_ms);
+	}
+
+	for (;;) {
+		ret = mbedtls_ssl_handshake(&ssl->ssl_ctx);
+		if (ret == 0)
+			break;
+		if (ret != MBEDTLS_ERR_SSL_WANT_READ &&
+		    ret != MBEDTLS_ERR_SSL_WANT_WRITE)
+			break;
+#if defined(NRC_TLS_TIMING)
+		if (ret == MBEDTLS_ERR_SSL_WANT_READ)
+			want_read_count++;
+		else
+			want_write_count++;
+#endif
+		if (use_timeout && TimerIsExpired(&timer)) {
+			ret = MBEDTLS_ERR_SSL_TIMEOUT;
+			break;
+		}
+		if (use_timeout)
+			vTaskDelay(pdMS_TO_TICKS(MQTT_TLS_HANDSHAKE_POLL_MS));
+	}
+
+	if (use_timeout) {
+		block_ret = mbedtls_net_set_block(&ssl->net_ctx);
+		mbedtls_ssl_set_bio(&ssl->ssl_ctx, &ssl->net_ctx, mbedtls_net_send,
+		                    mbedtls_net_recv, mbedtls_net_recv_timeout);
+		if (ret == 0 && block_ret != 0)
+			ret = MBEDTLS_ERR_NET_SOCKET_FAILED;
+	}
+
+#if defined(NRC_TLS_TIMING)
+	nrc_usr_print("[TLS][MQTT] handshake_ms=%u want_read=%u want_write=%u\n",
+	              (unsigned)((xTaskGetTickCount() - start_tick) *
+	                         portTICK_PERIOD_MS),
+	              (unsigned)want_read_count,
+	              (unsigned)want_write_count);
+#endif
+
+	return ret;
+}
+
 void mqtt_ssl_disconnect(Network *n)
 {
 	mqtt_ssl_t *ssl = (mqtt_ssl_t *)(n->my_socket);
@@ -418,7 +596,162 @@ void mqtt_ssl_disconnect(Network *n)
 	mbedtls_entropy_free(&ssl->entropy);
 }
 
+#if defined(NRC_MQTT_TLS_RECOVERY)
+#define NRC_TLS_RETENTION_MAGIC 0x43545332u
+
+static ATTR_RETENTION_INFO struct {
+	uint32_t magic;
+	size_t len;
+	int fd;
+	struct sockaddr_in local;
+	struct sockaddr_in peer;
+	unsigned char data[2304];
+} tls_snapshot;
+
+void NetworkClearTLSRetention(void)
+{
+	mbedtls_platform_zeroize(&tls_snapshot, sizeof(tls_snapshot));
+}
+
+static bool snapshot_socket_names(int fd, struct sockaddr_in *local,
+		struct sockaddr_in *peer)
+{
+	socklen_t local_len = sizeof(*local);
+	socklen_t peer_len = sizeof(*peer);
+
+	return lwip_getsockname(fd, (struct sockaddr *)local, &local_len) == 0 &&
+	       lwip_getpeername(fd, (struct sockaddr *)peer, &peer_len) == 0 &&
+	       local_len == sizeof(*local) && peer_len == sizeof(*peer) &&
+	       local->sin_family == AF_INET && peer->sin_family == AF_INET;
+}
+
+void NetworkPrepareTLSRetention(Network *network)
+{
+	NetworkClearTLSRetention();
+	mqtt_ssl_t *ssl = (mqtt_ssl_t *)network->my_socket;
+	if (!ssl || ssl->net_ctx.fd < 0 || network->mqttread != mqtt_ssl_read_all ||
+	    mbedtls_ssl_get_verify_result(&ssl->ssl_ctx) != 0)
+		return;
+
+	tls_snapshot.fd = ssl->net_ctx.fd;
+	size_t len = 0;
+	int rc = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+	if (snapshot_socket_names(ssl->net_ctx.fd, &tls_snapshot.local,
+	                          &tls_snapshot.peer))
+		rc = mbedtls_ssl_context_save_stream(&ssl->ssl_ctx, tls_snapshot.data,
+		                            sizeof(tls_snapshot.data), &len);
+
+	if (rc == 0)
+		tls_snapshot.len = len;
+	else
+		NetworkClearTLSRetention();
+	nrc_usr_print("[TLS-RETENTION] prepared=%u rc=%d\n",
+	              (unsigned)tls_snapshot.len, rc);
+}
+
+void NetworkCommitTLSRetention(int saved)
+{
+	if (!tls_snapshot.len)
+		return;
+
+	struct lwip_sock *sock = lwip_socket_dbg_get_socket(tls_snapshot.fd);
+	if (saved <= 0 || !sock || !sock->conn ||
+	    NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+		goto discard;
+
+	struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+	if (!pcb || pcb->state != ESTABLISHED || pcb->unacked || pcb->unsent ||
+	    sock->lastdata.pbuf || sock->rcvevent)
+		goto discard;
+#if TCP_QUEUE_OOSEQ
+	if (pcb->ooseq)
+		goto discard;
+#endif
+	tls_snapshot.magic = NRC_TLS_RETENTION_MAGIC;
+	return;
+
+discard:
+	NetworkClearTLSRetention();
+}
+
+int NetworkRestoreTLSRetention(Network *network, const char *host)
+{
+	if (tls_snapshot.magic != NRC_TLS_RETENTION_MAGIC ||
+	    tls_snapshot.len == 0 ||
+	    tls_snapshot.len > sizeof(tls_snapshot.data)) {
+		NetworkClearTLSRetention();
+		return -1;
+	}
+
+	int fd = tls_snapshot.fd;
+	struct sockaddr_in local, peer;
+	if (fd < 0 || !snapshot_socket_names(fd, &local, &peer) ||
+	    local.sin_port != tls_snapshot.local.sin_port ||
+	    local.sin_addr.s_addr != tls_snapshot.local.sin_addr.s_addr ||
+	    peer.sin_port != tls_snapshot.peer.sin_port ||
+	    peer.sin_addr.s_addr != tls_snapshot.peer.sin_addr.s_addr) {
+		NetworkClearTLSRetention();
+		return -1;
+	}
+
+	tls_snapshot.magic = 0;
+	mqtt_ssl_t *ssl = (mqtt_ssl_t *)pvPortMalloc(sizeof(*ssl));
+	if (!ssl) {
+		NetworkClearTLSRetention();
+		return -1;
+	}
+
+	memset(ssl, 0, sizeof(*ssl));
+	mbedtls_net_init(&ssl->net_ctx);
+	mbedtls_ssl_init(&ssl->ssl_ctx);
+	mbedtls_ssl_config_init(&ssl->ssl_conf);
+	mbedtls_x509_crt_init(&ssl->cacert);
+	mbedtls_x509_crt_init(&ssl->clicert);
+	mbedtls_pk_init(&ssl->pkey);
+	mbedtls_entropy_init(&ssl->entropy);
+	mbedtls_ctr_drbg_init(&ssl->ctr_drbg);
+
+	int rc = mbedtls_ssl_config_defaults(&ssl->ssl_conf, MBEDTLS_SSL_IS_CLIENT,
+	                                    MBEDTLS_SSL_TRANSPORT_STREAM,
+	                                    MBEDTLS_SSL_PRESET_DEFAULT);
+	if (!rc) {
+		mbedtls_ssl_conf_rng(&ssl->ssl_conf, mqtt_ssl_random, NULL);
+		rc = mbedtls_ssl_setup(&ssl->ssl_ctx, &ssl->ssl_conf);
+	}
+	if (!rc)
+		rc = mbedtls_ssl_set_hostname(&ssl->ssl_ctx, host);
+	if (!rc)
+		rc = mbedtls_ssl_context_load_stream(&ssl->ssl_ctx, tls_snapshot.data,
+		                             tls_snapshot.len);
+
+	NetworkClearTLSRetention();
+	if (rc) {
+		nrc_usr_print("[TLS-RETENTION] restore failed rc=%d\n", rc);
+		network->my_socket = (int)ssl;
+		NetworkDisconnectTLS(network);
+		return rc;
+	}
+
+	ssl->net_ctx.fd = fd;
+	mbedtls_ssl_set_bio(&ssl->ssl_ctx, &ssl->net_ctx, mbedtls_net_send,
+	                    mbedtls_net_recv, mbedtls_net_recv_timeout);
+	network->my_socket = (int)ssl;
+	network->mqttread = mqtt_ssl_read_all;
+	network->mqttwrite = mqtt_ssl_write_all;
+	network->disconnect = mqtt_ssl_disconnect;
+	network->recovered = 1;
+	nrc_usr_print("[TLS-RETENTION] resumed fd=%d\n", fd);
+	return 0;
+}
+#endif
+
 int NetworkConnectTLS(Network *n, const char *addr, int po, Certs *certs)
+{
+	return NetworkConnectTLSWithTimeout(n, addr, po, certs, 0u);
+}
+
+int NetworkConnectTLSWithTimeout(Network *n, const char *addr, int po,
+		Certs *certs, unsigned int handshake_timeout_ms)
 {
 	int ret = -1;
 	char port[10] = {0,};
@@ -494,6 +827,12 @@ int NetworkConnectTLS(Network *n, const char *addr, int po, Certs *certs)
 		nrc_usr_print("  . Parsing the client private key[%s] ...", certs->client_pk_pwd);
 
 #if (MBEDTLS_VERSION_MAJOR >= 3)
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+		ret = mbedtls_pk_parse_key(&ssl->pkey,
+			(const unsigned char *)certs->client_pk, certs->client_pk_length,
+			(const unsigned char *)certs->client_pk_pwd, certs->client_pk_pwd_length,
+			mqtt_ssl_random, NULL);
+#else
 		if ((ret = mbedtls_ctr_drbg_seed(&ssl->ctr_drbg, mbedtls_entropy_func,
 			&ssl->entropy, NULL, 0)) != 0) {
 			nrc_usr_print(" failed! mbedtls_ctr_drbg_seed returned -0x%x\n", -ret);
@@ -504,6 +843,7 @@ int NetworkConnectTLS(Network *n, const char *addr, int po, Certs *certs)
 			(const unsigned char *)certs->client_pk, certs->client_pk_length,
 			(const unsigned char *)certs->client_pk_pwd, certs->client_pk_pwd_length,
 			mbedtls_ctr_drbg_random, &ssl->ctr_drbg);
+#endif
 #else
 		ret = mbedtls_pk_parse_key(&ssl->pkey,
 			(const unsigned char *)certs->client_pk, certs->client_pk_length,
@@ -546,6 +886,15 @@ int NetworkConnectTLS(Network *n, const char *addr, int po, Certs *certs)
 	}
 	nrc_usr_print(" ok\n");
 
+#if defined(NRC_TLS_FAST_PROFILE)
+	mbedtls_ssl_conf_ciphersuites(&ssl->ssl_conf, mqtt_tls_ciphersuites);
+#if MBEDTLS_VERSION_MAJOR >= 3
+	mbedtls_ssl_conf_groups(&ssl->ssl_conf, mqtt_tls_groups);
+#else
+	mbedtls_ssl_conf_curves(&ssl->ssl_conf, mqtt_tls_curves);
+#endif
+#endif
+
 	/*
 	* OPTIONAL is not optimal for security,
 	* but makes interop easier in this simplified example
@@ -579,13 +928,21 @@ int NetworkConnectTLS(Network *n, const char *addr, int po, Certs *certs)
 	* Handshake
 	*/
 	nrc_usr_print("  . Performing the SSL/TLS handshake...");
-	while ((ret = mbedtls_ssl_handshake(&ssl->ssl_ctx)) != 0) {
-		if ((ret != MBEDTLS_ERR_SSL_WANT_READ) && (ret != MBEDTLS_ERR_SSL_WANT_WRITE)) {
-			nrc_usr_print(" failed! mbedtls_ssl_handshake returned -0x%04x\n\n", -ret);
-			goto fail;
+	ret = mqtt_ssl_handshake(ssl, handshake_timeout_ms);
+	if (ret != 0) {
+		if (ret == MBEDTLS_ERR_SSL_TIMEOUT) {
+			nrc_usr_print(" failed! TLS handshake timeout after %u ms\n\n",
+			              handshake_timeout_ms);
+		} else {
+			nrc_usr_print(" failed! mbedtls_ssl_handshake returned -0x%04x\n\n",
+			              -ret);
 		}
+		goto fail;
 	}
 	nrc_usr_print(" ok\n");
+	nrc_usr_print("[TLS][MQTT] protocol=%s ciphersuite=%s\n",
+	              mbedtls_ssl_get_version(&ssl->ssl_ctx),
+	              mbedtls_ssl_get_ciphersuite(&ssl->ssl_ctx));
 
 #if 1
 	/*

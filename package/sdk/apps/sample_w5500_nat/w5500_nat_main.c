@@ -94,11 +94,15 @@ void ethernet_start(void)
 
 void user_init(void)
 {
-	WIFI_CONFIG param;
-
-	ethernet_start();
+	/* Wi-Fi callbacks retain this config after the user task exits. */
+	static WIFI_CONFIG param;
 
 	nrc_wifi_set_config(&param);
+	/* Link-up must not start DHCP over a configured static WLAN address. */
+	nrc_eth_set_ip_mode(param.ip_mode == WIFI_STATIC_IP ?
+		NRC_ETH_IP_MODE_STATIC : NRC_ETH_IP_MODE_DHCP);
+	ethernet_start();
+
 		/* Set Country Code */
 	if(nrc_wifi_set_country(0, nrc_wifi_country_from_string((char *)param.country)) != WIFI_SUCCESS) {
 		nrc_usr_print("[%s] Fail to set Country\n", __func__);

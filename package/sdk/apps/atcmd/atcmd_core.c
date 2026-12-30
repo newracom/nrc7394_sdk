@@ -75,7 +75,7 @@ static bool atcmd_log_mutex_give (void)
 }
 #define ATCMD_LOG_UNLOCK()      ASSERT(atcmd_log_mutex_give())
 
-int atcmd_log (const char *fmt, ...)
+int atcmd_log (int level, const char *fmt, ...)
 {
 #if ATCMD_MSG_LEN_MAX >= 256
 	char buf[ATCMD_MSG_LEN_MAX];
@@ -85,6 +85,9 @@ int atcmd_log (const char *fmt, ...)
 	va_list ap;
 	int len;
 	int ret;
+
+	if (!hal_log_allowed(level))
+		return 0;
 
 	ATCMD_LOG_LOCK();
 
@@ -122,6 +125,7 @@ int atcmd_log (const char *fmt, ...)
 
 void atcmd_log_hex_dump (void *data, int len)
 {
+	const int level = SDK_LOG_DEBUG;
 	const int line_bytes = 16;
 	char buf[((3 * 16) + 1) + (16 + 1)];
 	char *hex = &buf[0];
@@ -142,7 +146,7 @@ void atcmd_log_hex_dump (void *data, int len)
 
 		if ((i % line_bytes) == (line_bytes - 1))
 		{
-			atcmd_log("%s %s", hex, ascii);
+			atcmd_log(level, "%s %s", hex, ascii);
 			memset(buf, 0, sizeof(buf));
 		}
 	}
@@ -152,7 +156,7 @@ void atcmd_log_hex_dump (void *data, int len)
 		for (i %= line_bytes ; i < line_bytes ; i++)
 			sprintf(hex + (3 * (i % line_bytes)), "   ");
 
-		atcmd_log("%s %s", hex, ascii);
+		atcmd_log(level, "%s %s", hex, ascii);
 	}
 }
 
@@ -543,13 +547,18 @@ static atcmd_data_mode_t g_atcmd_data_mode =
 
 static const char *str_data_type[ATCMD_DATA_TYPE_MAX] = 
 { 
+#if defined(SUPPORT_LWIP)
 	[ATCMD_DATA_SSEND] = "SSEND", 
+#endif
 #if defined(CONFIG_ATCMD_FWUPDATE)
 	[ATCMD_DATA_FWBINDL] = "FWBINDL",
 #endif	
 #if defined(CONFIG_ATCMD_SFUSER)
    	[ATCMD_DATA_SFUSER] = "SFUSER",
 #endif	
+#if defined(CONFIG_ATCMD_WSIO)
+	[ATCMD_DATA_WSIOSEND] = "WSIOSEND",
+#endif
 };
 
 void atcmd_data_mode_init_params (enum ATCMD_DATA_TYPE data_type, atcmd_data_mode_params_t *params)
@@ -570,9 +579,11 @@ void atcmd_data_mode_init_params (enum ATCMD_DATA_TYPE data_type, atcmd_data_mod
 
 		switch (data_type)
 		{
+#if defined(SUPPORT_LWIP)
 			case ATCMD_DATA_SSEND:
 				params->ssend.passthrough = false;
 				break;
+#endif
 
 #if defined(CONFIG_ATCMD_SFUSER)
 			case ATCMD_DATA_SFUSER:
@@ -606,9 +617,11 @@ int atcmd_data_mode_enable (atcmd_data_mode_params_t *params)
 
 	switch (params->data_type)
 	{
+#if defined(SUPPORT_LWIP)
 		case ATCMD_DATA_SSEND:
 			_atcmd_data_mode_debug(" - passthrough=%d", params->ssend.passthrough);
 			break;
+#endif
 
 #if defined(CONFIG_ATCMD_FWUPDATE)
 		case ATCMD_DATA_FWBINDL:
@@ -618,6 +631,11 @@ int atcmd_data_mode_enable (atcmd_data_mode_params_t *params)
 #if defined(CONFIG_ATCMD_SFUSER)
 		case ATCMD_DATA_SFUSER:
 			_atcmd_data_mode_debug(" - offset=%d", params->sf_user.offset);
+			break;
+#endif
+
+#if defined(CONFIG_ATCMD_WSIO)
+		case ATCMD_DATA_WSIOSEND:
 			break;
 #endif
 
@@ -730,9 +748,11 @@ static void atcmd_data_mode_timeout (uint32_t time)
 
 	switch (data_type)
 	{
+#if defined(SUPPORT_LWIP)
 		case ATCMD_DATA_SSEND:
 			atcmd_socket_event_send_idle(id, send_done, send_drop, cnt, time - 100);
 			break;
+#endif
 
 #if defined(CONFIG_ATCMD_FWUPDATE)
 		case ATCMD_DATA_FWBINDL:
@@ -748,6 +768,12 @@ static void atcmd_data_mode_timeout (uint32_t time)
 			atcmd_sf_user_write_event_idle(offset, send_len, cnt);
 			break;
 		}
+#endif
+
+#if defined(CONFIG_ATCMD_WSIO)
+		case ATCMD_DATA_WSIOSEND:
+			atcmd_wsio_send_event_idle(data_mode_params->wsiosend.da, send_done, send_drop, time - 100);
+			break;
 #endif
 	}
 }
@@ -854,9 +880,21 @@ int atcmd_msg_vsnprint (int type, char *buf, int len, const char *fmt, va_list a
 			return 0;
 	}
 
-	ret += snprintf(buf + ret, len - ret, prefix);
+	/* NRC: the line end always fits - a text that does not is cut short
+	 * before it (snprintf() returns the length it wanted: a line of 126
+	 * lost its LF, a longer one wrote past buf) */
+	if (len < 4)
+		return 0;
+	len -= 2;
+	ret = snprintf(buf, len, "%s", prefix);
 	ret += vsnprintf(buf + ret, len - ret, fmt, ap);
-	ret += snprintf(buf + ret, len - ret, "\r\n");
+	if (ret < 0)
+		ret = 0;
+	else if (ret > len - 1)
+		ret = len - 1;
+	buf[ret++] = '\r';
+	buf[ret++] = '\n';
+	buf[ret] = '\0';
 
 	return ret;
 }
@@ -1123,7 +1161,7 @@ static enum ATCMD_HANDLER atcmd_parse (char *cmd, int *argc, char **argv)
 					break;
 
 				case ',':
-					if (type == ATCMD_TYPE_SET)
+					if (type == ATCMD_TYPE_SET || type == ATCMD_TYPE_GET_PARAM)
 						*c = '\0';
 					break;
 
@@ -1223,7 +1261,9 @@ static int atcmd_handler (char *cmd)
 					{
 						int ret = ATCMD_ERROR_NOTSUPP;
 
-						if (atcmd->handler[type])
+						if (type != ATCMD_HANDLER_GET && atcmd_wsio_fwup_refuses(argv[0]))
+							ret = ATCMD_ERROR_BUSY;
+						else if (atcmd->handler[type])
 							ret = atcmd->handler[type](argc - 1, argv + 1);
 
 						if (ret == ATCMD_NO_RETURN)
@@ -1630,8 +1670,10 @@ static int _atcmd_receive_data (enum ATCMD_DATA_TYPE data_type, int id, char *bu
 
 		switch (data_type)
 		{
+#if defined(SUPPORT_LWIP)
 			case ATCMD_DATA_SSEND:
 				return atcmd_socket_send_data(id, buf, len);
+#endif
 
 #if defined(CONFIG_ATCMD_FWUPDATE)
 			case ATCMD_DATA_FWBINDL:
@@ -1645,6 +1687,12 @@ static int _atcmd_receive_data (enum ATCMD_DATA_TYPE data_type, int id, char *bu
 
 				return atcmd_sf_user_write(offset, len, buf);
 			}
+#endif
+
+#if defined(CONFIG_ATCMD_WSIO)
+			case ATCMD_DATA_WSIOSEND:
+				return atcmd_wsio_send_data(data_mode_params->wsiosend.da,
+											data_mode_params->wsiosend.proto, buf, len);
 #endif
 
 			default:
@@ -1661,9 +1709,11 @@ static void _atcmd_receive_data_done (enum ATCMD_DATA_TYPE data_type, int id, ui
 
 	switch (data_type)
 	{
+#if defined(SUPPORT_LWIP)
 		case ATCMD_DATA_SSEND:
 			atcmd_socket_event_send_done(id, done);
 			break;
+#endif
 
 #if defined(CONFIG_ATCMD_FWUPDATE)
 		case ATCMD_DATA_FWBINDL:
@@ -1692,9 +1742,11 @@ static void _atcmd_receive_data_drop (enum ATCMD_DATA_TYPE data_type, int id, ui
 
 	switch (data_type)
 	{
+#if defined(SUPPORT_LWIP)
 		case ATCMD_DATA_SSEND:
 			atcmd_socket_event_send_drop(id, drop);
 			break;
+#endif
 
 #if defined(CONFIG_ATCMD_FWUPDATE)
 		case ATCMD_DATA_FWBINDL:
@@ -1712,6 +1764,12 @@ static void _atcmd_receive_data_drop (enum ATCMD_DATA_TYPE data_type, int id, ui
 		}
 #endif
 
+#if defined(CONFIG_ATCMD_WSIO)
+		case ATCMD_DATA_WSIOSEND:
+			atcmd_wsio_send_event_drop(data_mode_params->wsiosend.da, drop);
+			break;
+#endif
+
 		default:
 			break;
 	}
@@ -1724,9 +1782,11 @@ static void _atcmd_receive_data_exit (enum ATCMD_DATA_TYPE data_type,
 
 	switch (data_type)
 	{
+#if defined(SUPPORT_LWIP)
 		case ATCMD_DATA_SSEND:
 			atcmd_socket_event_send_exit(id, done, drop);
 			break;
+#endif
 
 #if defined(CONFIG_ATCMD_FWUPDATE)
 		case ATCMD_DATA_FWBINDL:
@@ -1742,6 +1802,12 @@ static void _atcmd_receive_data_exit (enum ATCMD_DATA_TYPE data_type,
 			atcmd_sf_user_write_event_fail(offset, len);
 			break;
 		}
+#endif
+
+#if defined(CONFIG_ATCMD_WSIO)
+		case ATCMD_DATA_WSIOSEND:
+			atcmd_wsio_send_event_exit(data_mode_params->wsiosend.da, done, drop);
+			break;
 #endif
 
 		default:
@@ -1772,7 +1838,11 @@ static int atcmd_receive_data (char *buf, int len)
 	done_event = data_mode_params->done_event;
 	exit_cmd = data_mode_params->exit_cmd;
 
+#if defined(SUPPORT_LWIP)
 	passthrough = (data_type == ATCMD_DATA_SSEND) ? data_mode->params.ssend.passthrough : false;
+#else
+	passthrough = false;
+#endif
 	send_len = data_mode->send_len;
 	send_done = data_mode->send_done;
 	send_drop = data_mode->send_drop;
@@ -1789,6 +1859,7 @@ static int atcmd_receive_data (char *buf, int len)
 	{
 		static int cnt_exit_cmd = 0;
 		int len_exit_cmd = 0;
+		int held = cnt_exit_cmd; /* exit command bytes matched by earlier chunks, not sent yet */
 
 		int i;
 
@@ -1801,6 +1872,16 @@ static int atcmd_receive_data (char *buf, int len)
 		{
 			if (buf[i] != exit_cmd[cnt_exit_cmd])
 			{
+				/* The start of the exit command that earlier chunks ended with
+				 * turned out to be data: send it ahead of this chunk. */
+				if (held > 0 && passthrough)
+				{
+					ret = _atcmd_receive_data(data_type, id, (char *)exit_cmd, held);
+
+					send_done += ret;
+					send_drop += held - ret;
+				}
+
 				cnt_exit_cmd = 0;
 				break;
 			}
@@ -1992,18 +2073,65 @@ int atcmd_transmit_return (char *cmd, int ret)
 	return len;
 }
 
+/*
+ * A host that does not read (its service stopped) leaves the HIF TX slots
+ * full and _hif_write() takes nothing: the writer spun here for good with the
+ * TX lock and the next one asserted on it after 60 s (a root's WDT). A write
+ * that makes no progress for ATCMD_TX_STALL_MS drops the rest of its output;
+ * until the host takes something again, each later one drops at once what
+ * finds no room.
+ */
+#define ATCMD_TX_STALL_MS	3000
+static bool g_atcmd_tx_stalled;
+static uint32_t g_atcmd_tx_dropped;
+
 int atcmd_transmit (char *buf, int len)
 {
-	int i;
+	TickType_t t0 = xTaskGetTickCount();
+	int i, n;
 
 	ATCMD_TX_LOCK();
 
 	for (i = 0 ; i < len ; )
-		i += _hif_write(&buf[i], len - i);
+	{
+		n = _hif_write(&buf[i], len - i);
+		if (n > 0)
+		{
+			if (g_atcmd_tx_stalled)
+			{
+				g_atcmd_tx_stalled = false;
+				_atcmd_info("host reads again: %u bytes dropped in all", (unsigned)g_atcmd_tx_dropped);
+			}
+			i += n;
+			t0 = xTaskGetTickCount();
+			continue;
+		}
+
+		if (g_atcmd_tx_stalled || xTaskGetTickCount() - t0 >= pdMS_TO_TICKS(ATCMD_TX_STALL_MS))
+		{
+			if (!g_atcmd_tx_stalled)
+			{
+				g_atcmd_tx_stalled = true;
+				_atcmd_info("host does not read: output dropped");
+			}
+			g_atcmd_tx_dropped += len - i;
+			break;
+		}
+
+		if (xTaskGetTickCount() - t0 >= pdMS_TO_TICKS(10))
+			vTaskDelay(1);
+	}
 
 	ATCMD_TX_UNLOCK();
 
 	return len;
+}
+
+/* the host takes what is written: the HIF open and no write stalled (until a
+ * later one makes progress again) */
+bool atcmd_host_reads (void)
+{
+	return _hif_get_type() != _HIF_TYPE_NONE && !g_atcmd_tx_stalled;
 }
 
 /*******************************************************************************************/
@@ -2072,7 +2200,7 @@ static void _atcmd_boot_done (bool recovered)
 #if !defined(NRC7292) && defined(CONFIG_ATCMD_HSPI)
 	_hif_hspi_eirq_boot_done(true);
 #endif
-
+	ATCMD_WIFI_FASTCONN_STA_EVENT(deepsleep_wakeup)
 	if (deepsleep_wakeup)
 	{
 		struct retention_info *ret_info = nrc_ps_get_retention_info();
@@ -2094,7 +2222,7 @@ int atcmd_enable (_hif_info_t *info)
 #else
 	char *hif_rx_buf = NULL;
 #endif
-	bool recovered = atcmd_boot_is_recovered();
+	bool recovered = atcmd_boot_is_recovered() && !system_modem_api_fc_cold_boot();
 	int ret;
 
 	if (!info)
@@ -2153,9 +2281,21 @@ int atcmd_enable (_hif_info_t *info)
 #endif
 
 	atcmd_user_enable();
+#if defined(SUPPORT_LWIP)
 	atcmd_socket_enable();
+#endif
 	atcmd_wifi_enable();
 	atcmd_basic_enable();
+#if defined(CONFIG_ATCMD_WSIO)
+	/* after the Wi-Fi group: AT+WSIO... is looked up before AT+W... */
+	if (atcmd_wsio_enable() != 0)
+		_atcmd_error("wsio: disabled");
+#if defined(INCLUDE_CANOPY)
+	/* the Canopy module's commands work through the WSIO root */
+	else if (atcmd_canopy_enable() != 0)
+		_atcmd_error("canopy: disabled");
+#endif
+#endif
 
 	atcmd_group_print();
 
@@ -2168,6 +2308,10 @@ int atcmd_enable (_hif_info_t *info)
 	{
 		_atcmd_boot_done(recovered);
 		atcmd_prompt_enter();
+#if defined(CONFIG_ATCMD_WSIO)
+		/* its events need the HIF */
+		atcmd_wsio_start();
+#endif
 	}
 
 	return ret;
@@ -2177,9 +2321,17 @@ void atcmd_disable (void)
 {
 	_hif_close();
 
+#if defined(CONFIG_ATCMD_WSIO)
+#if defined(INCLUDE_CANOPY)
+	atcmd_canopy_disable();
+#endif
+	atcmd_wsio_disable();
+#endif
 	atcmd_basic_disable();
 	atcmd_wifi_disable();
+#if defined(SUPPORT_LWIP)
 	atcmd_socket_disable();
+#endif
 	atcmd_user_disable();
 
 	atcmd_data_mode_task_delete();

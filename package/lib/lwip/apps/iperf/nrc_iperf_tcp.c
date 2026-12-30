@@ -25,28 +25,24 @@
 
 #include <string.h>
 #include <stdbool.h>
+#include "os.h"
 #include "lwip/if_api.h"
-#include "lwip/etharp.h"
-
 #include "nrc_iperf.h"
 #include "nrc_iperf_tcp.h"
 
 #include "util_trace.h"
 
-#include "api_wifi.h"
-
-#if LWIP_BRIDGE
-extern struct netif br_netif;
-#endif
-
 struct client_data {
 	iperf_opt_t *option;
+	iperf_opt_t *server_option;
 	TaskHandle_t task_handle;
 	struct client_data *next;
 };
 
 #define TCP_SND_RECV_TIMEOUT 15 /* in sec */
 #define TCP_SND_RECV_RETRY_MAX 4 /* Timeout retry max */
+#define TCP_SERVER_RECV_POLL_SEC 1
+#define TCP_CLIENT_STOP_WAIT_MS 5000
 
 static struct client_data *client_list = NULL;
 
@@ -62,12 +58,13 @@ static void iperf_tcp_client_report(iperf_opt_t *option)
 	iperf_time_t end_time = option->client_info.end_time - option->client_info.start_time;
 	iperf_time_t interval = end_time;
 
-	uint32_t byte = option->client_info.send_byte;
+	uint64_t byte = option->client_info.send_byte;
 	uint32_t bps = byte_to_bps(interval, byte);
 
 	float byte_disp = 0.0f, bps_disp = 0.0f;
 	char byte_unit_str[8];
 	char bps_unit_str[8];
+	char link_info[80];
 	char format = option->mFormat;
 
 	iperf_format_output(byte, bps, format,
@@ -75,50 +72,11 @@ static void iperf_tcp_client_report(iperf_opt_t *option)
 						byte_unit_str, sizeof(byte_unit_str),
 						bps_unit_str, sizeof(bps_unit_str));
 
-	uint8_t snr = 0;
-	int8_t rssi = 0;
-	tWIFI_DEVICE_MODE mode;
-
-	nrc_wifi_get_device_mode(0, &mode);
-
-	if (mode == WIFI_MODE_STATION) {
-		nrc_wifi_get_snr(0, &snr);
-		nrc_wifi_get_rssi(0, &rssi);
-	} else {
-		const ip4_addr_t *ip_addr;
-		struct eth_addr *mac_addr;
-		STA_INFO info;
-
-		if (etharp_find_addr(nrc_netif[0], (const ip4_addr_t *)&option->addr, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-		} else if (etharp_find_addr(nrc_netif[1], (const ip4_addr_t *)&option->addr, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-#if LWIP_BRIDGE
-		} else if (etharp_find_addr(&br_netif, (const ip4_addr_t *)&option->addr, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else {
-				nrc_wifi_get_snr(1, &snr);
-				nrc_wifi_get_rssi(1, &rssi);
-			}
-#endif
-		} else {
-			CPA("##### [%s] etharp_find_addr failed\n", __func__);
-		}
-	}
+	iperf_format_wireless_link(&option->addr, link_info, sizeof(link_info));
 
 	nrc_iperf_spin_lock();
-	CPA("\n[iperf TCP Client Report for server %s, snr:%u, rssi:%d]\n", ipaddr_ntoa(&option->addr), snr, rssi);
+	CPA("\n[iperf TCP Client Report for server %s%s]\n",
+		ipaddr_ntoa(&option->addr), link_info);
 	CPA("     Interval        Transfer      Bandwidth\n");
 	CPA("  %4.1f - %4.1f sec  %7.2f %6s  %7.2f %6s\n",
 	     start_time, end_time, byte_disp, byte_unit_str, bps_disp, bps_unit_str);
@@ -143,12 +101,15 @@ static void iperf_tcp_client_init_payload (iperf_tcp_datagram_t *datagram, int32
 
 static void iperf_tcp_client_init_datagram (iperf_opt_t * option, iperf_tcp_datagram_t *datagram)
 {
+	int32_t amount = option->mAmountInBytes ? (int32_t)option->mAmount :
+											  -(int32_t)option->mAmount;
+
 	datagram->client_header.flags = htonl(0);
 	datagram->client_header.numThreads = htonl(1);
 	datagram->client_header.mPort = htonl(option->mPort);
 	datagram->client_header.bufferlen = htonl(0);
 	datagram->client_header.mWindowSize = htonl(0);
-	datagram->client_header.mAmount = htonl(-(option->mAmount ));
+	datagram->client_header.mAmount = htonl(amount);
 	iperf_tcp_client_init_payload(datagram, option->mBufLen);
 }
 
@@ -166,10 +127,11 @@ void iperf_tcp_client(void *pvParameters)
 	struct sockaddr_storage to, bind;
 	int count = 0;
 	int err_retry = 0;
-	char buffer[IPERF_DEFAULT_DATA_BUF_LEN];
-	iperf_tcp_datagram_t *datagram = (iperf_tcp_datagram_t *) buffer;
+	char *buffer = NULL;
+	iperf_tcp_datagram_t *datagram = NULL;
 	iperf_opt_t * option  = pvParameters;
 	TaskHandle_t task_handle = option->task_handle;
+	bool transfer_started = false;
 
 #if DEBUG_IPERF_TASK_HANDLE
 	nrc_iperf_spin_lock();
@@ -188,10 +150,13 @@ void iperf_tcp_client(void *pvParameters)
 		goto task_exit;
 	}
 
-#if LWIP_IPV4
+	#if LWIP_IPV4
 	if(IP_IS_V4(&option->addr)) {
 		struct sockaddr_in *to4 = (struct sockaddr_in*)&to;
 		struct sockaddr_in *bind4 = (struct sockaddr_in*)&bind;
+
+		memset(&to, 0, sizeof(to));
+		memset(&bind, 0, sizeof(bind));
 
 		sock = socket(AF_INET, SOCK_STREAM, 0);
 		if (sock < 0) {
@@ -230,7 +195,7 @@ void iperf_tcp_client(void *pvParameters)
 
 	/* connect to TCP Server */
 	while(1){
-		ret = connect(sock, (const struct sockaddr*)&to, sizeof(to));
+		ret = connect(sock, (const struct sockaddr*)&to, sizeof(struct sockaddr_in));
 		if (ret == -1) {
 			if(count == MAX_IPERF_TCP_CLIENT_RETRY){
 				CPA("Connect to iperf server failed!\n");
@@ -272,22 +237,34 @@ void iperf_tcp_client(void *pvParameters)
 		CPA("Set socket SO_RCVTIMEO option failed!\n");
 	}
 
-	memset(datagram, 0, IPERF_DEFAULT_DATA_BUF_LEN);
+	/* Keep the reusable payload out of the TCP packet heap. */
+	buffer = os_malloc(option->mBufLen);
+	if (!buffer) {
+		CPA("%s data buffer allocation failed (%lu bytes)\n",
+			__func__, (unsigned long)option->mBufLen);
+		goto exit;
+	}
+	datagram = (iperf_tcp_datagram_t *)buffer;
+	memset(datagram, 0, option->mBufLen);
 	iperf_tcp_client_init_datagram(option, datagram);
 
 	iperf_get_time(&start_time);
-	duration = (option->mAmount / 100.);
+	duration = option->mAmountInBytes ? 0.0 : (option->mAmount / 100.0);
 
 	option->mSock = sock;
-	option->mBufLen = IPERF_DEFAULT_DATA_BUF_LEN;
 	option->client_info.start_time = start_time;
 	option->client_info.duration = duration;
+	transfer_started = true;
 
 	vif = wifi_get_vif_id(&option->addr);
 
 	if (option->mInterval > 0) {
-		xTaskCreate(nrc_iperf_periodic_report, "iperf_tcp_client_report", 1024,
-			(void *) option, LWIP_IPERF_TASK_PRIORITY, &option->client_info.periodic_report_task);
+		if (xTaskCreate(nrc_iperf_periodic_report, "iperf_tcp_client_report", 1024,
+				(void *) option, LWIP_IPERF_TASK_PRIORITY,
+				&option->client_info.periodic_report_task) != pdPASS) {
+			option->client_info.periodic_report_task = NULL;
+			CPA("%s periodic report task creation failed\n", __func__);
+		}
 	}
 
 	while (1) {
@@ -299,24 +276,27 @@ void iperf_tcp_client(void *pvParameters)
 			break;
 		}
 
-		if(iperf_time_expried(start_time, duration)) {
+		if ((!option->mAmountInBytes && iperf_time_expried(start_time, duration)) ||
+			(option->mAmountInBytes &&
+			 option->client_info.send_byte >= option->mAmount)) {
 			option->client_info.end_time = now;
 			break;
 		}
 
 		if(option->mForceStop)  {
 			option->client_info.end_time = now;
-			if(ret < 0) {
-				CPA("%s stopped : %d(%s)\n", __func__, ret, lwip_strerr(ret));
-			} else if (ret == 0){
-				CPA("%s Connection closed by the peer.\n", __func__);
-			} else {
-				CPA("%s is stopped forcely\n", __func__);
-			}
+			CPA("%s stopped by request\n", __func__);
 			break;
 		}
 
-		ret = send(sock, datagram, IPERF_DEFAULT_TCP_DATAGRAM_SIZE, 0);
+		uint32_t send_len = option->mBufLen;
+		if (option->mAmountInBytes) {
+			uint64_t remaining = option->mAmount - option->client_info.send_byte;
+			if (remaining < send_len)
+				send_len = (uint32_t)remaining;
+		}
+
+		ret = send(sock, datagram, send_len, 0);
 		if(ret > 0) {
 			option->client_info.send_byte += ret;
 			err_retry = 0;
@@ -326,7 +306,9 @@ void iperf_tcp_client(void *pvParameters)
 			option->mForceStop = 1;
 		} else {
 			int err = errno;
-			if (err == EAGAIN || err == EWOULDBLOCK) {
+			if (err == EINTR) {
+				continue;
+			} else if (err == EAGAIN || err == EWOULDBLOCK) {
 				if(err_retry++ < TCP_SND_RECV_RETRY_MAX) {
 					sys_arch_msleep(100);
 				} else {
@@ -340,6 +322,8 @@ void iperf_tcp_client(void *pvParameters)
 
 exit:
 	nrc_iperf_task_list_del(option);
+	if (buffer)
+		os_free(buffer);
 
 	if(sock != -1) {
 		shutdown(sock, SHUT_RDWR);
@@ -352,7 +336,8 @@ task_exit:
 		xTaskNotifyGive(option->client_info.periodic_report_task);
 		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 	}
-	iperf_tcp_client_report(option);
+	if (transfer_started)
+		iperf_tcp_client_report(option);
 	iperf_option_free(option);
 #if DEBUG_IPERF_TASK_HANDLE
 	nrc_iperf_spin_lock();
@@ -382,55 +367,20 @@ static void iperf_tcp_server_report(struct client_data *client)
 						bps_unit_str, sizeof(bps_unit_str));
 
 	char peer_addr[INET_ADDRSTRLEN] = {0};
-	uint8_t snr = 0;
-	int8_t rssi = 0;
-	tWIFI_DEVICE_MODE mode;
+	char link_info[80];
+	struct sockaddr_in *peer =
+		(struct sockaddr_in *)&client->option->server_info.clientaddr;
+	ip_addr_t client_addr;
+	ip4_addr_t client_ip;
 
-	nrc_wifi_get_device_mode(0, &mode);
-
-	if (mode == WIFI_MODE_STATION) {
-		nrc_wifi_get_snr(0, &snr);
-		nrc_wifi_get_rssi(0, &rssi);
-	} else {
-		ip4_addr_t client_ip;
-		const ip4_addr_t *ip_addr;
-		struct eth_addr *mac_addr;
-		STA_INFO info;
-
-		struct sockaddr_in *addr4 = (struct sockaddr_in *)&client->option->server_info.clientaddr;
-		client_ip.addr = addr4->sin_addr.s_addr;
-		if (etharp_find_addr(nrc_netif[0], &client_ip, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-		} else if (etharp_find_addr(nrc_netif[1], &client_ip, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			}
-#if LWIP_BRIDGE
-		} else if (etharp_find_addr(&br_netif, &client_ip, &mac_addr, &ip_addr) >= 0) {
-			if (nrc_wifi_softap_get_sta_by_addr(0, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else if (nrc_wifi_softap_get_sta_by_addr(1, mac_addr->addr, &info) == WIFI_SUCCESS) {
-				snr = info.snr;
-				rssi = info.rssi;
-			} else {
-				nrc_wifi_get_snr(1, &snr);
-				nrc_wifi_get_rssi(1, &rssi);
-			}
-#endif
-		} else {
-			CPA("##### [%s] etharp_find_addr failed\n", __func__);
-		}
-	}
+	client_ip.addr = peer->sin_addr.s_addr;
+	ip_addr_copy_from_ip4(client_addr, client_ip);
+	iperf_format_wireless_link(&client_addr, link_info, sizeof(link_info));
 
 	nrc_iperf_spin_lock();
-	CPA("\n[iperf TCP Server Report for client %s, snr:%u, rssi:%d]\n",
-			inet_ntop(AF_INET, client->option->server_info.clientaddr.s2_data2, peer_addr, INET_ADDRSTRLEN),
-			snr, rssi);
+	CPA("\n[iperf TCP Server Report for client %s%s]\n",
+			inet_ntop(AF_INET, &peer->sin_addr, peer_addr, INET_ADDRSTRLEN),
+			link_info);
 	CPA("[%3d]  %4.1f - %4.1f sec  %7.2f %6s  %7.2f %6s\n",
 			client->option->server_info.client_sock,
 			start_time, stop_time,
@@ -439,22 +389,29 @@ static void iperf_tcp_server_report(struct client_data *client)
 	nrc_iperf_spin_unlock();
 }
 
-ATTR_NC __attribute__((optimize("O3"))) static void tcp_free_client(struct client_data *client)
+static void tcp_unlink_client(struct client_data *client)
 {
 	struct client_data *tmp;
-	TaskHandle_t task_handle = client->task_handle;
 
-	if(!client) {
-		return;
-	}
-
-	if(client == client_list) {
+	nrc_iperf_spin_lock();
+	if (client == client_list) {
 		client_list = client_list->next;
 	} else {
-		for (tmp = client_list; (tmp->next != client) && tmp; tmp = tmp->next);
-		if (tmp) tmp->next = client->next;
+		for (tmp = client_list; tmp && tmp->next != client; tmp = tmp->next);
+		if (tmp)
+			tmp->next = client->next;
 	}
+	nrc_iperf_spin_unlock();
+}
 
+ATTR_NC __attribute__((optimize("O3"))) static void tcp_free_client(struct client_data *client)
+{
+	if (!client) {
+		return;
+	}
+	tcp_unlink_client(client);
+
+	shutdown(client->option->server_info.client_sock, SHUT_RDWR);
 	close(client->option->server_info.client_sock);
 
 	if(client->option->server_info.periodic_report_task) {
@@ -466,7 +423,7 @@ ATTR_NC __attribute__((optimize("O3"))) static void tcp_free_client(struct clien
 	iperf_tcp_server_report(client);
 	mem_free(client->option);
 	mem_free(client);
-	vTaskDelete(task_handle);
+	vTaskDelete(NULL);
 }
 
 ATTR_NC __attribute__((optimize("O3"))) static void tcp_process_input(void *pvParameters)
@@ -479,9 +436,21 @@ ATTR_NC __attribute__((optimize("O3"))) static void tcp_process_input(void *pvPa
 	iperf_get_time(&now);
 	option->server_info.start_time = now;
 	option->server_info.recv_byte = 0;
-	int err_retry = 0;
 	bool exit_flag = false;
-	TaskHandle_t task_handle = client->task_handle;
+	TaskHandle_t task_handle = xTaskGetCurrentTaskHandle();
+	iperf_tcp_datagram_t client_header;
+	size_t client_header_len = 0;
+
+	client->task_handle = task_handle;
+	option->task_handle = task_handle;
+	if (option->mInterval > 0) {
+		if (xTaskCreate(nrc_iperf_periodic_report, "iperf_tcp_server_report", 1024,
+				(void *) option, LWIP_IPERF_TASK_PRIORITY,
+				&option->server_info.periodic_report_task) != pdPASS) {
+			option->server_info.periodic_report_task = NULL;
+			CPA("%s periodic report task creation failed\n", __func__);
+		}
+	}
 
 #if DEBUG_IPERF_TASK_HANDLE
 	nrc_iperf_spin_lock();
@@ -490,19 +459,29 @@ ATTR_NC __attribute__((optimize("O3"))) static void tcp_process_input(void *pvPa
 #endif
 
 	while (1) {
+		if (option->mForceStop)
+			break;
+
 		received = recv(option->server_info.client_sock, buffer, IPERF_DEFAULT_DATA_BUF_LEN, 0);
 		if(received > 0){
-			err_retry = 0;
-			if (option->server_info.recv_byte == 0 && option->server_info.start == false) {
-				iperf_tcp_datagram_t *datagram = (iperf_tcp_datagram_t *)buffer;
-				int32_t amount = ntohl(datagram->client_header.mAmount);
+			if (!option->server_info.start) {
+				size_t copy_len = IPERF_CLIENT_HDR0_SIZE - client_header_len;
 
-				if (amount >= 0)
-					option->server_info.send_byte = amount;
-				else
-					option->server_info.send_time = -amount / 100; // sec
+				if (copy_len > (size_t)received)
+					copy_len = received;
+				memcpy((uint8_t *)&client_header + client_header_len, buffer, copy_len);
+				client_header_len += copy_len;
 
-				option->server_info.start = true;
+				if (client_header_len == IPERF_CLIENT_HDR0_SIZE) {
+					int32_t amount = ntohl(client_header.client_header.mAmount);
+
+					if (amount >= 0)
+						option->server_info.send_byte = amount;
+					else
+						option->server_info.send_time = -amount / 100.0;
+
+					option->server_info.start = true;
+				}
 			}
 			option->server_info.recv_byte += received;
 		} else if (received == 0) {
@@ -510,14 +489,10 @@ ATTR_NC __attribute__((optimize("O3"))) static void tcp_process_input(void *pvPa
 			break;
 		} else {
 			int err = errno;
-			if (err == EAGAIN || err == EWOULDBLOCK) {
-				if(err_retry++ < TCP_SND_RECV_RETRY_MAX) {
-					sys_arch_msleep(100);
-				} else {
-					CPA("recv failed with error: %s\n", strerror(err));
-					exit_flag = true;
-					break;
-				}
+			if (err == EINTR) {
+				continue;
+			} else if (err == EAGAIN || err == EWOULDBLOCK) {
+				continue;
 			} else {
 				CPA("recv failed with error: %s\n", strerror(err));
 				exit_flag = true;
@@ -543,6 +518,7 @@ ATTR_NC __attribute__((optimize("O3"))) static void tcp_process_input(void *pvPa
 			break;
 	}
 
+	iperf_get_time(&option->server_info.stop_time);
 	tcp_free_client(client);
 }
 
@@ -552,6 +528,7 @@ ATTR_NC __attribute__((optimize("O3"))) static struct client_data *tcp_new_clien
 	struct client_data *c_data = NULL;
 	char local_addr[INET_ADDRSTRLEN];
 	char client_addr[INET_ADDRSTRLEN];
+	struct sockaddr_in *peer;
 	struct timeval tv;
 	int flag = 1;
 
@@ -561,6 +538,8 @@ ATTR_NC __attribute__((optimize("O3"))) static struct client_data *tcp_new_clien
 	}
 
 	if (setsockopt(option->server_info.client_sock, IPPROTO_TCP, TCP_NODELAY, (void *) &flag, sizeof(int)) < 0) {
+		close(option->server_info.client_sock);
+		option->server_info.client_sock = -1;
 		return NULL;
 	}
 
@@ -568,15 +547,22 @@ ATTR_NC __attribute__((optimize("O3"))) static struct client_data *tcp_new_clien
 	tv.tv_usec = 0;
 	if (setsockopt(option->server_info.client_sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv)) < 0) {
 		CPA("Set socket SO_SNDTIMEO option failed!\n");
+		close(option->server_info.client_sock);
+		option->server_info.client_sock = -1;
 		return NULL;
 	}
+	tv.tv_sec = TCP_SERVER_RECV_POLL_SEC;
 	if (setsockopt(option->server_info.client_sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv)) < 0) {
 		CPA("Set socket SO_RCVTIMEO option failed!\n");
+		close(option->server_info.client_sock);
+		option->server_info.client_sock = -1;
 		return NULL;
 	}
 
 	c_data = (struct client_data *) mem_malloc(sizeof(struct client_data));
 	if (!c_data) {
+		close(option->server_info.client_sock);
+		option->server_info.client_sock = -1;
 		return NULL;
 	}
 	memset(c_data, 0, sizeof(struct client_data));
@@ -584,42 +570,91 @@ ATTR_NC __attribute__((optimize("O3"))) static struct client_data *tcp_new_clien
 	c_data->option = (iperf_opt_t *) mem_malloc(sizeof(iperf_opt_t));
 	if(!c_data->option) {
 		CPA("[%s] option malloc failed\n", __func__);
+		close(option->server_info.client_sock);
+		option->server_info.client_sock = -1;
 		mem_free(c_data);
 		return NULL;
 	}
 	memcpy(c_data->option, option, sizeof(iperf_opt_t));
+	c_data->server_option = option;
+	peer = (struct sockaddr_in *)&c_data->option->server_info.clientaddr;
 
+	nrc_iperf_spin_lock();
 	c_data->next = client_list;
 	client_list = c_data;
+	nrc_iperf_spin_unlock();
 
 	nrc_iperf_spin_lock();
 	CPA("\n[%3d] local %s port %d connected with %s port %d\n",
 	  c_data->option->server_info.client_sock,
-	  inet_ntop(AF_INET, &c_data->option->addr, local_addr, INET_ADDRSTRLEN),
+	  inet_ntop(AF_INET, ip_2_ip4(&c_data->option->addr), local_addr, INET_ADDRSTRLEN),
 	  c_data->option->mPort,
-	  inet_ntop(AF_INET, c_data->option->server_info.clientaddr.s2_data2, client_addr, INET_ADDRSTRLEN),
-	  ntohs(((struct sockaddr_in *) &c_data->option->server_info.clientaddr)->sin_port));
+	  inet_ntop(AF_INET, &peer->sin_addr, client_addr, INET_ADDRSTRLEN),
+	  ntohs(peer->sin_port));
 	nrc_iperf_spin_unlock();
 
-	if (c_data->option->mInterval > 0) {
-		xTaskCreate(nrc_iperf_periodic_report, "iperf_tcp_server_report", 1024,
-			(void *) c_data->option, LWIP_IPERF_TASK_PRIORITY, &c_data->option->server_info.periodic_report_task);
-	}
 	return c_data;
 }
 
-ATTR_NC __attribute__((optimize("O3"))) static void tcp_free_all_clients(void)
+static void tcp_discard_client(struct client_data *client)
 {
-	struct client_data *client = client_list;
-	struct client_data *tmp;
+	if (!client)
+		return;
 
-	while(client) {
-		tmp = client->next;
-		tcp_free_client(client);
-		client = tmp;
+	tcp_unlink_client(client);
+
+	if (client->option->server_info.periodic_report_task) {
+		xTaskNotifyGive(client->option->server_info.periodic_report_task);
+		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 	}
 
-	client_list = NULL;
+	shutdown(client->option->server_info.client_sock, SHUT_RDWR);
+	close(client->option->server_info.client_sock);
+	mem_free(client->option);
+	mem_free(client);
+}
+
+static int tcp_count_server_clients(iperf_opt_t *server_option)
+{
+	struct client_data *client;
+	int count = 0;
+
+	nrc_iperf_spin_lock();
+	for (client = client_list; client; client = client->next) {
+		if (client->server_option == server_option)
+			count++;
+	}
+	nrc_iperf_spin_unlock();
+	return count;
+}
+
+static bool tcp_stop_server_clients(iperf_opt_t *server_option)
+{
+	struct client_data *client;
+	int elapsed_ms = 0;
+	int count;
+
+	nrc_iperf_spin_lock();
+	for (client = client_list; client; client = client->next) {
+		if (client->server_option != server_option)
+			continue;
+
+		client->option->mForceStop = true;
+	}
+	nrc_iperf_spin_unlock();
+
+	while ((count = tcp_count_server_clients(server_option)) > 0 &&
+			elapsed_ms < TCP_CLIENT_STOP_WAIT_MS) {
+		sys_arch_msleep(10);
+		elapsed_ms += 10;
+	}
+
+	if (count > 0) {
+		CPA("%s timed out waiting for %d client task(s)\n", __func__, count);
+		return false;
+	}
+
+	return true;
 }
 
 ATTR_NC __attribute__((optimize("O3"))) static void tcp_server_loop(iperf_opt_t *option)
@@ -627,24 +662,35 @@ ATTR_NC __attribute__((optimize("O3"))) static void tcp_server_loop(iperf_opt_t 
 	fd_set input_set;
 	struct client_data *client;
 	struct timeval timeout;
-	timeout.tv_sec = 1;
-	timeout.tv_usec = 0;
 
 	while (!option->mForceStop) {
+		int select_ret;
+
 		FD_ZERO(&input_set);
 		FD_SET(option->mSock, &input_set);
+		timeout.tv_sec = 1;
+		timeout.tv_usec = 0;
 
-		if (select(option->mSock + 1, &input_set, NULL, NULL, &timeout) < 0) {
+		select_ret = select(option->mSock + 1, &input_set, NULL, NULL, &timeout);
+		if (select_ret < 0) {
+			if (errno == EINTR)
+				continue;
 			CPA("select error: %s\n", strerror(errno));
 			break;
 		}
+		if (select_ret == 0)
+			continue;
 
 		if (FD_ISSET(option->mSock, &input_set)) {
 			if ((client = tcp_new_client(option)) != NULL) {
-				xTaskCreate(tcp_process_input, "iperf_tcp_process_input",
-							LWIP_IPERF_TASK_STACK_SIZE, (void *) client, LWIP_IPERF_TASK_PRIORITY + 1,
-							&client->task_handle);
-				client->option->task_handle = client->task_handle;
+				if (xTaskCreate(tcp_process_input, "iperf_tcp_process_input",
+								LWIP_IPERF_TASK_STACK_SIZE, (void *) client, LWIP_IPERF_TASK_PRIORITY + 1,
+								&client->task_handle) == pdPASS) {
+					client->option->task_handle = client->task_handle;
+				} else {
+					CPA("iperf TCP client task creation failed\n");
+					tcp_discard_client(client);
+				}
 			} else {
 				CPA("error new connection\n");
 			}
@@ -707,6 +753,7 @@ void iperf_tcp_server(void *pvParameters)
 {
 	iperf_opt_t * option  = pvParameters;
 	TaskHandle_t task_handle = option->task_handle;
+	bool clients_stopped = true;
 
 #if DEBUG_IPERF_TASK_HANDLE
 	nrc_iperf_spin_lock();
@@ -730,7 +777,7 @@ void iperf_tcp_server(void *pvParameters)
 	}
 #endif /* LWIP_IPV4 */
 
-	tcp_free_all_clients();
+	clients_stopped = tcp_stop_server_clients(option);
 
 	nrc_iperf_task_list_del(option);
 	shutdown(option->mSock, SHUT_RDWR);
@@ -743,7 +790,10 @@ task_exit:
 	CPA("%s END [handle:%d]\n", __func__, task_handle);
 	nrc_iperf_spin_unlock();
 #endif
-	iperf_option_free(option);
+	if (clients_stopped)
+		iperf_option_free(option);
+	else
+		CPA("%s preserving server option while client tasks exit\n", __func__);
 	vTaskDelete(NULL);
 }
 #endif /* LWIP_IPERF */

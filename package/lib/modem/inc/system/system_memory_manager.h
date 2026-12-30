@@ -81,6 +81,7 @@ void system_memory_pool_print_all(void);
 void system_memory_pool_print_detail(uint8_t pool_id);
 void system_memory_pool_register_free_hook(bool(*free_hook)(SYS_BUF *packet));
 uint16_t system_memory_pool_avail_number(uint8_t pool_id);
+uint16_t system_memory_pool_total_number(uint8_t pool_id);
 void *system_memory_base_address(void);
 uint8_t* system_memory_pool_base_addr(uint8_t pool_id);
 uint16_t system_memory_pool_buf_size(uint8_t pool_id);

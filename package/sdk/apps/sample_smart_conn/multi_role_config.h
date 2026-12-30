@@ -23,5 +23,10 @@ bool wifi_is_provisioned();
 void wifi_set_provisioned(nvs_handle_t nvs_handle, uint16_t count);
 void wifi_get_provisioned(nvs_handle_t nvs_handle, uint16_t *count);
 uint16_t wifi_get_provisioned_count(void);
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+/* the AID-path Smart Connection (make CONFIG_SMART_CONN = 2) runs: started by
+ * the role's start for its first join */
+bool multi_role_sc_running(void);
+#endif
 
 #endif /* __MULTI_ROLE_CONFIG_H__ */

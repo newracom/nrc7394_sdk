@@ -136,16 +136,16 @@ struct in6_pktinfo {
 };
 
 #define NI_MAXHOST  64
-#define MAXPACKETLEN	131072
 #define	IP6LEN		40
 #define ICMP6ECHOLEN	8	/* icmp echo header len excluding time */
+#define MAXPACKETLEN	(ICMP6ECHOLEN + PING6_MAX_DATA_SIZE)
 #define ICMP6ECHOTMLEN sizeof(struct tv32)
 #define ICMP6_NIQLEN	(ICMP6ECHOLEN + 8)
 /* FQDN case, 64 bits of nonce + 32 bits ttl */
 #define ICMP6_NIRLEN	(ICMP6ECHOLEN + 12)
 #define	EXTRA		256	/* for AH and various other headers. weird. */
 #define	DEFDATALEN	ICMP6ECHOTMLEN
-#define MAXDATALEN	MAXPACKETLEN - IP6LEN - ICMP6ECHOLEN
+#define MAXDATALEN	PING6_MAX_DATA_SIZE
 #define	NROUTES		9		/* number of record route slots */
 #define MAX_FAIL_COUNT 5
 
@@ -191,7 +191,7 @@ u_int options = 0;
  * number of received sequence numbers we can keep track of.  Change 128
  * to 8192 for complete accuracy...
  */
-#define	MAX_DUP_CHK	(8 * 8192)
+#define	MAX_DUP_CHK	128
 static int mx_dup_ck = MAX_DUP_CHK;
 static char rcvd_tbl[MAX_DUP_CHK / 8];
 
@@ -232,7 +232,7 @@ static struct iovec smsgiov;
 static char *scmsg = 0;
 
 static xTimerHandle pingTimer;
-static int timerAlarm;
+static volatile int timerAlarm;
 
 /* ICMP6 types */
 #define ICMP6_NI_QUERY			139
@@ -320,16 +320,49 @@ static void print_buffer(uint8_t *buffer, uint32_t size)
 
 static void pingTimerCallback(xTimerHandle pxTimer)
 {
+	LWIP_UNUSED_ARG(pxTimer);
 	timerAlarm++;
+}
+
+static void ping6_reset_state(void)
+{
+	options = 0;
+	memset(rcvd_tbl, 0, sizeof(rcvd_tbl));
+	memset(&dst, 0, sizeof(dst));
+	memset(&src, 0, sizeof(src));
+	memset(&smsghdr, 0, sizeof(smsghdr));
+	memset(&smsgiov, 0, sizeof(smsgiov));
+	srclen = 0;
+	datalen = DEFDATALEN;
+	s = -1;
+	ping_hostname = NULL;
+	ident = 0;
+	memset(nonce, 0, sizeof(nonce));
+	hoplimit = -1;
+	pathmtu = 0;
+	npackets = PING_COUNT_DEFAULT;
+	nreceived = 0;
+	nrepeats = 0;
+	ntransmitted = 0;
+	timing = 0;
+	tmin = 999999999.0;
+	tmax = 0.0;
+	tsum = 0.0;
+	tsumsq = 0.0;
+	memset(outpack, 0, sizeof(outpack));
+	scmsg = NULL;
+	pingTimer = NULL;
+	timerAlarm = 0;
 }
 
 void ping6_thread(void *arg)
 {
 	ping_parm_t *ping_info = (ping_parm_t *) arg;
-	ping_list_add(ping_info);
 	int interval = PING_DELAY_DEFAULT;
 
-	if(ping_info->interval > 0)
+	ping6_reset_state();
+
+	if (ping_info->interval > 0)
 		interval = ping_info->interval;
 
 	/* Create timer to be used for transmission */
@@ -342,21 +375,16 @@ void ping6_thread(void *arg)
 		ping_mutex_lock();
 		LWIP_DEBUGF( PING6_DEBUG,("[%s] Error xTimerCreate failed\n", __func__));
 		ping_mutex_unlock();
+		ping_list_remove(ping_info);
+		ping_deinit(ping_info);
+		return;
 	}
 
 	ping6_main((void*)ping_info);
 
-	xTimerStop(pingTimer, 0);
-	xTimerDelete(pingTimer, 0);
-
-	// Initialize global variable
-	ntransmitted = 0;
-	nreceived = 0;
-	nrepeats = 0;
-	ntransmitted = 0;
-	tmax = 0.0;
-	tsum = 0.0;
-	tsumsq = 0.0;
+	(void)xTimerStop(pingTimer, 0);
+	(void)xTimerDelete(pingTimer, 0);
+	pingTimer = NULL;
 
 	ping_list_remove(ping_info);
 	ping_deinit(ping_info);
@@ -367,26 +395,18 @@ ping6_main(void *arg)
 {
 	struct sockaddr_in6 from;
 	int timeout;
-	struct addrinfo hints;
-	struct addrinfo *src_info;
-	struct addrinfo *dst_info;
 	struct pollfd fdmaskp[1];
 	int fail_count = 0;
 	int cc;
 	u_int i, packlen;
-	int ch, hold, preload, ret_ga;
+	int preload;
 	u_char *datap = NULL, *packet = NULL;
-	char *e = NULL;
-	int if_index = 0;
-	char ifname[4];
-	char *gateway = NULL;
 	int ip6optlen = 0;
-	struct cmsghdr *scmsgp = NULL;
-	int usepktinfo = 0;
-	double intval;
-	size_t rthlen;
 	char buf[NI_MAXHOST];
 	char* target = &buf[0];
+	int source_index = -1;
+	int address_index;
+	struct netif *source_if = netif_default;
 
 	ping_parm_t* ping_info = (ping_parm_t*)arg;
 	ipaddr_ntoa_r(&ping_info->addr, buf, sizeof(buf));
@@ -413,35 +433,31 @@ ping6_main(void *arg)
 	else
 		npackets = PING_COUNT_DEFAULT;
 
-	/* set the outgoing interface */
-	sprintf(ifname, "wl%d", if_index);
-
-	/* set the src address */
-	memset(&hints, 0, sizeof(struct addrinfo));
-	hints.ai_flags = AI_NUMERICHOST; /* allow hostname? */
-	hints.ai_family = AF_INET6;
-	hints.ai_socktype = SOCK_RAW;
-	hints.ai_protocol = IPPROTO_ICMPV6;
-
-	if (ip6_addr_islinklocal(&ping_info->addr.u_addr.ip6)) {
-		ret_ga = getaddrinfo(ip6addr_ntoa(netif_ip6_addr(netif_default, 0)), NULL, &hints, &src_info);
-	} else {
-		ret_ga = getaddrinfo(ip6addr_ntoa(netif_ip6_addr(netif_default, 1)), NULL, &hints, &src_info);
+	/* Select a valid source address from the default interface. */
+	if (source_if != NULL) {
+		for (address_index = 0;
+				address_index < LWIP_IPV6_NUM_ADDRESSES; address_index++) {
+			if (ip6_addr_isvalid(netif_ip6_addr_state(source_if, address_index)) &&
+					ip6_addr_islinklocal(netif_ip6_addr(source_if, address_index)) ==
+					ip6_addr_islinklocal(ip_2_ip6(&ping_info->addr))) {
+				source_index = address_index;
+				break;
+			}
+		}
 	}
-	if (ret_ga) {
+	if (source_index < 0) {
 		ping_mutex_lock();
 		LWIP_DEBUGF( PING6_DEBUG,("[%s] Error invalid source address\n", __func__));
 		ping_mutex_unlock();
 		return 1;
 	}
 
-	/*
-	 * res->ai_family must be AF_INET6 and res->ai_addrlen
-	 * must be sizeof(src).
-	 */
-	memcpy(&src, src_info->ai_addr, src_info->ai_addrlen);
-	srclen = src_info->ai_addrlen;
-	freeaddrinfo(src_info);
+	memset(&src, 0, sizeof(src));
+	src.sin6_len = sizeof(src);
+	src.sin6_family = AF_INET6;
+	inet6_addr_from_ip6addr(&src.sin6_addr,
+		netif_ip6_addr(source_if, source_index));
+	srclen = sizeof(src);
 	options |= F_SRCADDR;
 
 	ping_mutex_lock();
@@ -449,52 +465,28 @@ ping6_main(void *arg)
 	__func__, pr_addr((struct sockaddr *)&src, sizeof(src))));
 	ping_mutex_unlock();
 
-	/* getaddrinfo */
-	memset(&hints, 0, sizeof(struct addrinfo));
-	hints.ai_flags = AI_CANONNAME;
-	hints.ai_family = AF_INET6;
-	hints.ai_socktype = SOCK_RAW;
-	hints.ai_protocol = IPPROTO_ICMPV6;
-
-	ret_ga = getaddrinfo(target, NULL, &hints, &dst_info);
-	if (ret_ga) {
-		ping_mutex_lock();
-		LWIP_DEBUGF( PING6_DEBUG,( "[%s] Error invalid destination address\n", __func__));
-		ping_mutex_unlock();
-	}
-
-	if (dst_info->ai_canonname) {
-		ping_hostname = dst_info->ai_canonname;
-	} else {
-		ping_hostname = target;
-	}
+	memset(&dst, 0, sizeof(dst));
+	dst.sin6_len = sizeof(dst);
+	dst.sin6_family = AF_INET6;
+	inet6_addr_from_ip6addr(&dst.sin6_addr, ip_2_ip6(&ping_info->addr));
+	ping_hostname = target;
 
 	ping_mutex_lock();
 	LWIP_DEBUGF( PING6_DEBUG,("[%s] ping_hostname %s\n", __func__, ping_hostname));
 	ping_mutex_unlock();
 
-	if (!dst_info->ai_addr) {
-		ping_mutex_lock();
-		LWIP_DEBUGF( PING6_DEBUG,( "[%s] Error getaddrinfo failed\n", __func__));
-		ping_mutex_unlock();
-		return 1;
-	}
-	(void)memcpy(&dst, dst_info->ai_addr, dst_info->ai_addrlen);
 	ping_mutex_lock();
-	LWIP_DEBUGF( PING6_DEBUG,("[%s] dst_info->ai_addr ==> %s, dst_info->ai_addrlen = %d\n",\
-		__func__, pr_addr(dst_info->ai_addr, dst_info->ai_addrlen), dst_info->ai_addrlen));
+	LWIP_DEBUGF( PING6_DEBUG,("[%s] destination ==> %s\n", __func__,
+		pr_addr((struct sockaddr *)&dst, sizeof(dst))));
 	ping_mutex_unlock();
 
 	/* Create socket to be used for ping */
-	if ((s = socket(dst_info->ai_family, dst_info->ai_socktype, dst_info->ai_protocol)) < 0) {
+	if ((s = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6)) < 0) {
 		ping_mutex_lock();
 		LWIP_DEBUGF( PING6_DEBUG,("[%s] Error socket = %d\n", __func__, s));
 		ping_mutex_unlock();
-		freeaddrinfo(dst_info);
 		return 1;
 	}
-
-	freeaddrinfo(dst_info);
 
     /* bind the interface according to source address to be used. */
 	if (options & F_SRCADDR) {
@@ -505,31 +497,6 @@ ping6_main(void *arg)
 			lwip_close(s);
 			return 1;
 		}
-	}
-
-	/* set the gateway (next hop) if specified */
-	if (gateway) {
-		struct addrinfo ghints, *gres;
-		int error;
-
-		memset(&ghints, 0, sizeof(ghints));
-		ghints.ai_family = AF_INET6;
-		ghints.ai_socktype = SOCK_RAW;
-		ghints.ai_protocol = IPPROTO_ICMPV6;
-
-		error = getaddrinfo(gateway, NULL, &hints, &gres);
-		if (error) {
-			ping_mutex_lock();
-			LWIP_DEBUGF( PING6_DEBUG,("[%s] Error getaddrinfo for the gateway %s", __func__));
-			ping_mutex_unlock();
-		}
-
-		if (gres->ai_next) {
-			ping_mutex_lock();
-			LWIP_DEBUGF( PING6_DEBUG,("[%s] Info gateway resolves to multiple addresses", __func__));
-			ping_mutex_unlock();
-		}
-		freeaddrinfo(gres);
 	}
 
 	if ((options & F_NOUSERDATA) == 0) {
@@ -559,7 +526,7 @@ ping6_main(void *arg)
 	}
 
 	if (!(options & F_PINGFILLED)) {
-		for (i = ICMP6ECHOLEN; i < packlen; ++i)
+		for (i = ICMP6ECHOTMLEN; i < (u_int)datalen; ++i)
 			*datap++ = i;
 	}
 
@@ -567,8 +534,6 @@ ping6_main(void *arg)
 	memset(nonce, 0, sizeof(nonce));
 	for (i = 0; i < sizeof(nonce); i += sizeof(u_int32_t))
 		*((u_int32_t *)&nonce[i]) = random();
-
-	hold = 1;
 
 	/* Specify the outgoing interface and/or the source address */
 	if (hoplimit != -1)
@@ -581,23 +546,14 @@ ping6_main(void *arg)
 			LWIP_DEBUGF( PING6_DEBUG,("[%s] Error can't allocate enough memory", __func__));
 			ping_mutex_unlock();
 			mem_free(packet);
+			lwip_close(s);
+			return 1;
 		}
 		smsghdr.msg_control = (caddr_t)scmsg;
 		smsghdr.msg_controllen = ip6optlen;
-		scmsgp = (struct cmsghdr *)scmsg;
 	}
 
-	if ((dst.sin6_scope_id = if_nametoindex(ifname)) == 0) {
-		ping_mutex_lock();
-		LWIP_DEBUGF( PING6_DEBUG,( "[%s] Error %s: invalid interface name", __func__, ifname));
-		ping_mutex_unlock();
-		lwip_close(s);
-		if (packet)
-			mem_free(packet);
-		if (scmsg)
-			mem_free(scmsg);
-		return 1;
-	}
+	dst.sin6_scope_id = netif_get_index(source_if);
 
 	ping_mutex_lock();
 	LWIP_DEBUGF( PING6_DEBUG,("[%s] PING6(%lu=40+8+%lu bytes) ", __func__, (unsigned long)(40 + pingerlen()),
@@ -615,6 +571,11 @@ ping6_main(void *arg)
 			ping_mutex_lock();
 			LWIP_DEBUGF( PING6_DEBUG,("[%s] Error Timer start failed\n", __func__));
 			ping_mutex_unlock();
+			lwip_close(s);
+			mem_free(packet);
+			if (scmsg)
+				mem_free(scmsg);
+			return 1;
 		}
 		if (ntransmitted == 0) {
 			retransmit();
@@ -630,9 +591,11 @@ ping6_main(void *arg)
 
 	for (;;) {
 		struct msghdr m;
-		struct cmsghdr *cm;
 		u_char buf[1024];
-		struct iovec iov[2];
+		struct iovec iov[1];
+
+		if (ping_info->force_stop)
+			break;
 
 		if (timerAlarm) {
 			retransmit();
@@ -667,6 +630,8 @@ ping6_main(void *arg)
 			fail_count = 0;
 		}
 
+		memset(&m, 0, sizeof(m));
+		memset(&from, 0, sizeof(from));
 		m.msg_name = (caddr_t)&from;
 		m.msg_namelen = sizeof(from);
 		memset(&iov, 0, sizeof(iov));
@@ -674,7 +639,6 @@ ping6_main(void *arg)
 		iov[0].iov_len = packlen;
 		m.msg_iov = iov;
 		m.msg_iovlen = 1;
-		cm = (struct cmsghdr *)buf;
 		m.msg_control = (caddr_t)buf;
 		m.msg_controllen = sizeof(buf);
 
@@ -803,7 +767,7 @@ pinger(void)
 	nip = (struct icmp6_nodeinfo *)outpack;
 	memset(icp, 0, sizeof(*icp));
 	icp->chksum = 0;
-	seq = ntransmitted++;
+	seq = ntransmitted;
 	CLR(seq % mx_dup_ck);
 
 	icp->type = ICMP6_TYPE_EREQ;
@@ -849,8 +813,10 @@ pinger(void)
 		    ping_hostname, cc, i));
 			ping_mutex_unlock();
 		}
+		return -1;
 	}
 
+	ntransmitted++;
 	return(0);
 }
 
@@ -938,7 +904,6 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 {
 	struct ip6_hdr *ip6hdr;
 	struct icmp6_hdr *icp;
-	struct icmp6_nodeinfo *ni;
 	u_char *icmp_buf = buf + sizeof(struct ip6_hdr);
 	int i;
 	int hoplim;
@@ -951,9 +916,7 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 	double triptime = 0;
 	int dupflag;
 	size_t off;
-	int oldfqdn;
 	u_int16_t seq;
-	char dnsname[MAXDNAME + 1];
 
 	u32_t now = sys_now();
 	tv.tv_sec = now / configTICK_RATE_HZ;
@@ -970,13 +933,16 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 	}
 	from = (struct sockaddr *)mhdr->msg_name;
 	fromlen = mhdr->msg_namelen;
-	if (cc < (int)sizeof(struct icmp6_hdr)) {
+	if (cc < (int)(sizeof(struct ip6_hdr) + sizeof(struct icmp6_hdr))) {
 		ping_mutex_lock();
 		LWIP_DEBUGF( PING6_DEBUG, ("[%s] Error packet too short (%d bytes) from %s\n",\
 		 __func__, cc, pr_addr(from, fromlen)));
 		ping_mutex_unlock();
 		return;
 	}
+	if (memcmp(&((struct sockaddr_in6 *)from)->sin6_addr,
+			&dst.sin6_addr, sizeof(dst.sin6_addr)) != 0)
+		return;
 
 	ip6hdr = (struct ip6_hdr *) buf;
 
@@ -988,7 +954,6 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 	}
 
 	icp = (struct icmp6_hdr *) icmp_buf;
-	ni = (struct icmp6_nodeinfo *) icmp_buf;
 	off = 0;
 
 	hoplim = ip6hdr->_hoplim;
@@ -1033,7 +998,7 @@ pr_pack(u_char *buf, int cc, struct msghdr *mhdr)
 			    pr_addr(from, fromlen), seq));
 			LWIP_PLATFORM_DIAG(  (" hlim=%d", hoplim));
 
-			if ((options & F_VERBOSE) != 0) {
+			if ((options & F_VERBOSE) != 0 && pktinfo != NULL) {
 				struct sockaddr_in6 dstsa;
 
 				memset(&dstsa, 0, sizeof(dstsa));

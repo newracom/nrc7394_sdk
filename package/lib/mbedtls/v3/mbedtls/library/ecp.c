@@ -30,6 +30,9 @@
  */
 
 #include "common.h"
+#if defined(NRC7394)
+#include "bignum_mont_nrc.h"
+#endif
 
 /**
  * \brief Function level alternative implementation.
@@ -68,6 +71,7 @@
 #include "mbedtls/error.h"
 
 #include "bn_mul.h"
+#include "bignum_internal.h"
 #include "ecp_invasive.h"
 
 #include <string.h>
@@ -1052,7 +1056,15 @@ cleanup:
         INC_MUL_COUNT                                                   \
     } while (0)
 
+#if defined(NRC7394) && defined(INCLUDE_STANDALONE) && \
+    defined(INCLUDE_RUNRAM) && defined(INCLUDE_HW_SECURITY_ACC_BN_MUL_MOD)
+/* Keep the frequently used field-multiply dispatch beside its RAM bignum
+ * backend, avoiding repeated XIP fetches during SAE and TLS operations. */
+__attribute__((section(".run_ram.ecp_mul_mod"), noinline))
+static int mbedtls_mpi_mul_mod(const mbedtls_ecp_group *grp,
+#else
 static inline int mbedtls_mpi_mul_mod(const mbedtls_ecp_group *grp,
+#endif
                                       mbedtls_mpi *X,
                                       const mbedtls_mpi *A,
                                       const mbedtls_mpi *B)
@@ -1181,8 +1193,19 @@ cleanup:
 #define MPI_ECP_MUL_INT(X, A, c)                                              \
     MBEDTLS_MPI_CHK(mbedtls_mpi_mul_int_mod(grp, X, A, c))
 
+#if defined(INCLUDE_HW_SECURITY_ACC_BN) && defined(INCLUDE_HW_SECURITY_ACC_BN_MUL_MOD)
+/* P is prime: Fermat inversion on the HW multiplier, else the upstream path. */
 #define MPI_ECP_INV(dst, src)                                                 \
-    MBEDTLS_MPI_CHK(mbedtls_mpi_inv_mod((dst), (src), &grp->P))
+    do {                                                                      \
+        if (mbedtls_mpi_inv_mod_prime_hw((dst), (src), &grp->P) != 0) {       \
+            MBEDTLS_MPI_CHK(mbedtls_mpi_gcd_modinv_odd(NULL, (dst), (src),    \
+                                                       &grp->P));             \
+        }                                                                     \
+    } while (0)
+#else
+#define MPI_ECP_INV(dst, src)                                                 \
+    MBEDTLS_MPI_CHK(mbedtls_mpi_gcd_modinv_odd(NULL, (dst), (src), &grp->P))
+#endif
 
 #define MPI_ECP_MOV(X, A)                                                     \
     MBEDTLS_MPI_CHK(mbedtls_mpi_copy(X, A))
@@ -2210,21 +2233,6 @@ static int ecp_mul_comb_after_precomp(const mbedtls_ecp_group *grp,
 final_norm:
     MBEDTLS_ECP_BUDGET(MBEDTLS_ECP_OPS_INV);
 #endif
-    /*
-     * Knowledge of the jacobian coordinates may leak the last few bits of the
-     * scalar [1], and since our MPI implementation isn't constant-flow,
-     * inversion (used for coordinate normalization) may leak the full value
-     * of its input via side-channels [2].
-     *
-     * [1] https://eprint.iacr.org/2003/191
-     * [2] https://eprint.iacr.org/2020/055
-     *
-     * Avoid the leak by randomizing coordinates before we normalize them.
-     */
-    if (f_rng != 0) {
-        MBEDTLS_MPI_CHK(ecp_randomize_jac(grp, RR, f_rng, p_rng));
-    }
-
     MBEDTLS_MPI_CHK(ecp_normalize_jac(grp, RR));
 
 #if defined(MBEDTLS_ECP_RESTARTABLE)
@@ -2295,6 +2303,103 @@ static unsigned char ecp_pick_window_size(const mbedtls_ecp_group *grp,
  *
  * See comments on ecp_comb_recode_core() regarding the computation strategy.
  */
+#if defined(INCLUDE_ECP_FAST) && defined(NRC_BIGNUM_MONT_HW_ENABLED)
+/* The cache is shared by all tasks: only the HW BN lock serializes it. */
+#define ECP_COMB_CACHE
+#endif
+
+#if defined(ECP_COMB_CACHE)
+#include "mbedtls/constant_time.h"
+#define ECP_COMB_CACHE_N 3
+/* Comb tables of recent non-G points (SAE PT, PWE), replaced LRU. */
+static struct ecp_comb_cache {
+    mbedtls_ecp_group_id id;
+    mbedtls_ecp_point P;
+    mbedtls_ecp_point *T;
+    unsigned char T_size;
+    uint32_t used;
+} ecp_comb_cache[ECP_COMB_CACHE_N];
+static uint32_t ecp_comb_clock;
+
+static int ecp_comb_cache_match(const struct ecp_comb_cache *c,
+                                const mbedtls_ecp_point *P)
+{
+    return c->T != NULL && c->P.X.n == P->X.n && c->P.Y.n == P->Y.n &&
+           mbedtls_ct_memcmp(c->P.X.p, P->X.p, P->X.n * sizeof(mbedtls_mpi_uint)) == 0 &&
+           mbedtls_ct_memcmp(c->P.Y.p, P->Y.p, P->Y.n * sizeof(mbedtls_mpi_uint)) == 0;
+}
+
+static void ecp_comb_cache_free(struct ecp_comb_cache *c)
+{
+    unsigned char i;
+
+    for (i = 0; c->T != NULL && i < c->T_size; i++) {
+        mbedtls_ecp_point_free(&c->T[i]);
+    }
+    mbedtls_free(c->T);
+    mbedtls_ecp_point_free(&c->P);
+    c->T = NULL;
+}
+
+static mbedtls_ecp_point *ecp_comb_cache_get(const mbedtls_ecp_group *grp,
+                                             const mbedtls_ecp_point *P,
+                                             unsigned char T_size)
+{
+    int i;
+
+    for (i = 0; i < ECP_COMB_CACHE_N; i++) {
+        struct ecp_comb_cache *c = &ecp_comb_cache[i];
+        if (c->id == grp->id && c->T_size == T_size && ecp_comb_cache_match(c, P)) {
+            c->used = ++ecp_comb_clock;
+            return c->T;
+        }
+    }
+    return NULL;
+}
+
+/* Takes ownership of T on success. */
+static int ecp_comb_cache_put(const mbedtls_ecp_group *grp, const mbedtls_ecp_point *P,
+                              mbedtls_ecp_point *T, unsigned char T_size)
+{
+    struct ecp_comb_cache *c = &ecp_comb_cache[0];
+    int i;
+
+    for (i = 1; i < ECP_COMB_CACHE_N; i++) {
+        if (ecp_comb_cache[i].used < c->used) {
+            c = &ecp_comb_cache[i];
+        }
+    }
+    ecp_comb_cache_free(c);
+    mbedtls_ecp_point_init(&c->P);
+    if (mbedtls_ecp_copy(&c->P, P) != 0) {
+        mbedtls_ecp_point_free(&c->P);
+        return -1;
+    }
+    c->id = grp->id;
+    c->T = T;
+    c->T_size = T_size;
+    c->used = ++ecp_comb_clock;
+    return 0;
+}
+
+void mbedtls_ecp_comb_cache_drop(const mbedtls_ecp_point *P)
+{
+    int i;
+    NRC_BN_SESSION_GUARD();
+
+    for (i = 0; i < ECP_COMB_CACHE_N; i++) {
+        if (ecp_comb_cache_match(&ecp_comb_cache[i], P)) {
+            ecp_comb_cache_free(&ecp_comb_cache[i]);
+        }
+    }
+}
+#elif defined(INCLUDE_ECP_FAST)
+void mbedtls_ecp_comb_cache_drop(const mbedtls_ecp_point *P)
+{
+    (void) P;
+}
+#endif /* ECP_COMB_CACHE */
+
 static int ecp_mul_comb(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
                         const mbedtls_mpi *m, const mbedtls_ecp_point *P,
                         int (*f_rng)(void *, unsigned char *, size_t),
@@ -2306,6 +2411,11 @@ static int ecp_mul_comb(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
     size_t d;
     unsigned char T_size = 0, T_ok = 0;
     mbedtls_ecp_point *T = NULL;
+#if defined(ECP_COMB_CACHE)
+    int T_cached = 0;
+    /* Serializes the comb cache as well as the BN engine. */
+    NRC_BN_SESSION_GUARD();
+#endif
 
     ECP_RS_ENTER(rsm);
 
@@ -2328,6 +2438,13 @@ static int ecp_mul_comb(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
         T = grp->T;
         T_ok = 1;
     } else
+#if defined(ECP_COMB_CACHE)
+    if (!p_eq_g && rs_ctx == NULL &&
+        (T = ecp_comb_cache_get(grp, P, T_size)) != NULL) {
+        T_ok = 1;
+        T_cached = 1;
+    } else
+#endif
 #if defined(MBEDTLS_ECP_RESTARTABLE)
     /* Pre-computed table: do we have one in progress? complete? */
     if (rs_ctx != NULL && rs_ctx->rsm != NULL && rs_ctx->rsm->T != NULL) {
@@ -2365,6 +2482,11 @@ static int ecp_mul_comb(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
             grp->T = T;
             grp->T_size = T_size;
         }
+#if defined(ECP_COMB_CACHE)
+        else if (rs_ctx == NULL && ecp_comb_cache_put(grp, P, T, T_size) == 0) {
+            T_cached = 1;
+        }
+#endif
     }
 
     /* Actual comb multiplication using precomputed points */
@@ -2378,6 +2500,11 @@ cleanup:
     if (T == grp->T) {
         T = NULL;
     }
+#if defined(ECP_COMB_CACHE)
+    if (T_cached) {
+        T = NULL;
+    }
+#endif
 
     /* does T belong to the restart context? */
 #if defined(MBEDTLS_ECP_RESTARTABLE)
@@ -2444,6 +2571,10 @@ int mbedtls_internal_ecp_double_jac(const mbedtls_ecp_group *grp,
                                     mbedtls_ecp_point *R, const mbedtls_ecp_point *P,
                                     mbedtls_mpi tmp[4])
 {
+#if defined(NRC_BIGNUM_MONT_HW_ENABLED)
+    /* Keep the prepared BN modulus/result owned across async calls. */
+    NRC_BN_SESSION_GUARD();
+#endif
     int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
     int A_3 = mbedtls_ecp_group_a_is_minus_3(grp);
     int A_0 = (!A_3 && MPI_ECP_CMP_INT(&grp->A, 0) == 0);
@@ -2524,6 +2655,10 @@ int mbedtls_internal_ecp_add_mixed(const mbedtls_ecp_group *grp,
                                    mbedtls_ecp_point *R, const mbedtls_ecp_point *P,
                                    const mbedtls_ecp_point *Q, mbedtls_mpi tmp[4])
 {
+#if defined(NRC_BIGNUM_MONT_HW_ENABLED)
+    /* Keep the prepared BN modulus/result owned across async calls. */
+    NRC_BN_SESSION_GUARD();
+#endif
     int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
 
     /* NOTE: Aliasing between input and output is allowed, so one has to make
@@ -2792,18 +2927,6 @@ static int ecp_mul_mxz(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
         MPI_ECP_COND_SWAP(&R->Z, &RP.Z, b);
     }
 
-    /*
-     * Knowledge of the projective coordinates may leak the last few bits of the
-     * scalar [1], and since our MPI implementation isn't constant-flow,
-     * inversion (used for coordinate normalization) may leak the full value
-     * of its input via side-channels [2].
-     *
-     * [1] https://eprint.iacr.org/2003/191
-     * [2] https://eprint.iacr.org/2020/055
-     *
-     * Avoid the leak by randomizing coordinates before we normalize them.
-     */
-    MBEDTLS_MPI_CHK(ecp_randomize_mxz(grp, R, f_rng, p_rng));
     MBEDTLS_MPI_CHK(ecp_normalize_mxz(grp, R));
 
 cleanup:
@@ -2911,6 +3034,10 @@ int mbedtls_ecp_mul(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
                     const mbedtls_mpi *m, const mbedtls_ecp_point *P,
                     int (*f_rng)(void *, unsigned char *, size_t), void *p_rng)
 {
+#if defined(INCLUDE_ECP_FAST)
+    /* Hold the BN lock for the whole scalar multiply, not per field op. */
+    NRC_BN_SESSION_GUARD();
+#endif
     return mbedtls_ecp_mul_restartable(grp, R, m, P, f_rng, p_rng, NULL);
 }
 #endif /* MBEDTLS_ECP_C */
@@ -3103,6 +3230,9 @@ int mbedtls_ecp_muladd(mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
                        const mbedtls_mpi *m, const mbedtls_ecp_point *P,
                        const mbedtls_mpi *n, const mbedtls_ecp_point *Q)
 {
+#if defined(INCLUDE_ECP_FAST)
+    NRC_BN_SESSION_GUARD();
+#endif
     return mbedtls_ecp_muladd_restartable(grp, R, m, P, n, Q, NULL);
 }
 #endif /* MBEDTLS_ECP_SHORT_WEIERSTRASS_ENABLED */
@@ -3254,7 +3384,7 @@ int mbedtls_ecp_check_privkey(const mbedtls_ecp_group *grp,
         /* see RFC 7748 sec. 5 para. 5 */
         if (mbedtls_mpi_get_bit(d, 0) != 0 ||
             mbedtls_mpi_get_bit(d, 1) != 0 ||
-            mbedtls_mpi_bitlen(d) - 1 != grp->nbits) {  /* mbedtls_mpi_bitlen is one-based! */
+            mbedtls_mpi_bitlen(d) != grp->nbits + 1) {  /* mbedtls_mpi_bitlen is one-based! */
             return MBEDTLS_ERR_ECP_INVALID_KEY;
         }
 

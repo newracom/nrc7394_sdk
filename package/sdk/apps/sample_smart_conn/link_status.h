@@ -29,5 +29,10 @@ typedef struct {
 void	link_status_init(void);
 bool	link_status_get(link_status_t *out);
 nrc_err_t start_link_status_update(void);
+#if defined(INCLUDE_WSIO)
+/* the STA vif to report (relay 1, leaf 0), at the role's start; then
+ * start_link_status_update() starts it (the main's earlier call does not) */
+void	link_status_set_vif(int sta_vif);
+#endif
 
 #endif /* __LINK_STATUS_H__ */

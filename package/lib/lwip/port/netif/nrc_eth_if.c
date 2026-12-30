@@ -11,8 +11,12 @@
 #include "nat/nat.h"
 #include "lwip/tcpip.h"
 #if LWIP_BRIDGE
+#include "driver_nrc.h"
 #include "netif/bridgeif.h"
 #endif /* LWIP_BRIDGE */
+#if LWIP_IPV6
+#include "lwip/ethip6.h"
+#endif /* LWIP_IPV6 */
 #include "nrc_lwip.h"
 
 #ifdef ETH_DRIVER_ENC28J60
@@ -42,6 +46,17 @@ struct eth_addr peer_mac;
 static esp_eth_mac_t *nrc_eth_mac;
 static nrc_eth_mode_t eth_mode = NRC_ETH_MODE_AP;
 static nrc_network_mode_t network_mode = NRC_NETWORK_MODE_BRIDGE;
+
+/* The bridge's address table: the stations and wired hosts it learns
+ * (dynamic) and the entries added by hand (static). An app may size it for
+ * its network (-DNRC_ETH_BRIDGE_FDB_DYNAMIC=n); an address that finds no room
+ * is not learned and frames to it go to every port. */
+#ifndef NRC_ETH_BRIDGE_FDB_DYNAMIC
+#define NRC_ETH_BRIDGE_FDB_DYNAMIC 128
+#endif
+#ifndef NRC_ETH_BRIDGE_FDB_STATIC
+#define NRC_ETH_BRIDGE_FDB_STATIC 16
+#endif
 static nrc_eth_ip_mode_t ip_mode = NRC_ETH_IP_MODE_DHCP;
 static uint32_t eth_linkup_count = 0;
 
@@ -65,15 +80,23 @@ static void print_buffer(uint8_t *buffer, uint32_t size)
 
 ATTR_NC __attribute__((optimize("O3"))) static err_t nrc_eth_output( struct netif *net_if, struct pbuf *p )
 {
-	struct pbuf *q;
-	err_t xReturn = ERR_OK;
 	uint8_t buffer[ETH_MAX_PACKET_SIZE];
 	uint32_t length = 0;
 
 	if (netif_is_link_up(net_if)) {
-		for( q = p; q != NULL; q = q->next ) {
-			memcpy(buffer + length, q->payload, q->len);
-			length += q->len;
+		/* a frame longer than the buffer is dropped, not copied past its end */
+		if (p->tot_len > sizeof(buffer)) {
+			LINK_STATS_INC(link.lenerr);
+			LINK_STATS_INC(link.drop);
+			return ERR_BUF;
+		}
+		/* Copy one packet, including split pbufs, without crossing a queued
+		 * packet boundary or trusting inconsistent fragment lengths. */
+		length = pbuf_copy_partial(p, buffer, p->tot_len, 0);
+		if (length != p->tot_len) {
+			LINK_STATS_INC(link.lenerr);
+			LINK_STATS_INC(link.drop);
+			return ERR_BUF;
 		}
 
 		V(TT_NET, "[%s] transmitting length = %d...\n", __func__, length);
@@ -87,9 +110,11 @@ ATTR_NC __attribute__((optimize("O3"))) static err_t nrc_eth_output( struct neti
 		LINK_STATS_INC(link.xmit);
 	} else {
 		V(TT_NET, "[%s] not transmitting, ethernet link down...\n", __func__);
+		return ERR_IF;
 	}
 	return ERR_OK;
 }
+
 
 static err_t eth_init( struct netif *netif )
 {
@@ -226,8 +251,8 @@ static void nrc_bind_eth_if(esp_eth_mac_t *mac)
 		memcpy(bridge_data.ethaddr.addr, nrc_netif[0]->hwaddr, 6);
 #endif
 		bridge_data.max_ports = 2;
-		bridge_data.max_fdb_dynamic_entries = 128;
-		bridge_data.max_fdb_static_entries = 16;
+		bridge_data.max_fdb_dynamic_entries = NRC_ETH_BRIDGE_FDB_DYNAMIC;
+		bridge_data.max_fdb_static_entries = NRC_ETH_BRIDGE_FDB_STATIC;
 
 		netif_add(&br_netif, &ipaddr, &netmask, &gw, &bridge_data, bridgeif_init, tcpip_input);
 		bridgeif_add_port(&br_netif, &eth_netif);
@@ -253,15 +278,18 @@ ATTR_NC __attribute__((optimize("O3"))) static struct pbuf* eth_copy_buffer_to_p
         return NULL;
     }
     uint32_t remain = length;
-    uint8_t *payload_ptr = p->payload;
     struct pbuf *q = p;
     while (q && remain > 0) {
         uint32_t copy_len = q->len < remain ? q->len : remain;
-        memcpy(payload_ptr, buffer, copy_len);
+        /* Pool fragments need not be adjacent in memory. */
+        memcpy(q->payload, buffer, copy_len);
         buffer += copy_len;
-        payload_ptr += copy_len;
         remain -= copy_len;
         q = q->next;
+    }
+    if (remain) {
+        pbuf_free(p);
+        return NULL;
     }
     return p;
 }
@@ -274,7 +302,8 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t eth_stack_input_handler
 	V(TT_NET, "[%s] buffer of size %d received...\n", __func__, length);
 //	print_buffer(buffer, length);
 
-	if ((buffer == NULL) || !netif_is_up(&eth_netif)) {
+	if ((buffer == NULL) || length < sizeof(struct eth_hdr) ||
+		length > ETH_MAX_PACKET_SIZE || !netif_is_up(&eth_netif)) {
 		if (buffer) {
 			vPortFree(buffer);
 		}
@@ -290,6 +319,9 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t eth_stack_input_handler
 		case ETHTYPE_PPPOE:
 #endif /* PPPOE_SUPPORT */
 		case ETHTYPE_IP:
+#if LWIP_IPV6
+		case ETHTYPE_IPV6:
+#endif /* LWIP_IPV6 */
 			V(TT_NET, "[%s] eth_copy_buffer_to_pbuf...\n", __func__);
 			if ((p = eth_copy_buffer_to_pbuf(buffer, length)) == NULL) {
 				vPortFree(buffer);
@@ -300,7 +332,12 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t eth_stack_input_handler
 				V(TT_NET, "[%s] setting peer mac...\n", __func__);
 				set_peer_mac(ethhdr->src.addr);
 				V(TT_NET, "[%s] send packet to eth_netif.input...\n", __func__);
-				eth_netif.input(p, &eth_netif);
+				if (eth_netif.input(p, &eth_netif) != ERR_OK) {
+					/* On rejection ownership stays with the port. */
+					pbuf_free(p);
+					vPortFree(buffer);
+					return NRC_FAIL;
+				}
 			}
 			break;
 
@@ -313,36 +350,40 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t eth_stack_input_handler
 	return NRC_SUCCESS;
 }
 
+/* Link checks run outside the TCP/IP task. Queue state changes so FDB,
+ * routes and DHCP callbacks run under lwIP's normal core serialization. */
+static void eth_apply_link(void *up)
+{
+	if (up) {
+		netif_set_link_up(&eth_netif);
+		return;
+	}
+#if LWIP_BRIDGE
+	if (network_mode == NRC_NETWORK_MODE_BRIDGE) {
+		bridgeif_flush_port(&br_netif, &eth_netif);
+		nrc_route_flush_all();
+		if (eth_mode == NRC_ETH_MODE_STA)
+			memset(peer_mac.addr, 0, ETH_HWADDR_LEN);
+	}
+#endif
+	netif_set_link_down(&eth_netif);
+}
+
 static nrc_err_t eth_linkup_handler(esp_eth_handle_t eth_handle)
 {
-	I(TT_NET, "[%s] ethernet link detected...\n", __func__);
-	netif_set_link_up(&eth_netif);
-
-	return NRC_SUCCESS;
+	return tcpip_callback(eth_apply_link, (void *)1) == ERR_OK ? NRC_SUCCESS : NRC_FAIL;
 }
 
 static nrc_err_t eth_linkdown_handler(esp_eth_handle_t eth_handle)
 {
-	I(TT_NET, "[%s] ethernet disconnected...\n", __func__);
-
-#if LWIP_BRIDGE
-	if (network_mode == NRC_NETWORK_MODE_BRIDGE) {
-		/* if ethernet link goes down, flush the FDB. */
-		bridgeif_flush_port(&br_netif, &eth_netif);
-
-		if (eth_mode == NRC_ETH_MODE_STA) {
-			memset(peer_mac.addr, 0, ETH_HWADDR_LEN);
-		}
-	}
-#endif /* LWIP_BRIDGE */
-	netif_set_link_down(&eth_netif);
-	return NRC_SUCCESS;
+	return tcpip_callback(eth_apply_link, NULL) == ERR_OK ? NRC_SUCCESS : NRC_FAIL;
 }
 
 void nrc_eth_raw_transmit(uint8_t *buffer, uint32_t length)
 {
 	V(TT_NET, "[%s] transmitting length [%d]...\n", __func__, length);
-	nrc_eth_mac->transmit(nrc_eth_mac, buffer, length);
+	if (nrc_eth_mac && netif_is_link_up(&eth_netif))
+		nrc_eth_mac->transmit(nrc_eth_mac, buffer, length);
 }
 
 void nrc_eth_set_ethernet_mode(nrc_eth_mode_t mode)
@@ -382,6 +423,8 @@ int nat_add(struct netif *out_if, struct netif *in_if)
 
 	nrc_usr_print("[%s] allocating rule...\n", __func__);
 	rule = pvPortCalloc(1, sizeof(struct nat_rule));
+	if (!rule)
+		return NRC_FAIL;
 	rule->inp = in_if;
 	rule->outp = out_if;
 	ret = nat_rule_add(rule);
@@ -406,6 +449,8 @@ nrc_err_t ethernet_init(spi_device_t *eth_spi, uint8_t *mac_addr, int gpio_int_p
 #ifdef ETH_DRIVER_W5500
 	esp_eth_mac_t *mac = esp_eth_mac_new_w5500(eth_spi, &mac_config, gpio_int_pin);
 #endif
+    if (!mac)
+        return NRC_FAIL;
     eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
     phy_config.autonego_timeout_ms = 0; // ENC28J60 doesn't support auto-negotiation
     phy_config.reset_gpio_num = -1; // ENC28J60 doesn't have a pin to reset internal PHY
@@ -415,6 +460,10 @@ nrc_err_t ethernet_init(spi_device_t *eth_spi, uint8_t *mac_addr, int gpio_int_p
 #ifdef ETH_DRIVER_W5500
     esp_eth_phy_t *phy = esp_eth_phy_new_w5500(&phy_config);
 #endif
+    if (!phy) {
+        mac->del(mac);
+        return NRC_FAIL;
+    }
     esp_eth_config_t eth_config = ETH_DEFAULT_CONFIG(mac, phy);
     eth_config.stack_input = eth_stack_input_handler;
     eth_config.on_linkup = eth_linkup_handler;
@@ -423,6 +472,8 @@ nrc_err_t ethernet_init(spi_device_t *eth_spi, uint8_t *mac_addr, int gpio_int_p
 
     if (esp_eth_driver_install(&eth_config, &eth_handle) != NRC_SUCCESS) {
 		nrc_usr_print("[%s] Error installing ethernet driver...\n", __func__);
+		mac->del(mac);
+		phy->del(phy);
 		return NRC_FAIL;
 	}
 
@@ -441,20 +492,28 @@ nrc_err_t ethernet_init(spi_device_t *eth_spi, uint8_t *mac_addr, int gpio_int_p
     /* set ethernet interface in promiscuous mode to act as bridge */
 	mac->set_promiscuous(mac, true);
 
-    /* attach Ethernet driver to TCP/IP stack */
-    nrc_bind_eth_if(mac);
-
-    /* start Ethernet driver state machine */
+    /* Bind only after start succeeds. Hold the core lock until binding is
+     * complete so queued link callbacks cannot touch an unregistered netif. */
+	LOCK_TCPIP_CORE();
 	if (esp_eth_start(eth_handle) != NRC_SUCCESS) {
+		UNLOCK_TCPIP_CORE();
 		nrc_usr_print("[%s] Error starting ethernet...\n", __func__);
+		if (esp_eth_driver_uninstall(eth_handle) == NRC_SUCCESS) {
+			mac->del(mac);
+			phy->del(phy);
+		}
 		return NRC_FAIL;
 	}
+
+	nrc_bind_eth_if(mac);
+	UNLOCK_TCPIP_CORE();
 
 	if (network_mode == NRC_NETWORK_MODE_NAT) {
 		nrc_usr_print("[%s] nat_init...\n", __func__);
 		nat_init();
 		nrc_usr_print("[%s] adding nat rule from ethernet to wifi...\n", __func__);
-		nat_add(nrc_netif[0], &eth_netif);
+		if (nat_add(nrc_netif[0], &eth_netif) < 0)
+			return NRC_FAIL;
 		nrc_usr_print("[%s] nat rule addition done...\n", __func__);
 	}
 

@@ -108,6 +108,10 @@ void 		hal_sf_erase_entire(void);
 void 		hal_sf_read(uint32_t address, uint8_t *buffer, size_t size);
 void		hal_sf_erase_and_write(uint32_t address, uint8_t *buffer, size_t size);
 void 		hal_sf_write(uint32_t address, uint8_t *buffer, size_t size);
+void 		hal_sf_erase_raw(uint32_t address, size_t size);
+void 		hal_sf_read_raw(uint32_t address, uint8_t *buffer, size_t size);
+bool 		storage_port_read_direct(uint32_t address, size_t size);
+void 		hal_sf_write_raw(uint32_t address, uint8_t *buffer, size_t size);
 void 		hal_sf_set_slot_sig(uint32_t* signature);
 bool 		hal_sf_check_slot_sig(uint32_t* signature);
 bool 		hal_sf_update_slot(uint32_t address, uint8_t *data, size_t size);
@@ -127,6 +131,7 @@ int			hal_sf_raw_xfer(const uint8_t *tx, uint32_t txLen,
                               uint8_t *rx, uint32_t rxLen);
 bool		nrc_sf_fota_support(void);
 uint32_t	nrc_sf_fota_max_fw_size(void);
+uint32_t	nrc_sf_ext_fw_area(bool fota, uint32_t *size);
 uint32_t	nrc_sf_fota_addr(void);
 uint32_t	nrc_sf_fota_info_addr(void);
 bool 		system_sflash_update_slot(uint32_t address, uint8_t *data, size_t size);

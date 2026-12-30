@@ -23,6 +23,12 @@ extern "C" {
 #define PING_DATA_SIZE     32
 #endif
 
+/* IPv4 total length minus the minimum IP and ICMP Echo headers. */
+#define PING_MAX_DATA_SIZE     65507U
+
+/* Keep the existing IPv6 limit and its static transmit buffer size. */
+#define PING6_MAX_DATA_SIZE    1472U
+
 #define PING_COUNT_DEFAULT     5
 
 typedef struct _ping_parm ping_parm_t;
@@ -38,15 +44,19 @@ struct _ping_parm
 	u32_t time_delay;
 	u16_t seq_num;
 	u16_t id;
-	u8_t force_stop;
+	volatile u8_t force_stop;
 	u8_t stop_on_success;
 	sys_thread_t ping_thread;
 	ip_addr_t addr;
 	ping_parm_t* next;
+	/* The target as typed when it is a hostname, else empty. addr stays
+	 * "any" until ping_host_thread() has resolved it. */
+	char hostname[DNS_MAX_NAME_LENGTH];
 };
 
 void ping_thread(void *arg);
 void ping6_thread(void *arg);
+void ping_host_thread(void *arg);
 
 #ifdef __cplusplus
 }

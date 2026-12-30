@@ -222,6 +222,7 @@ int iperf3_client_end(struct iperf3_test *);
 
 /* Server routines. */
 int iperf3_run_server(struct iperf3_test *);
+int iperf3_rcv_timeout(struct iperf3_test *test, struct timeval **timeout, struct timeval *cap);
 int iperf3_server_listen(struct iperf3_test *);
 int iperf3_accept(struct iperf3_test *);
 int iperf3_handle_message_server(struct iperf3_test *);

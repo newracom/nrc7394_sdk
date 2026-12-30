@@ -42,6 +42,7 @@
 
 #if defined(CONFIG_ECC)
 #include "random.h"
+#include "utils/eloop.h"
 
 #include "mbedtls/ecp.h"
 
@@ -78,6 +79,60 @@ static void _wpa_msg_crypto(void *ctx, int level, const char *fmt, ...)
 	}
 }
 #endif //DEBUG_ECC_PROCESS_TIME
+
+/*
+ * Shared entropy/CTR_DRBG context.
+ *
+ * Each ECC entry point used to build and seed a CTR_DRBG of its own, so a
+ * single OWE association paid for two mbedtls_ctr_drbg_seed() calls, each
+ * draining the hardware entropy source. Seed once and share. Everything here
+ * runs on the wpa_supplicant task, so no locking is needed.
+ */
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+#include "nrc_drbg.h"
+/* Seed from the platform DRBG: after a deep-sleep wake it is seeded from the
+ * retention, not from a fresh ~0.5 s ADC collection. */
+static int nrc_crypto_entropy(void *ctx, unsigned char *out, size_t len)
+{
+	(void)ctx;
+	while (len > 0) {
+		size_t n = len > NRC_DRBG_MAX_REQUEST ? NRC_DRBG_MAX_REQUEST : len;
+
+		if (nrc_drbg_get(out, n) != NRC_DRBG_SUCCESS)
+			return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+		out += n;
+		len -= n;
+	}
+	return 0;
+}
+#define NRC_CRYPTO_ENTROPY	nrc_crypto_entropy
+#else
+#define NRC_CRYPTO_ENTROPY	mbedtls_entropy_func
+#endif
+
+static mbedtls_entropy_context nrc_entropy;
+static mbedtls_ctr_drbg_context nrc_ctr_drbg;
+static int nrc_drbg_seeded;
+
+static mbedtls_ctr_drbg_context * nrc_crypto_drbg(void)
+{
+	if (nrc_drbg_seeded)
+		return &nrc_ctr_drbg;
+
+	mbedtls_entropy_init(&nrc_entropy);
+	mbedtls_ctr_drbg_init(&nrc_ctr_drbg);
+
+	if (mbedtls_ctr_drbg_seed(&nrc_ctr_drbg, NRC_CRYPTO_ENTROPY,
+				  &nrc_entropy, NULL, 0) != 0) {
+		wpa_printf(MSG_ERROR, "crypto: Failed to seed CTR_DRBG");
+		mbedtls_ctr_drbg_free(&nrc_ctr_drbg);
+		mbedtls_entropy_free(&nrc_entropy);
+		return NULL;
+	}
+
+	nrc_drbg_seeded = 1;
+	return &nrc_ctr_drbg;
+}
 
 #endif //#if defined(CONFIG_ECC)
 
@@ -953,6 +1008,7 @@ int rc4_skip(const u8 *key, size_t keylen, size_t skip,
 #if defined(CONFIG_ECC)
 struct crypto_ec {
 	mbedtls_ecp_group group;
+	mbedtls_mpi a;	/* P - 3, for a curve mbedtls keeps as A = -3 */
 };
 
 struct crypto_ecdh {
@@ -1049,6 +1105,7 @@ struct crypto_ec *crypto_ec_init(int group)
 	}
 
 	mbedtls_ecp_group_init(&e->group);
+	mbedtls_mpi_init(&e->a);
 
 	if (mbedtls_ecp_group_load(&e->group, grp_id)) {
 		crypto_ec_deinit(e);
@@ -1064,6 +1121,7 @@ void crypto_ec_deinit(struct crypto_ec *e)
 		return;
 	}
 
+	mbedtls_mpi_free(&e->a);
 	mbedtls_ecp_group_free(&e->group);
 	os_free(e);
 }
@@ -1118,6 +1176,10 @@ const struct crypto_ec_point *crypto_ec_get_generator(struct crypto_ec *e)
 
 void crypto_ec_point_deinit(struct crypto_ec_point *p, int clear)
 {
+#if defined(INCLUDE_ECP_FAST)
+	if (p && clear)
+		mbedtls_ecp_comb_cache_drop((mbedtls_ecp_point *) p);
+#endif
 	mbedtls_ecp_point_free((mbedtls_ecp_point *) p);
 	os_free(p);
 }
@@ -1200,8 +1262,7 @@ int crypto_ec_point_mul(struct crypto_ec *e, const struct crypto_ec_point *p,
 		struct crypto_ec_point *res)
 {
 	int ret;
-	mbedtls_entropy_context entropy;
-	mbedtls_ctr_drbg_context ctr_drbg;
+	mbedtls_ctr_drbg_context *drbg;
 
 #if DEBUG_ECC_PROCESS_TIME //For Debug
 	unsigned int ptime, ctime;
@@ -1209,23 +1270,20 @@ int crypto_ec_point_mul(struct crypto_ec *e, const struct crypto_ec_point *p,
 	_wpa_msg_crypto(NULL, MSG_DEBUG, TAG "[Enter] crypto_ec_point_mul");
 #endif
 
-	mbedtls_entropy_init(&entropy);
-	mbedtls_ctr_drbg_init(&ctr_drbg);
-
-	MBEDTLS_MPI_CHK(mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
-				NULL, 0));
+	drbg = nrc_crypto_drbg();
+	if (!drbg) {
+		ret = -1;
+		goto cleanup;
+	}
 
 	MBEDTLS_MPI_CHK(mbedtls_ecp_mul(&e->group,
 				(mbedtls_ecp_point *) res,
 				(const mbedtls_mpi *)b,
 				(const mbedtls_ecp_point *)p,
 				mbedtls_ctr_drbg_random,
-				&ctr_drbg));
+				drbg));
 
 cleanup:
-	mbedtls_ctr_drbg_free(&ctr_drbg);
-	mbedtls_entropy_free(&entropy);
-
 #if DEBUG_ECC_PROCESS_TIME //For Debug
 	ctime = TSF;
 	_wpa_msg_crypto(NULL, MSG_DEBUG, TAG "[Exit ] crypto_ec_point_mul (elapsed time: %u us)",
@@ -1424,12 +1482,13 @@ cleanup:
 #if 1 //New functions added since v2.10.
 const struct crypto_bignum * crypto_ec_get_a(struct crypto_ec *e)
 {
-	if (e->group.A.MBEDTLS_PRIVATE(p) == NULL) {
-		/* NIST curves are defined A = 0 but need to be set A = -3 */
-		mbedtls_mpi_lset(&e->group.A, -3);
-		mbedtls_mpi_mod_mpi(&e->group.A, &e->group.A, &e->group.P);
-	}
-	return (const struct crypto_bignum *) &e->group.A;
+	/* mbedtls leaves A unset on the curves where it is -3 */
+	if (e->group.A.MBEDTLS_PRIVATE(p) != NULL)
+		return (const struct crypto_bignum *) &e->group.A;
+	if (e->a.MBEDTLS_PRIVATE(p) == NULL &&
+	    mbedtls_mpi_sub_int(&e->a, &e->group.P, 3) != 0)
+		return NULL;
+	return (const struct crypto_bignum *) &e->a;
 }
 
 const struct crypto_bignum * crypto_ec_get_b(struct crypto_ec *e)
@@ -1705,6 +1764,15 @@ int crypto_bignum_inverse(const struct crypto_bignum *a,
                           const struct crypto_bignum *b,
                           struct crypto_bignum *c)
 {
+#if defined(MBEDTLS_MPI_INV_MOD_PRIME_HW)
+    /* SAE/DPP pass the prime p or order r: try the HW Fermat path first
+     * (Mbed TLS 3.x with the HW multiplier; 2 MB flash builds use 2.x).
+     * It checks its result and returns non-zero for anything else. */
+    if (mbedtls_mpi_inv_mod_prime_hw((mbedtls_mpi *) c, (const mbedtls_mpi *) a,
+                                     (const mbedtls_mpi *) b) == 0) {
+        return 0;
+    }
+#endif
     return mbedtls_mpi_inv_mod((mbedtls_mpi *) c, (const mbedtls_mpi *) a,
                                (const mbedtls_mpi *) b) ? -1 : 0;
 }
@@ -1729,7 +1797,7 @@ int crypto_bignum_bits(const struct crypto_bignum *a)
     return mbedtls_mpi_bitlen((const mbedtls_mpi *) a);
 }
 
-struct crypto_ecdh * crypto_ecdh_init(int group)
+static struct crypto_ecdh * crypto_ecdh_generate(int group)
 {
 	struct crypto_ecdh *ecdh;
 	unsigned char buf[1000];
@@ -1737,26 +1805,25 @@ struct crypto_ecdh * crypto_ecdh_init(int group)
 
 	mbedtls_ecp_group_id grp_id = MBEDTLS_ECP_DP_NONE;
 
-	mbedtls_entropy_context entropy;
-	mbedtls_ctr_drbg_context ctr_drbg;
+	mbedtls_ctr_drbg_context *drbg;
 
 #if DEBUG_ECC_PROCESS_TIME //For Debug
 	unsigned int ptime, ctime;
 	ptime = TSF;
-	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Enter] crypto_ecdh_init");
+	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Enter] crypto_ecdh_generate");
 #endif
 
-	//INIT RND
-	mbedtls_entropy_init(&entropy);
-	mbedtls_ctr_drbg_init(&ctr_drbg);
-
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
+	drbg = nrc_crypto_drbg();
+	if (!drbg)
+		return NULL;
 
 	//Set Group ID
 	grp_id = get_ecp_group_id(group);
 
 	//INIT ECDH
 	ecdh = os_zalloc(sizeof(struct crypto_ecdh));
+	if (!ecdh)
+		return NULL;
 	mbedtls_ecdh_init(&ecdh->ctx);
 #ifndef CONFIG_MBEDTLS_ECDH_LEGACY_CONTEXT
 	ecdh->ctx.MBEDTLS_PRIVATE(var) = MBEDTLS_ECDH_VARIANT_MBEDTLS_2_0;
@@ -1765,14 +1832,16 @@ struct crypto_ecdh * crypto_ecdh_init(int group)
 	{
 		wpa_msg(0, MSG_DEBUG, "ECDH : Fail to setup ECDH\n");
 		crypto_ecdh_deinit(ecdh);
+		ecdh = NULL;
 		goto clean;
 	}
 
 	if(mbedtls_ecdh_make_public( &ecdh->ctx, &olen, buf, 1000,
-                                  mbedtls_ctr_drbg_random, &ctr_drbg ) != 0)
+                                  mbedtls_ctr_drbg_random, drbg ) != 0)
 	{
 		wpa_msg(0, MSG_DEBUG, "ECDH : Fail to make public key\n");
 		crypto_ecdh_deinit(ecdh);
+		ecdh = NULL;
 		goto clean;
 	}
 
@@ -1785,11 +1854,8 @@ clean:
 
 #if DEBUG_ECC_PROCESS_TIME //For Debug
 	ctime = TSF;
-	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Exit ] crypto_ecdh_init (elapsed time: %u us)",(ctime -ptime));
+	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Exit ] crypto_ecdh_generate (elapsed time: %u us)",(ctime -ptime));
 #endif
-
-	mbedtls_ctr_drbg_free(&ctr_drbg);
-	mbedtls_entropy_free(&entropy);
 
 	return ecdh;
 
@@ -1842,11 +1908,12 @@ struct crypto_ecdh * crypto_ecdh_init2(int group, struct crypto_ec_key *own_key)
 
 	mbedtls_entropy_init(&entropy);
 	mbedtls_ctr_drbg_init(&ctr_drbg);
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
 
 	size_t olen;
 	unsigned char buf[MBEDTLS_MPI_MAX_SIZE];
-	if (mbedtls_ecdh_calc_secret(&ecdh->ctx, &olen, buf, MBEDTLS_MPI_MAX_SIZE,
+	if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+				  NULL, 0) != 0 ||
+	    mbedtls_ecdh_calc_secret(&ecdh->ctx, &olen, buf, MBEDTLS_MPI_MAX_SIZE,
 		mbedtls_ctr_drbg_random, &ctr_drbg) != 0) {
 		wpa_printf(MSG_ERROR, "%s: Fail to calc secret", __func__);
 		mbedtls_ctr_drbg_free(&ctr_drbg);
@@ -1861,6 +1928,69 @@ struct crypto_ecdh * crypto_ecdh_init2(int group, struct crypto_ec_key *own_key)
 	ctime = TSF;
 	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Exit ] %s (elapsed time: %u us)", __func__, (ctime - ptime));
 #endif
+
+	return ecdh;
+}
+
+/*
+ * Pre-generated ephemeral keypair.
+ *
+ * crypto_ecdh_generate() does not depend on anything the peer sends -- it
+ * only builds our own ephemeral keypair. On the standalone SoftAP it costs
+ * ~160 ms, and it used to run inline in handle_assoc(), which pushed the OWE
+ * Assoc Req -> Assoc Resp turnaround past what a mac80211-based peer will
+ * wait for. Keep one keypair ready and regenerate it from the eloop once the
+ * current association has been answered.
+ *
+ * Each keypair is handed out exactly once and the caller frees it, so the
+ * per-association freshness OWE requires is preserved.
+ */
+#ifndef CRYPTO_ECDH_PRECOMP_GROUP
+#define CRYPTO_ECDH_PRECOMP_GROUP 19	/* NIST P-256, the OWE/SAE default */
+#endif
+
+static struct crypto_ecdh *ecdh_precomp;
+
+static void crypto_ecdh_precomp_refill(void *eloop_ctx, void *timeout_ctx)
+{
+	if (ecdh_precomp)
+		return;
+	ecdh_precomp = crypto_ecdh_generate(CRYPTO_ECDH_PRECOMP_GROUP);
+}
+
+static void crypto_ecdh_precomp_schedule(void)
+{
+	/* On a lock failure (-1) schedule anyway: a duplicate refill is
+	 * harmless because the handler returns early once the slot is full,
+	 * whereas a skipped refill costs the next association ~160 ms. */
+	if (ecdh_precomp ||
+	    eloop_is_timeout_registered(crypto_ecdh_precomp_refill, NULL, NULL) > 0)
+		return;
+	eloop_register_timeout(0, 0, crypto_ecdh_precomp_refill, NULL, NULL);
+}
+
+void crypto_ecdh_prealloc(void)
+{
+	crypto_ecdh_precomp_schedule();
+}
+
+struct crypto_ecdh * crypto_ecdh_init(int group)
+{
+	struct crypto_ecdh *ecdh;
+
+	if (ecdh_precomp && group == CRYPTO_ECDH_PRECOMP_GROUP) {
+		ecdh = ecdh_precomp;
+		ecdh_precomp = NULL;
+		crypto_ecdh_precomp_schedule();
+#if DEBUG_ECC_PROCESS_TIME //For Debug
+		_wpa_msg_crypto(0, MSG_DEBUG,
+				TAG "crypto_ecdh_init: used precomputed keypair");
+#endif
+		return ecdh;
+	}
+
+	ecdh = crypto_ecdh_generate(group);
+	crypto_ecdh_precomp_schedule();
 
 	return ecdh;
 }
@@ -1926,8 +2056,7 @@ struct wpabuf * crypto_ecdh_set_peerkey(struct crypto_ecdh *ecdh, int inc_y,
 
 	mbedtls_ecdh_context *ctx = (mbedtls_ecdh_context *) &ecdh->ctx;
 
-	mbedtls_entropy_context entropy;
-	mbedtls_ctr_drbg_context ctr_drbg;
+	mbedtls_ctr_drbg_context *drbg;
 
 #if DEBUG_ECC_PROCESS_TIME //For Debug
 	unsigned int ptime, ctime;
@@ -1935,11 +2064,9 @@ struct wpabuf * crypto_ecdh_set_peerkey(struct crypto_ecdh *ecdh, int inc_y,
 	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Enter] crypto_ecdh_set_peerkey");
 #endif
 
-	//INIT RND
-	mbedtls_entropy_init(&entropy);
-	mbedtls_ctr_drbg_init(&ctr_drbg);
-
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
+	drbg = nrc_crypto_drbg();
+	if (!drbg)
+		goto clean;
 
 	mbedtls_ecp_point *peerKey;
 	peerKey = &ACCESS_ECDH(ctx, Qp);
@@ -1977,7 +2104,7 @@ struct wpabuf * crypto_ecdh_set_peerkey(struct crypto_ecdh *ecdh, int inc_y,
 	// bignum_print("pr Public Z Key : ", &ecdh->ctx.Qp.Z);
 
 	if(mbedtls_ecdh_calc_secret( &ecdh->ctx, &res_len, res_buf, 1000,
-                                           mbedtls_ctr_drbg_random, &ctr_drbg ) != 0)
+                                           mbedtls_ctr_drbg_random, drbg ) != 0)
 	{
 		wpa_msg(0, MSG_DEBUG, "ECDH : [%s, %d] Fail to calc secret", __func__, __LINE__);
 		goto clean;
@@ -1990,7 +2117,7 @@ struct wpabuf * crypto_ecdh_set_peerkey(struct crypto_ecdh *ecdh, int inc_y,
 	secret = wpabuf_alloc(ecdh->length);
 	if (secret == NULL) {
 		wpa_msg(0, MSG_DEBUG, "ECDH : [%s, %d] Fail to alloc buffer", __func__, __LINE__);
-		return NULL;
+		goto clean;
 	}
 
 	// mbedtls_mpi_write_binary(&ecdh->ctx.z, secret->buf, ecdh->length);
@@ -2002,9 +2129,6 @@ clean:
 	ctime = TSF;
 	_wpa_msg_crypto(0, MSG_DEBUG, TAG "[Exit ] crypto_ecdh_set_peerkey (elapsed time: %u us)",(ctime -ptime));
 #endif
-
-	mbedtls_ctr_drbg_free(&ctr_drbg);
-	mbedtls_entropy_free(&entropy);
 
 	return secret;
 }
@@ -2043,9 +2167,9 @@ struct crypto_ec_key *crypto_ec_key_parse_priv(const u8 *der, size_t der_len)
 #if (MBEDTLS_VERSION_MAJOR >= 3)
 	mbedtls_entropy_init(&entropy);
 	mbedtls_ctr_drbg_init(&ctr_drbg);
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
-
-	ret = mbedtls_pk_parse_key(pkey, der, der_len, NULL, 0, mbedtls_ctr_drbg_random, &ctr_drbg);
+	ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
+	if (ret == 0)
+		ret = mbedtls_pk_parse_key(pkey, der, der_len, NULL, 0, mbedtls_ctr_drbg_random, &ctr_drbg);
 	mbedtls_ctr_drbg_free(&ctr_drbg);
 	mbedtls_entropy_free(&entropy);
 #else
@@ -2182,9 +2306,10 @@ struct crypto_ec_key *crypto_ec_key_gen(int group)
 
 	mbedtls_entropy_init(&entropy);
 	mbedtls_ctr_drbg_init(&ctr_drbg);
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
 
-	if (mbedtls_ecp_gen_key(get_ecp_group_id(group), mbedtls_pk_ec(*pkey),
+	if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+				  NULL, 0) != 0 ||
+	    mbedtls_ecp_gen_key(get_ecp_group_id(group), mbedtls_pk_ec(*pkey),
 					mbedtls_ctr_drbg_random, &ctr_drbg) != 0) {
 		wpa_printf(MSG_ERROR, "%s: Fail to generate key", __func__);
 		crypto_ec_key_deinit((struct crypto_ec_key *) pkey);
@@ -2385,8 +2510,9 @@ struct wpabuf * crypto_ec_key_sign_r_s(struct crypto_ec_key *key,
 	mbedtls_mpi_init(&s);
 	mbedtls_entropy_init(&entropy);
 	mbedtls_ctr_drbg_init(&ctr_drbg);
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
-	if (mbedtls_ecdsa_sign(&kp->MBEDTLS_PRIVATE(grp), &r, &s, &kp->MBEDTLS_PRIVATE(d),
+	if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+				  NULL, 0) == 0 &&
+	    mbedtls_ecdsa_sign(&kp->MBEDTLS_PRIVATE(grp), &r, &s, &kp->MBEDTLS_PRIVATE(d),
 		data, len, mbedtls_ctr_drbg_random, &ctr_drbg) == 0) {
 		u8 r_bin[32], s_bin[32];
 		size_t sig_len = 0;
@@ -2734,9 +2860,11 @@ struct wpabuf * crypto_csr_sign(struct crypto_csr *csr,
 
 	mbedtls_entropy_init(&entropy);
 	mbedtls_ctr_drbg_init(&ctr_drbg);
-	mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
 
-	der_len = mbedtls_x509write_csr_der(&csr->write_ctx, der,
+	der_len = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func,
+					&entropy, NULL, 0);
+	if (der_len == 0)
+		der_len = mbedtls_x509write_csr_der(&csr->write_ctx, der,
 					MBEDTLS_ECP_MAX_PT_LEN,
 					mbedtls_ctr_drbg_random, &ctr_drbg);
 	if (der_len < 0) {

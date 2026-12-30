@@ -1582,7 +1582,7 @@ static int ecp_double_jac( const mbedtls_ecp_group *grp, mbedtls_ecp_point *R,
     mbedtls_mpi_init( &M ); mbedtls_mpi_init( &S ); mbedtls_mpi_init( &T ); mbedtls_mpi_init( &U );
 
     /* Special case for A = -3 */
-    if( grp->A.p == NULL || mbedtls_mpi_cmp_int( &grp->A, -3 ) == 0 )
+    if( grp->A.p == NULL )
     {
         /* M = 3(X + Z^2)(X - Z^2) */
         MBEDTLS_MPI_CHK( mbedtls_mpi_mul_mod( grp, &S,  &P->Z,  &P->Z   ) );
@@ -2517,7 +2517,7 @@ int mbedtls_internal_ecp_double_jac( const mbedtls_ecp_group *grp,
         mbedtls_ecp_point *R, const mbedtls_ecp_point *P )
 {
     int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
-    int A_3 = ( grp->A.p == NULL || mbedtls_mpi_cmp_int( &grp->A, -3 ) == 0 );
+    int A_3 = ( grp->A.p == NULL );
     int A_0 = ( !A_3 && mbedtls_mpi_cmp_int( &grp->A, 0 ) == 0 );
     mbedtls_mpi M, S, T, U;
     mbedtls_mpi K;
@@ -3024,7 +3024,7 @@ static int ecp_check_pubkey_sw( const mbedtls_ecp_group *grp, const mbedtls_ecp_
     MBEDTLS_MPI_CHK( mbedtls_mpi_mul_mod( grp, &RHS, &pt->X,   &pt->X  ) );
 
     /* Special case for A = -3 */
-    if( grp->A.p == NULL || mbedtls_mpi_cmp_int( &grp->A, -3 ) == 0 )
+    if( grp->A.p == NULL )
     {
         MBEDTLS_MPI_CHK( mbedtls_mpi_sub_int( &RHS, &RHS, 3       ) );  MOD_SUB( RHS );
     }

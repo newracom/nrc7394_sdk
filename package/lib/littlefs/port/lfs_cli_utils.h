@@ -103,6 +103,22 @@ int lfs_util_rm(lfs_t *lfs, const char *name, bool recursive);
  */
 int lfs_util_format(lfs_t *lfs);
 
+/* Hex + text dump of a plain file (no CRC header, e.g. a log); size 0 = to the end */
+int lfs_util_cat_raw(lfs_t *lfs, const char *filename,
+                     uint32_t offset, uint32_t size);
+
+/* Used / free blocks and bytes */
+int lfs_util_df(lfs_t *lfs);
+
+/* Every record of an lfs_rlog <name>.0 .. <name>.<files-1>, oldest first:
+ * "<boot>:<sec>.<ms> type=<t> len=<n> <hex>"; the last `last` records only if
+ * last > 0. */
+int lfs_util_rlog(lfs_t *lfs, const char *name, uint8_t files, uint32_t last);
+
+/* Each user data region: its last event and counts (nrc_storage_status()),
+ * its backup copy, A/B mismatches and file CRC errors */
+int lfs_util_status(void);
+
 #ifdef __cplusplus
 }
 #endif

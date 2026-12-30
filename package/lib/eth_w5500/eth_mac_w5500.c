@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <stdatomic.h>
+
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
@@ -32,6 +34,7 @@
 #define W5500_DATA_OFFSET_BYTES (W5500_ADDRESS_PHASE_SIZE_BYTES + W5500_CONTROL_PHASE_SIZE_BYTES)
 
 static int interrupt_pin = -1;
+static spi_device_t w5500_spi_pio;
 
 static void *isr_arg;
 #ifdef ENABLE_ETHERNET_INTERRUPT
@@ -47,18 +50,30 @@ static int interrupt_vector = -1;
 #endif /* ETH_LED_TRX_BLINK */
 
 #define MAX_RETRY_COUNT 10
+#define W5500_RX_SIZE_READ_MAX_RETRY 10
+#define W5500_RX_DIAG_INITIAL_LOG_COUNT 4
+#define W5500_SHORT_PIO_READ_LEN 2
+#define W5500_SOCK_RETRY_MS 1000
 
 typedef struct {
     esp_eth_mac_t parent;
     esp_eth_mediator_t *eth;
     SemaphoreHandle_t spi_lock;
+    SemaphoreHandle_t io_lock; /* one complete socket transaction, including TX_WR/SEND */
     TaskHandle_t rx_task_hdl;
+    SemaphoreHandle_t rx_exit;
+    atomic_bool rx_running;
     uint32_t sw_reset_timeout_ms;
+    uint32_t rx_stack_size;
     int int_gpio_num;
     uint8_t addr[6];
     bool packets_remain;
-    eth_link_t link;
+    eth_link_t link;  /* PHY-reported link: set_link/start/stop only */
+    bool sock_open;   /* SOCK0 open in MACRAW mode, SIMR enabled */
+    TickType_t sock_retry_tick;
+    uint32_t rx_diag_event_count;
 } emac_w5500_t;
+
 
 #define MAC_CHECK(x, goto_tag, format, ...) do {                                                           \
         nrc_err_t err_rc_ = (x);                                                                           \
@@ -115,7 +130,7 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_write(emac_w5500_
     V(TT_NET, "[%s] addr[0] = 0x%02x; addr[1] = 0x%02x; addr[2] = 0x%02x; addr[3] = 0x%02x; len = %d\n",
       __func__, buffer[0], buffer[1], buffer[2], buffer[3], len);
     if (w5500_lock(emac)) {
-        spi_dma_write(buffer, len + W5500_DATA_OFFSET_BYTES);
+        ret = nrc_spi_dma_write_checked(buffer, len + W5500_DATA_OFFSET_BYTES) == 0 ? NRC_SUCCESS : NRC_FAIL;
         w5500_unlock(emac);
     } else {
         ret = NRC_FAIL;
@@ -123,6 +138,39 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_write(emac_w5500_
 
     vPortFree(buffer);
     return ret;
+}
+
+ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_read_short_pio(
+    const uint8_t addr[W5500_DATA_OFFSET_BYTES], void *value, uint32_t len)
+{
+    uint8_t tx[W5500_DATA_OFFSET_BYTES + W5500_SHORT_PIO_READ_LEN] = {0};
+    uint8_t rx[W5500_DATA_OFFSET_BYTES + W5500_SHORT_PIO_READ_LEN] = {0};
+    nrc_err_t ret;
+    nrc_err_t stop_ret;
+
+    if (len != W5500_SHORT_PIO_READ_LEN) {
+        return NRC_FAIL;
+    }
+
+    memcpy(tx, addr, W5500_DATA_OFFSET_BYTES);
+    memset(tx + W5500_DATA_OFFSET_BYTES, 0xFF, len);
+
+    ret = nrc_spi_start_xfer(&w5500_spi_pio);
+    if (ret != NRC_SUCCESS) {
+        E(TT_NET, "[%s] failed to start PIO transfer\n", __func__);
+        return ret;
+    }
+
+    ret = nrc_spi_xfer(&w5500_spi_pio, tx, rx, sizeof(tx));
+    stop_ret = nrc_spi_stop_xfer(&w5500_spi_pio);
+    if (ret != NRC_SUCCESS || stop_ret != NRC_SUCCESS) {
+        E(TT_NET, "[%s] PIO transfer failed: xfer=%d stop=%d\n",
+          __func__, ret, stop_ret);
+        return NRC_FAIL;
+    }
+
+    memcpy(value, rx + W5500_DATA_OFFSET_BYTES, len);
+    return NRC_SUCCESS;
 }
 
 ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_read(emac_w5500_t *emac, uint32_t address, void *value, uint32_t len)
@@ -140,9 +188,16 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_read(emac_w5500_t
       __func__, addr[0], addr[1], addr[2], len);
 
     if (w5500_lock(emac)) {
+        if (len == W5500_SHORT_PIO_READ_LEN) {
+            ret = w5500_read_short_pio(addr, value, len);
+            w5500_unlock(emac);
+            return ret;
+        }
+
         do {
             if (retry_cnt > MAX_RETRY_COUNT) {
                 nrc_usr_print("[%s] failed to allocate size %d\n", __func__, len + W5500_DATA_OFFSET_BYTES);
+                w5500_unlock(emac);
                 return NRC_FAIL;
             }
             buffer = pvPortMalloc(len + W5500_DATA_OFFSET_BYTES);
@@ -154,8 +209,10 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_read(emac_w5500_t
         } while (!buffer);
 
         /* read 3 more bytes for addr length */
-        spi_dma_read(addr, buffer, len + W5500_DATA_OFFSET_BYTES);
-        memcpy(value, &buffer[W5500_DATA_OFFSET_BYTES], len);
+        ret = nrc_spi_dma_read_command_checked(addr, sizeof(addr), buffer,
+                                            len + W5500_DATA_OFFSET_BYTES) == 0 ? NRC_SUCCESS : NRC_FAIL;
+        if (ret == NRC_SUCCESS)
+            memcpy(value, &buffer[W5500_DATA_OFFSET_BYTES], len);
         V(TT_NET, "[%s] rx[0] = 0x%02x, rx[1] = 0x%02x, rx[2] = 0x%02x, rx[3] = 0x%02x\n\n",
           __func__, buffer[0], buffer[1], buffer[2], buffer[3]);
 
@@ -190,11 +247,16 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_get_tx_free_size(
 {
     nrc_err_t ret = NRC_SUCCESS;
     uint16_t free0, free1 = 0;
+    int retry_count = 0;
     // read TX_FSR register more than once, until we get the same value
     // this is a trick because we might be interrupted between reading the high/low part of the TX_FSR register (16 bits in length)
     do {
         MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_TX_FSR(0), &free0, sizeof(free0)), err, "read TX FSR failed\n");
         MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_TX_FSR(0), &free1, sizeof(free1)), err, "read TX FSR failed\n");
+        if (++retry_count == W5500_RX_SIZE_READ_MAX_RETRY && free0 != free1) {
+            ret = NRC_FAIL;
+            goto err;
+        }
     } while (free0 != free1);
 
     *size = __builtin_bswap16(free0);
@@ -206,14 +268,38 @@ err:
 ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_get_rx_received_size(emac_w5500_t *emac, uint16_t *size)
 {
     nrc_err_t ret = NRC_SUCCESS;
-    uint16_t received0, received1 = 0;
-    do {
+    uint16_t received0 = 0;
+    uint16_t received1 = 0;
+
+    for (int retry_count = 0; retry_count < W5500_RX_SIZE_READ_MAX_RETRY; retry_count++) {
         MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_RX_RSR(0), &received0, sizeof(received0)), err, "read RX RSR failed\n");
         MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_RX_RSR(0), &received1, sizeof(received1)), err, "read RX RSR failed\n");
-    } while (received0 != received1);
-    *size = __builtin_bswap16(received0);
+        if (received0 == received1) {
+            *size = __builtin_bswap16(received0);
+            return NRC_SUCCESS;
+        }
+    }
+
+    ret = NRC_FAIL;
 
 err:
+    return ret;
+}
+
+ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_drain_rx_buffer(emac_w5500_t *emac)
+{
+    nrc_err_t ret = NRC_SUCCESS;
+    uint16_t rx_write_offset = 0;
+
+    MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_RX_WR(0), &rx_write_offset, sizeof(rx_write_offset)),
+              err, "read RX WR failed\n");
+    MAC_CHECK(w5500_write(emac, W5500_REG_SOCK_RX_RD(0), &rx_write_offset, sizeof(rx_write_offset)),
+              err, "write RX RD failed\n");
+    MAC_CHECK(w5500_send_command(emac, W5500_SCR_RECV, 100),
+              err, "issue RECV command failed\n");
+
+err:
+    emac->packets_remain = false;
     return ret;
 }
 
@@ -253,6 +339,90 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_read_buffer(emac_
 
 err:
     return ret;
+}
+
+static bool w5500_should_log_rx_diag(emac_w5500_t *emac, uint32_t *event_id)
+{
+    uint32_t count = ++emac->rx_diag_event_count;
+
+    *event_id = count;
+    return count <= W5500_RX_DIAG_INITIAL_LOG_COUNT ||
+           (count & (count - 1)) == 0;
+}
+
+ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t w5500_read_reg16(
+    emac_w5500_t *emac, uint32_t address, uint16_t *value)
+{
+    uint16_t raw = 0;
+    nrc_err_t ret = w5500_read(emac, address, &raw, sizeof(raw));
+
+    if (ret == NRC_SUCCESS) {
+        *value = __builtin_bswap16(raw);
+    }
+    return ret;
+}
+
+ATTR_NC __attribute__((optimize("O3"))) static void w5500_log_rx_diag(
+    emac_w5500_t *emac, const char *reason, uint16_t observed_rsr,
+    bool initial_rd_valid, uint16_t initial_rd, uint16_t initial_frame_len,
+    uint32_t buffer_size)
+{
+    uint32_t event_id = 0;
+    uint16_t current_rsr = 0;
+    uint16_t current_rd = 0;
+    uint16_t current_wr = 0;
+    uint16_t current_frame_len = 0;
+    uint8_t sock_ir = 0;
+    uint8_t sock_sr = 0;
+    uint8_t sock_cr = 0;
+    uint8_t sir = 0;
+    uint8_t phycfg = 0;
+    uint8_t valid_mask = 0;
+
+    if (!w5500_should_log_rx_diag(emac, &event_id)) {
+        return;
+    }
+
+    if (w5500_read_reg16(emac, W5500_REG_SOCK_RX_RSR(0), &current_rsr) == NRC_SUCCESS) {
+        valid_mask |= 1U << 0;
+    }
+    if (w5500_read_reg16(emac, W5500_REG_SOCK_RX_RD(0), &current_rd) == NRC_SUCCESS) {
+        uint16_t raw_frame_len = 0;
+
+        valid_mask |= 1U << 1;
+        if (w5500_read_buffer(emac, &raw_frame_len, sizeof(raw_frame_len), current_rd) == NRC_SUCCESS) {
+            current_frame_len = __builtin_bswap16(raw_frame_len);
+            valid_mask |= 1U << 2;
+        }
+    }
+    if (w5500_read_reg16(emac, W5500_REG_SOCK_RX_WR(0), &current_wr) == NRC_SUCCESS) {
+        valid_mask |= 1U << 3;
+    }
+    if (w5500_read(emac, W5500_REG_SOCK_IR(0), &sock_ir, sizeof(sock_ir)) == NRC_SUCCESS) {
+        valid_mask |= 1U << 4;
+    }
+    if (w5500_read(emac, W5500_REG_SOCK_SR(0), &sock_sr, sizeof(sock_sr)) == NRC_SUCCESS) {
+        valid_mask |= 1U << 5;
+    }
+    if (w5500_read(emac, W5500_REG_SOCK_CR(0), &sock_cr, sizeof(sock_cr)) == NRC_SUCCESS) {
+        valid_mask |= 1U << 6;
+    }
+    if (w5500_read(emac, W5500_REG_SIR, &sir, sizeof(sir)) == NRC_SUCCESS &&
+        w5500_read(emac, W5500_REG_PHYCFGR, &phycfg, sizeof(phycfg)) == NRC_SUCCESS) {
+        valid_mask |= 1U << 7;
+    }
+
+    nrc_usr_print("[W5500_RX_GUARD] event=%lu reason=%s tick=%lu rsr=%u frame=%u "
+                  "capacity=%lu rd_valid=%u rd=0x%04x\n",
+                  (unsigned long)event_id, reason, (unsigned long)xTaskGetTickCount(),
+                  observed_rsr, initial_frame_len, (unsigned long)buffer_size,
+                  initial_rd_valid ? 1U : 0U, initial_rd);
+    nrc_usr_print("[W5500_RX_GUARD] event=%lu valid=0x%02x current_rsr=%u "
+                  "rd=0x%04x wr=0x%04x delta=%u frame=%u ir=0x%02x "
+                  "sr=0x%02x cr=0x%02x sir=0x%02x phy=0x%02x\n",
+                  (unsigned long)event_id, valid_mask, current_rsr, current_rd,
+                  current_wr, (uint16_t)(current_wr - current_rd), current_frame_len,
+                  sock_ir, sock_sr, sock_cr, sir, phycfg);
 }
 
 static nrc_err_t w5500_set_mac_addr(emac_w5500_t *emac)
@@ -330,18 +500,68 @@ err:
     return ret;
 }
 
+/* Socket helpers: caller holds io_lock. They never change emac->link. */
+static nrc_err_t w5500_socket_close(emac_w5500_t *emac);
+
+static nrc_err_t w5500_socket_open(emac_w5500_t *emac)
+{
+    nrc_err_t ret = NRC_SUCCESS;
+    uint8_t reg_value = W5500_SIMR_SOCK0;
+
+    /* A failed SPI transaction may have left SEND running. Require a
+     * completed CLOSE before OPEN resets the socket's packet pointers. */
+    MAC_CHECK(w5500_socket_close(emac), err, "close SOCK0 before OPEN failed\n");
+    /* open SOCK0 */
+    MAC_CHECK(w5500_send_command(emac, W5500_SCR_OPEN, 100), err, "issue OPEN command failed\n");
+    /* enable interrupt for SOCK0 */
+    MAC_CHECK(w5500_write(emac, W5500_REG_SIMR, &reg_value, sizeof(reg_value)), err, "write SIMR failed\n");
+    emac->sock_open = true;
+err:
+    return ret;
+}
+
+static nrc_err_t w5500_socket_close(emac_w5500_t *emac)
+{
+    nrc_err_t ret = NRC_SUCCESS;
+    uint8_t reg_value = 0;
+
+    /* Even a failed close leaves SOCK0 in an unknown state: reopen it. */
+    emac->sock_open = false;
+    /* disable interrupt */
+    MAC_CHECK(w5500_write(emac, W5500_REG_SIMR, &reg_value, sizeof(reg_value)), err, "write SIMR failed\n");
+    /* close SOCK0 */
+    MAC_CHECK(w5500_send_command(emac, W5500_SCR_CLOSE, 100), err, "issue CLOSE command failed\n");
+err:
+    return ret;
+}
+
+static inline bool is_w5500_sane_for_rxtx(emac_w5500_t *emac);
+
+/* Reopen SOCK0 while the MAC is up but the socket is not, e.g. after a
+ * recovery whose OPEN failed on a transient SPI error. A PHY without link
+ * is left to set_link(); retrying OPEN there would only churn the socket. */
+static nrc_err_t w5500_socket_retry_open(emac_w5500_t *emac)
+{
+    if (emac->link != ETH_LINK_UP)
+        return NRC_FAIL;
+    if (emac->sock_open)
+        return NRC_SUCCESS;
+    if (!is_w5500_sane_for_rxtx(emac))
+        return NRC_FAIL;
+    return w5500_socket_open(emac);
+}
+
 static nrc_err_t emac_w5500_start(esp_eth_mac_t *mac)
 {
     nrc_err_t ret = NRC_SUCCESS;
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
-    uint8_t reg_value = 0;
-    /* open SOCK0 */
-    MAC_CHECK(w5500_send_command(emac, W5500_SCR_OPEN, 100), err, "issue OPEN command failed\n");
-    /* enable interrupt for SOCK0 */
-    reg_value = W5500_SIMR_SOCK0;
-    MAC_CHECK(w5500_write(emac, W5500_REG_SIMR, &reg_value, sizeof(reg_value)), err, "write SIMR failed\n");
+    if (xSemaphoreTakeRecursive(emac->io_lock, portMAX_DELAY) != pdTRUE)
+        return NRC_FAIL;
+    MAC_CHECK(w5500_socket_open(emac), err, "open SOCK0 failed\n");
 
+    emac->link = ETH_LINK_UP;
 err:
+    xSemaphoreGiveRecursive(emac->io_lock);
     return ret;
 }
 
@@ -349,13 +569,13 @@ static nrc_err_t emac_w5500_stop(esp_eth_mac_t *mac)
 {
     nrc_err_t ret = NRC_SUCCESS;
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
-    uint8_t reg_value = 0;
-    /* disable interrupt */
-    MAC_CHECK(w5500_write(emac, W5500_REG_SIMR, &reg_value, sizeof(reg_value)), err, "write SIMR failed\n");
-    /* close SOCK0 */
-    MAC_CHECK(w5500_send_command(emac, W5500_SCR_CLOSE, 100), err, "issue CLOSE command failed\n");
+    if (xSemaphoreTakeRecursive(emac->io_lock, portMAX_DELAY) != pdTRUE)
+        return NRC_FAIL;
+    MAC_CHECK(w5500_socket_close(emac), err, "close SOCK0 failed\n");
 
+    emac->link = ETH_LINK_DOWN;
 err:
+    xSemaphoreGiveRecursive(emac->io_lock);
     return ret;
 }
 
@@ -379,6 +599,8 @@ ATTR_NC __attribute__((optimize("O3"))) static void w5500_intr_handler(int vecto
         system_irq_mask(interrupt_vector);
 
         emac_w5500_t *emac = (emac_w5500_t *)isr_arg;
+        if (!emac || !emac->rx_running || !emac->rx_task_hdl)
+            return;
         BaseType_t high_task_wakeup = pdFALSE;
         /* notify w5500 task */
         vTaskNotifyGiveFromISR(emac->rx_task_hdl, &high_task_wakeup);
@@ -397,6 +619,22 @@ ATTR_NC __attribute__((optimize("O3"))) static void w5500_intr_handler(int vecto
 }
 #endif
 
+/* Without TX traffic nothing else reopens SOCK0 after a failed recovery. */
+static void w5500_rx_retry_socket(emac_w5500_t *emac)
+{
+    if (xSemaphoreTakeRecursive(emac->io_lock, portMAX_DELAY) != pdTRUE)
+        return;
+    TickType_t now = xTaskGetTickCount();
+    TickType_t since = now - emac->sock_retry_tick;
+    if (emac->link == ETH_LINK_UP && !emac->sock_open &&
+        since >= pdMS_TO_TICKS(W5500_SOCK_RETRY_MS)) {
+        emac->sock_retry_tick = now;
+        if (w5500_socket_retry_open(emac) == NRC_SUCCESS)
+            I(TT_NET, "SOCK0 reopened\n");
+    }
+    xSemaphoreGiveRecursive(emac->io_lock);
+}
+
 ATTR_NC __attribute__((optimize("O3"))) static void emac_w5500_task(void *arg)
 {
     emac_w5500_t *emac = (emac_w5500_t *)arg;
@@ -405,7 +643,7 @@ ATTR_NC __attribute__((optimize("O3"))) static void emac_w5500_task(void *arg)
     uint32_t length = 0;
     int int_bit = 0;
 
-    while (1) {
+    while (emac->rx_running) {
 #ifdef ENABLE_ETHERNET_INTERRUPT
         // check if the task receives any notification
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) == 0) {    // if no notification for 1 sec...
@@ -418,60 +656,76 @@ ATTR_NC __attribute__((optimize("O3"))) static void emac_w5500_task(void *arg)
             {
                 // ...and no interrupt asserted
                 V(TT_NET, "[%s] continue int_bit = %d\n", __func__, int_bit);
-                continue;                                            // -> just continue to check again
+                /* Inspect RX_RSR below in case an earlier read/alloc failed. */
             }
         }
 #else
         /* Polling Interrupt GPIO.*/
         vTaskDelay(pdMS_TO_TICKS(1000) / 20);
         nrc_gpio_inputb(interrupt_pin, &int_bit);
-        if (int_bit == 1) {
-            continue;
-        }
+        /* A pending frame may no longer assert INTn after acknowledgement. */
 #endif
+        if (!emac->rx_running)
+            break;
+        if (emac->link == ETH_LINK_UP && !emac->sock_open)
+            w5500_rx_retry_socket(emac);
         V(TT_NET, "[%s] interrupt asserted bit = %d\n", __func__, int_bit);
-        /* read interrupt status */
-        w5500_read(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status));
-        /* packet received */
+        /* RECV may already have been acknowledged before a transient failure.
+         * Check the unread bytes as well, rather than requiring a new edge. */
+        uint16_t pending = 0;
+        bool retry_rx = false;
+        status = 0;
+        if (w5500_read(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)) != NRC_SUCCESS) {
+            retry_rx = true;
+            goto rearm;
+        }
         if (status & W5500_SIR_RECV) {
-            status = W5500_SIR_RECV;
-            // clear interrupt status
-            w5500_write(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status));
-#ifdef ENABLE_ETHERNET_INTERRUPT
-            if (interrupt_vector != -1) {
-                V(TT_NET, "[%s] system_irq_UNmask vector 0x%x\n", __func__, interrupt_vector);
-                system_irq_unmask(interrupt_vector);
+            uint8_t ack = W5500_SIR_RECV;
+            if (w5500_write(emac, W5500_REG_SOCK_IR(0), &ack, sizeof(ack)) != NRC_SUCCESS) {
+                retry_rx = true;
+                goto rearm;
             }
-#endif
+        } else if (w5500_get_rx_received_size(emac, &pending) != NRC_SUCCESS) {
+            retry_rx = true;
+            goto rearm;
+        }
+        if ((status & W5500_SIR_RECV) || pending) {
             do {
-                /* read while there's packets remain in w5500 */
-                do {
-                    length = ETH_MAX_PACKET_SIZE;
-                    V(TT_NET, "[%s] allocate buffer length = %d\n", __func__, length);
-                    buffer = pvPortMalloc(length);
-                    if (!buffer) {
-                        E(TT_NET, "[%s] buffer allocation failed, waiting 1000ms to recover...\n", __func__);
-                        _delay_ms(1000);
-                    }
-                } while (!buffer);
-                V(TT_NET, "[%s] Receive packet\n", __func__);
-                if (emac->parent.receive(&emac->parent, buffer, &length) == NRC_SUCCESS) {
-                    /* pass the buffer to stack (e.g. TCP/IP layer) */
-                    V(TT_NET, "[%s] Packet received length = %d\n",
-                      __func__, length);
-                    if (length) {
-                        emac->eth->stack_input(emac->eth, buffer, length);
-                        V(TT_NET, "[%s] after stack_input\n", __func__);
-                    } else {
-                        vPortFree(buffer);
-                    }
-                } else {
-                    vPortFree(buffer);
+                length = ETH_MAX_PACKET_SIZE;
+                buffer = pvPortMalloc(length);
+                if (!buffer) {
+                    retry_rx = true;
+                    break;
                 }
+                if (emac->parent.receive(&emac->parent, buffer, &length) != NRC_SUCCESS) {
+                    vPortFree(buffer);
+                    retry_rx = true;
+                    break;
+                }
+                if (length)
+                    emac->eth->stack_input(emac->eth, buffer, length);
+                else
+                    vPortFree(buffer);
             } while (emac->packets_remain);
         }
+rearm:
+        (void)retry_rx; /* polling mode simply retries on the next period */
+#ifdef ENABLE_ETHERNET_INTERRUPT
+        if (interrupt_vector != -1) {
+            system_irq_unmask(interrupt_vector);
+        }
+        if (retry_rx) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            xTaskNotifyGive(xTaskGetCurrentTaskHandle());
+        }
+#endif
+
     }
-    vTaskDelete(NULL);
+    /* Park here: the stopper owns rx_task_hdl and deletes this task. Never
+     * clear the handle or self-delete, so the stopper cannot see it vanish. */
+    xSemaphoreGive(emac->rx_exit);
+    for (;;)
+        vTaskSuspend(NULL);
 }
 
 static nrc_err_t emac_w5500_set_mediator(esp_eth_mac_t *mac, esp_eth_mediator_t *eth)
@@ -539,8 +793,9 @@ static nrc_err_t emac_w5500_set_link(esp_eth_mac_t *mac, eth_link_t link)
 {
     nrc_err_t ret = NRC_SUCCESS;
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
+    if (xSemaphoreTakeRecursive(emac->io_lock, portMAX_DELAY) != pdTRUE)
+        return NRC_FAIL;
 
-    emac->link = link;
 
     switch (link) {
     case ETH_LINK_UP:
@@ -557,6 +812,7 @@ static nrc_err_t emac_w5500_set_link(esp_eth_mac_t *mac, eth_link_t link)
     }
 
 err:
+    xSemaphoreGiveRecursive(emac->io_lock);
     return ret;
 }
 
@@ -631,7 +887,7 @@ ATTR_NC __attribute__((optimize("O3"))) static inline bool is_w5500_sane_for_rxt
 {
     uint8_t phycfg;
     /* phy is ok for rx and tx operations if bits RST and LNK are set (no link down, no reset) */
-    if (w5500_read(emac, W5500_REG_PHYCFGR, &phycfg, 1) == NRC_SUCCESS && (phycfg & 0x8001)) {
+    if (w5500_read(emac, W5500_REG_PHYCFGR, &phycfg, 1) == NRC_SUCCESS && ((phycfg & 0x81) == 0x81)) {
         return true;
     }
     return false;
@@ -641,10 +897,19 @@ ATTR_NC  __attribute__((optimize("O3"))) static nrc_err_t emac_w5500_transmit(es
 {
     nrc_err_t ret = NRC_SUCCESS;
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
+    if (xSemaphoreTakeRecursive(emac->io_lock, portMAX_DELAY) != pdTRUE)
+        return NRC_FAIL;
     uint16_t offset = 0;
+    bool tx_committed = false;
 
     if (emac->link == ETH_LINK_DOWN) {
-        return NRC_FAIL;
+        ret = NRC_FAIL;
+        goto err;
+    }
+    /* A failed recovery left SOCK0 closed: reopen it while the PHY has link. */
+    if (w5500_socket_retry_open(emac) != NRC_SUCCESS) {
+        ret = NRC_FAIL;
+        goto err;
     }
 #ifdef ETH_LED_TRX_BLINK
     nrc_gpio_outputb(GPIO_TX_LED, GPIO_LED_ON);
@@ -658,26 +923,38 @@ ATTR_NC  __attribute__((optimize("O3"))) static nrc_err_t emac_w5500_transmit(es
     offset = __builtin_bswap16(offset);
     // copy data to tx memory
     MAC_CHECK(w5500_write_buffer(emac, buf, length, offset), err, "write frame failed\n");
+    /* Clear stale completion before committing TX_WR: a failed clear must
+     * not leave an unsent frame queued for the next SEND. */
+    uint8_t clear_send = W5500_SIR_SEND;
+    MAC_CHECK(w5500_write(emac, W5500_REG_SOCK_IR(0), &clear_send, sizeof(clear_send)), err, "clear stale SEND failed\n");
     // update write pointer
     offset += length;
     offset = __builtin_bswap16(offset);
+    /* Even an error return cannot prove that the pointer write or a later
+     * SEND did not reach the chip. Recover rather than rolling TX_WR back. */
+    tx_committed = true;
     MAC_CHECK(w5500_write(emac, W5500_REG_SOCK_TX_WR(0), &offset, sizeof(offset)), err, "write TX WR failed\n");
     // issue SEND command
     MAC_CHECK(w5500_send_command(emac, W5500_SCR_SEND, 100), err, "issue SEND command failed\n");
 
     // pooling the TX done event
-    int retry = 0;
+    TickType_t started = xTaskGetTickCount();
     uint8_t status = 0;
     while (!(status & W5500_SIR_SEND)) {
         MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)), err, "read SOCK0 IR failed\n");
-        if ((retry++ > 3 && !is_w5500_sane_for_rxtx(emac)) || retry > 10) {
-            V(TT_NET, "[%s] error transmission, retry = %d...\n", __func__, retry);
-#ifdef ETH_LED_TRX_BLINK
-            nrc_gpio_outputb(GPIO_TX_LED, GPIO_LED_OFF);
-#endif /* ETH_LED_TRX_BLINK */
-            return NRC_FAIL;
+        if (status & W5500_SIR_SEND)
+            break;
+        if (!is_w5500_sane_for_rxtx(emac) ||
+            (TickType_t)(xTaskGetTickCount() - started) >= pdMS_TO_TICKS(100)) {
+            ret = NRC_FAIL;
+            goto err;
         }
+        vTaskDelay(1);
     }
+    /* SEND_OK confirms that TX_RD consumed this frame. A failed event
+     * acknowledgement can be retried before the next commit; it must not
+     * reset the socket and discard unrelated pending RX frames. */
+    tx_committed = false;
     // clear the event bit
     status  = W5500_SIR_SEND;
     MAC_CHECK(w5500_write(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)), err, "write SOCK0 IR failed\n");
@@ -685,6 +962,14 @@ ATTR_NC  __attribute__((optimize("O3"))) static nrc_err_t emac_w5500_transmit(es
     nrc_gpio_outputb(GPIO_TX_LED, GPIO_LED_OFF);
 #endif /* ETH_LED_TRX_BLINK */
 err:
+    if (ret != NRC_SUCCESS && tx_committed) {
+        /* Drop uncertain TX state on every post-commit failure. A failed
+         * CLOSE/OPEN leaves sock_open false for the next TX or RX retry. */
+        (void)w5500_socket_close(emac);
+        (void)w5500_socket_retry_open(emac);
+        emac->packets_remain = false;
+    }
+    xSemaphoreGiveRecursive(emac->io_lock);
     return ret;
 }
 
@@ -692,22 +977,47 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t emac_w5500_receive(esp_
 {
     nrc_err_t ret = NRC_SUCCESS;
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
+    if (xSemaphoreTakeRecursive(emac->io_lock, portMAX_DELAY) != pdTRUE)
+        return NRC_FAIL;
+    uint32_t buffer_size = *length;
     uint16_t offset = 0;
+    uint16_t frame_len = 0;
     uint16_t rx_len = 0;
     uint16_t remain_bytes = 0;
+
+    *length = 0;
     emac->packets_remain = false;
 
 #ifdef ETH_LED_TRX_BLINK
     nrc_gpio_outputb(GPIO_RX_LED, GPIO_LED_ON);
 #endif /*ETH_LED_TRX_BLINK */
-    w5500_get_rx_received_size(emac, &remain_bytes);
+    if (w5500_get_rx_received_size(emac, &remain_bytes) != NRC_SUCCESS) {
+        w5500_log_rx_diag(emac, "unstable-rsr", 0, false, 0, 0, buffer_size);
+        ret = NRC_FAIL;
+        goto err;
+    }
+    if (remain_bytes > W5500_RX_MEM_SIZE || (remain_bytes > 0 && remain_bytes < 2)) {
+        w5500_log_rx_diag(emac, "invalid-rsr", remain_bytes, false, 0, 0, buffer_size);
+        MAC_CHECK(w5500_drain_rx_buffer(emac), err, "drain RX buffer failed\n");
+        ret = NRC_FAIL;
+        goto err;
+    }
     if (remain_bytes) {
         // get current read pointer
         MAC_CHECK(w5500_read(emac, W5500_REG_SOCK_RX_RD(0), &offset, sizeof(offset)), err, "read RX RD failed\n");
         offset = __builtin_bswap16(offset);
         // read head first
-        MAC_CHECK(w5500_read_buffer(emac, &rx_len, sizeof(rx_len), offset), err, "read frame header failed\n");
-        rx_len = __builtin_bswap16(rx_len) - 2; // data size includes 2 bytes of header
+        MAC_CHECK(w5500_read_buffer(emac, &frame_len, sizeof(frame_len), offset), err, "read frame header failed\n");
+        frame_len = __builtin_bswap16(frame_len);
+        if (frame_len < 2 || frame_len > remain_bytes ||
+            (uint32_t)(frame_len - 2) > buffer_size || frame_len - 2 > ETH_MAX_PACKET_SIZE) {
+            w5500_log_rx_diag(emac, "invalid-frame", remain_bytes, true, offset,
+                              frame_len, buffer_size);
+            MAC_CHECK(w5500_drain_rx_buffer(emac), err, "drain RX buffer failed\n");
+            ret = NRC_FAIL;
+            goto err;
+        }
+        rx_len = frame_len - 2; // data size includes 2 bytes of header
         offset += 2;
         // read the payload
         MAC_CHECK(w5500_read_buffer(emac, buf, rx_len, offset), err, "read payload failed, len=%d, offset=%d\n", rx_len, offset);
@@ -718,28 +1028,30 @@ ATTR_NC __attribute__((optimize("O3"))) static nrc_err_t emac_w5500_receive(esp_
         /* issue RECV command */
         MAC_CHECK(w5500_send_command(emac, W5500_SCR_RECV, 100), err, "issue RECV command failed\n");
         // check if there're more data need to process
-        remain_bytes -= rx_len + 2;
+        remain_bytes -= frame_len;
         emac->packets_remain = remain_bytes > 0;
     }
 
     *length = rx_len;
+err:
+    xSemaphoreGiveRecursive(emac->io_lock);
 #ifdef ETH_LED_TRX_BLINK
     nrc_gpio_outputb(GPIO_RX_LED, GPIO_LED_OFF);
 #endif /* ETH_LED_TRX_BLINK */
-err:
     return ret;
 }
 
-static void emac_gpio_interrupt_init()
+static nrc_err_t emac_gpio_interrupt_init(void)
 {
-    NRC_GPIO_CONFIG gpio_config;
+    NRC_GPIO_CONFIG gpio_config = {0};
 
     V(TT_NET, "[%s] init ...\n", __func__);
 #ifdef ENABLE_ETHERNET_INTERRUPT
     gpio_config.gpio_pin = interrupt_pin;
     gpio_config.gpio_dir = GPIO_INPUT;
     gpio_config.gpio_alt = GPIO_FUNC;
-    nrc_gpio_config(&gpio_config);
+    if (nrc_gpio_config(&gpio_config) != NRC_SUCCESS)
+        return NRC_FAIL;
 
 #ifdef NRC7394
     nrc_gpio_trigger_config(INT_VECTOR0, TRIGGER_LEVEL, TRIGGER_LOW, true);
@@ -749,21 +1061,24 @@ static void emac_gpio_interrupt_init()
         V(TT_NET, "[%s] Interrupt handler installed...\n", __func__);
     } else {
         V(TT_NET, "[%s] Interrupt handler install failed...\n", __func__);
+        return NRC_FAIL;
     }
 #else // ENABLE_ETHERNET_INTERRUPT
     gpio_config.gpio_pin = interrupt_pin;
     gpio_config.gpio_dir = GPIO_INPUT;
     gpio_config.gpio_mode = GPIO_PULL_UP;
     gpio_config.gpio_alt = GPIO_FUNC;
-    nrc_gpio_config(&gpio_config);
+    if (nrc_gpio_config(&gpio_config) != NRC_SUCCESS)
+        return NRC_FAIL;
 #endif
     V(TT_NET, "[%s] return ...\n", __func__);
+    return NRC_SUCCESS;
 }
 
 #ifdef ETH_LED_TRX_BLINK
 static void emac_led_init(void)
 {
-    NRC_GPIO_CONFIG gpio_config;
+    NRC_GPIO_CONFIG gpio_config = {0};
     gpio_config.gpio_pin = GPIO_TX_LED;
     gpio_config.gpio_dir = GPIO_OUTPUT;
     gpio_config.gpio_mode = GPIO_FLOATING;
@@ -778,15 +1093,45 @@ static void emac_led_init(void)
 }
 #endif /* ETH_LED_TRX_BLINK */
 
+/* Join the RX task at its loop boundary; never delete it while DMA or
+ * stack_input still owns memory. The ISR must not outlive its argument. */
+static nrc_err_t w5500_stop_rx_task(emac_w5500_t *emac)
+{
+    /* Only init/deinit/del write rx_task_hdl after creation, so the task
+     * cannot be deleted or the handle cleared between these steps. */
+    TaskHandle_t task = emac->rx_task_hdl;
+
+    if (task && task == xTaskGetCurrentTaskHandle())
+        return NRC_FAIL;
+    if (task) {
+        emac->rx_running = false;
+        xTaskNotifyGive(task);
+        if (xSemaphoreTake(emac->rx_exit, portMAX_DELAY) != pdTRUE)
+            return NRC_FAIL;
+    }
+#ifdef ENABLE_ETHERNET_INTERRUPT
+    /* The task is parked, so it cannot unmask the IRQ again. */
+    if (isr_arg == emac) {
+        system_irq_mask(INT_VECTOR0);
+        isr_arg = NULL;
+        interrupt_vector = -1;
+    }
+#endif
+    if (task) {
+        emac->rx_task_hdl = NULL;
+        vTaskDelete(task);
+    }
+    return NRC_SUCCESS;
+}
+
 static nrc_err_t emac_w5500_init(esp_eth_mac_t *mac)
 {
     nrc_err_t ret = NRC_SUCCESS;
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
     esp_eth_mediator_t *eth = emac->eth;
 
-    isr_arg = (void *) emac;
-    /* Initialize GPIO for interrupt or polling */
-    emac_gpio_interrupt_init();
+    if (emac->rx_task_hdl)
+        return NRC_FAIL; /* already initialized */
 
 #ifdef ETH_LED_TRX_BLINK
     emac_led_init();
@@ -803,8 +1148,16 @@ static nrc_err_t emac_w5500_init(esp_eth_mac_t *mac)
     /* default setup of internal registers */
     V(TT_NET, "[%s] call w5500_setup_default\n", __func__);
     MAC_CHECK(w5500_setup_default(emac), err, "w5500 default setup failed\n");
+    /* Only a fully initialized chip and mediator may receive interrupts. */
+    emac->rx_running = true;
+    MAC_CHECK_ON_FALSE(xTaskCreate(emac_w5500_task, "w5500_tsk", emac->rx_stack_size, emac,
+                                  LWIP_TASK_PRIORITY, &emac->rx_task_hdl) == pdPASS,
+                       NRC_FAIL, err, "create RX task failed\n");
+    isr_arg = emac;
+    MAC_CHECK(emac_gpio_interrupt_init(), err, "GPIO interrupt init failed\n");
     return NRC_SUCCESS;
 err:
+    w5500_stop_rx_task(emac);
 //    gpio_isr_handler_remove(emac->int_gpio_num);
 //    gpio_reset_pin(emac->int_gpio_num);
     eth->on_state_changed(eth, ETH_STATE_DEINIT, NULL);
@@ -814,18 +1167,22 @@ err:
 static nrc_err_t emac_w5500_deinit(esp_eth_mac_t *mac)
 {
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
-    esp_eth_mediator_t *eth = emac->eth;
-    mac->stop(mac);
-//    gpio_isr_handler_remove(emac->int_gpio_num);
-//    gpio_reset_pin(emac->int_gpio_num);
-    eth->on_state_changed(eth, ETH_STATE_DEINIT, NULL);
-    return NRC_SUCCESS;
+    if (w5500_stop_rx_task(emac) != NRC_SUCCESS)
+        return NRC_FAIL;
+    nrc_err_t ret = mac->stop(mac);
+    emac->link = ETH_LINK_DOWN;
+    if (emac->eth->on_state_changed(emac->eth, ETH_STATE_DEINIT, NULL) != NRC_SUCCESS)
+        ret = NRC_FAIL;
+    return ret;
 }
 
 static nrc_err_t emac_w5500_del(esp_eth_mac_t *mac)
 {
     emac_w5500_t *emac = __containerof(mac, emac_w5500_t, parent);
-    vTaskDelete(emac->rx_task_hdl);
+    if (w5500_stop_rx_task(emac) != NRC_SUCCESS)
+        return NRC_FAIL;
+    vSemaphoreDelete(emac->rx_exit);
+    vSemaphoreDelete(emac->io_lock);
     vSemaphoreDelete(emac->spi_lock);
     vPortFree(emac);
     return NRC_SUCCESS;
@@ -836,18 +1193,24 @@ esp_eth_mac_t *esp_eth_mac_new_w5500(spi_device_t *w5500_spi, const eth_mac_conf
     esp_eth_mac_t *ret = NULL;
     emac_w5500_t *emac = NULL;
 
+    if (!w5500_spi || !mac_config)
+        return NULL;
     interrupt_pin = gpio_int_pin;
 
     I(TT_NET, "[%s] spi_dma_init ....\n", __func__);
-    spi_dma_init(w5500_spi);
+    memcpy(&w5500_spi_pio, w5500_spi, sizeof(w5500_spi_pio));
+    MAC_CHECK_ON_FALSE(spi_dma_init(w5500_spi) == 0, NULL, err, "SPI DMA init failed\n");
     _delay_ms(100);
 
     MAC_CHECK_ON_FALSE(mac_config, NULL, err, "invalid argument\n");
     emac = pvPortCalloc(1, sizeof(emac_w5500_t));
     MAC_CHECK_ON_FALSE(emac, NULL, err, "no mem for MAC instance\n");
 
+    atomic_init(&emac->rx_running, false);
+
     /* bind methods and attributes */
     emac->sw_reset_timeout_ms = mac_config->sw_reset_timeout_ms;
+    emac->rx_stack_size = mac_config->rx_task_stack_size;
     emac->parent.set_mediator = emac_w5500_set_mediator;
     emac->parent.init = emac_w5500_init;
     emac->parent.deinit = emac_w5500_deinit;
@@ -867,21 +1230,23 @@ esp_eth_mac_t *esp_eth_mac_new_w5500(spi_device_t *w5500_spi, const eth_mac_conf
     emac->parent.transmit = emac_w5500_transmit;
     emac->parent.receive = emac_w5500_receive;
     /* create mutex */
+    emac->io_lock = xSemaphoreCreateRecursiveMutex();
+    MAC_CHECK_ON_FALSE(emac->io_lock, NULL, err, "create socket lock failed\n");
     emac->spi_lock = xSemaphoreCreateMutex();
     MAC_CHECK_ON_FALSE(emac->spi_lock, NULL, err, "create lock failed\n");
     emac->link = ETH_LINK_DOWN;
 
-    /* create w5500 task */
-    I(TT_NET, "[%s] w5500_tsk running with priority: %d\n", __func__, LWIP_TASK_PRIORITY);
-    BaseType_t xReturned = xTaskCreate(emac_w5500_task, "w5500_tsk", mac_config->rx_task_stack_size, emac,
-                                       LWIP_TASK_PRIORITY, &emac->rx_task_hdl);
-    MAC_CHECK_ON_FALSE(xReturned == pdPASS, NULL, err, "create w5500 task failed\n");
+    emac->rx_exit = xSemaphoreCreateBinary();
+    MAC_CHECK_ON_FALSE(emac->rx_exit, NULL, err, "create RX exit semaphore failed\n");
     return &(emac->parent);
 
 err:
     if (emac) {
-        if (emac->rx_task_hdl) {
-            vTaskDelete(emac->rx_task_hdl);
+        if (emac->rx_exit) {
+            vSemaphoreDelete(emac->rx_exit);
+        }
+        if (emac->io_lock) {
+            vSemaphoreDelete(emac->io_lock);
         }
         if (emac->spi_lock) {
             vSemaphoreDelete(emac->spi_lock);

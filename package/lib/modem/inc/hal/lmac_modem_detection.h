@@ -9,8 +9,8 @@
 #if defined(INCLUDE_MODEM_RECOVERY)
 bool util_modem_rx_add_item(uint8_t vif_id, LMAC_RXHDR* vector, GenericMacHeader* mh, SYS_BUF *buffer);
 void util_modem_detection_init();
-void util_modem_tx_set_timer(uint64_t duration);
-void util_modem_tx_clear_timer();
+void util_modem_tx_set_timer(uint8_t ac);
+void util_modem_tx_clear_timer(uint8_t ac);
 void util_modem_tx_reset_timer();
 void util_modem_do_recovery();
 void util_do_recovery_from_rx_halt();
@@ -18,8 +18,8 @@ void util_do_recovery_from_rx_halt();
 STATIC_INLINE_FUNC(util_modem_rx_add_item, bool, return true,
 				uint8_t vif_id, LMAC_RXHDR* vector, GenericMacHeader* mh, SYS_BUF *buffer);
 STATIC_INLINE_FUNC(util_modem_detection_init, void, return);
-STATIC_INLINE_FUNC(util_modem_tx_set_timer, void, return);
-STATIC_INLINE_FUNC(util_modem_tx_clear_timer, void, return);
+STATIC_INLINE_FUNC(util_modem_tx_set_timer, void, return, uint8_t ac);
+STATIC_INLINE_FUNC(util_modem_tx_clear_timer, void, return, uint8_t ac);
 STATIC_INLINE_FUNC(util_modem_tx_reset_timer, void, return);
 STATIC_INLINE_FUNC(util_modem_do_recovery, void, return);
 STATIC_INLINE_FUNC(util_do_recovery_from_rx_halt, void, return);

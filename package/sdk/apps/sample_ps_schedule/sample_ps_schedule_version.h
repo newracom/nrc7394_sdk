@@ -32,4 +32,20 @@
 #define SAMPLE_PS_SCHEDULE_MINOR 0
 #define SAMPLE_PS_SCHEDULE_PATCH 0
 
+/*
+ * The app version is kept in normal RAM. A wakeup that runs a scheduled
+ * callback does not run user_init(), so a callback that needs the version
+ * must set it again.
+ */
+static inline void sample_ps_schedule_set_app_version(void)
+{
+	VERSION_T app_version;
+
+	app_version.major = SAMPLE_PS_SCHEDULE_MAJOR;
+	app_version.minor = SAMPLE_PS_SCHEDULE_MINOR;
+	app_version.patch = SAMPLE_PS_SCHEDULE_PATCH;
+	nrc_set_app_version(&app_version);
+	nrc_set_app_name(SAMPLE_PS_SCHEDULE_APP_NAME);
+}
+
 #endif /* __SAMPLE_PS_SCHEDULE_VERSION_H__ */

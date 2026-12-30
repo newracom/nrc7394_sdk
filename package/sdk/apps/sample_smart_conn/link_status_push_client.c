@@ -20,9 +20,6 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#include "lwip/sockets.h"
-#include "lwip/inet.h"
-#include "lwip/ip_addr.h"
 #include "api_smart_conn.h"
 #include "api_system.h"
 
@@ -38,8 +35,7 @@
 #endif
 
 /* -------------------- Configuration -------------------- */
-#define UDP_STATUS_SERVER_IP_STR        "192.168.200.1"
-#define UDP_STATUS_SERVER_PORT          5000
+/* UDP_STATUS_SERVER_IP_STR / UDP_STATUS_SERVER_PORT: link_status_push_client.h */
 #define UDP_STATUS_PERIOD_MS            (10 * 1000)
 #define UDP_STATUS_SEND_TIMEOUT_MS      2000
 #define UDP_STATUS_MAX_LEN              1024
@@ -47,13 +43,8 @@
 #define UDP_STATUS_MAX_BLACKLIST		10
 
 /* -------------------- Helpers -------------------- */
-static void set_send_timeout_ms(int fd, int timeout_ms)
-{
-	struct timeval tv;
-	tv.tv_sec = timeout_ms / 1000;
-	tv.tv_usec = (timeout_ms % 1000) * 1000;
-	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-}
+/* false: the required fields only (link_status_payload_build()) */
+static bool s_pb_full = true;
 
 #ifdef USE_NANOPB
 static void copy_mac_to_pbbytes(pb_bytes_array_t *dst, size_t dst_max, const uint8_t mac[6])
@@ -84,6 +75,10 @@ static int build_linkstatus_pb(const link_status_t *st,
 	bl_cnt = smart_connection_get_blacklist(bl, UDP_STATUS_MAX_BLACKLIST);
 	if (bl_cnt < 0) bl_cnt = 0;
 	if (bl_cnt > UDP_STATUS_MAX_BLACKLIST) bl_cnt = UDP_STATUS_MAX_BLACKLIST;
+	if (!s_pb_full) {
+		neigh_cnt = 0;
+		bl_cnt = 0;
+	}
 
 	/* mac (required) */
 	copy_mac_to_pbbytes((pb_bytes_array_t *)&msg.mac, sizeof(msg.mac.bytes), st->mac);
@@ -292,6 +287,38 @@ static int build_linkstatus_payload(const link_status_t *st,
 #endif
 }
 
+/* -------------------- Payload for another sender -------------------- */
+int link_status_payload_build(const link_status_t *st, bool full,
+			      uint8_t *out, size_t out_sz, uint32_t *out_len)
+{
+	int rc;
+
+	/* one caller at a time (the WSIO build's reporter task) */
+	s_pb_full = full;
+	rc = build_linkstatus_payload(st, out, out_sz, out_len);
+	s_pb_full = true;
+	return rc;
+}
+
+#if !defined(INCLUDE_WSIO)
+/*
+ * The lwIP build's sender: a UDP socket to the status server, every
+ * UDP_STATUS_PERIOD_MS. The WSIO build has no sockets: its reporter
+ * (wsio/multi_role_report.c, 60 s +/-10 % and on a change) sends
+ * link_status_payload_build() through sendto_network() (multi_role_wsio_comm.c).
+ */
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
+#include "lwip/ip_addr.h"
+
+static void set_send_timeout_ms(int fd, int timeout_ms)
+{
+	struct timeval tv;
+	tv.tv_sec = timeout_ms / 1000;
+	tv.tv_usec = (timeout_ms % 1000) * 1000;
+	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
 /* -------------------- UDP Push Task -------------------- */
 static void udp_status_push_client_task(void *arg)
 {
@@ -373,4 +400,5 @@ void link_status_push_client_start(void)
 		printf("Failed to create udp_status_push_client_task\n");
 	}
 }
+#endif /* !INCLUDE_WSIO */
 

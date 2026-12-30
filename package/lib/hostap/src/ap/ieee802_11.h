@@ -195,6 +195,12 @@ int get_tx_parameters(struct sta_info *sta, int ap_max_chanwidth,
 		      int ap_seg1_idx, int *bandwidth, int *seg1_idx);
 
 void auth_sae_process_commit(void *eloop_ctx, void *user_ctx);
+#ifdef CONFIG_NRC_SAE_PENDING_MAX
+unsigned int hostapd_sae_open_cap_drops(void); /* NRC */
+#endif /* CONFIG_NRC_SAE_PENDING_MAX */
+#ifdef CONFIG_NRC_SAE_ADMISSION
+unsigned int hostapd_sae_queue_full_drops(void); /* NRC */
+#endif /* CONFIG_NRC_SAE_ADMISSION */
 u8 * hostapd_eid_rsnxe(struct hostapd_data *hapd, u8 *eid, size_t len);
 size_t hostapd_eid_rnr_len(struct hostapd_data *hapd, u32 type);
 u8 * hostapd_eid_rnr(struct hostapd_data *hapd, u8 *eid, u32 type);

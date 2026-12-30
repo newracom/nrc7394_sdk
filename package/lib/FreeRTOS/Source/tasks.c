@@ -5125,13 +5125,19 @@ TCB_t *pxTCB;
 TaskHandle_t xCurrentTask;
 StackType_t *pxEndOfStack, *pxStartOfStack, *pxTaskTopOfStack;
 StackType_t xStackFillWord;
+UBaseType_t uxSavedInterruptStatus;
 
 	if ( pvFunc == NULL )
 	{
 		return;
 	}
 
-	taskENTER_CRITICAL();
+	/* Save and restore the caller's interrupt mask instead of entering a
+	critical section. configASSERT() masks interrupts without raising the
+	critical nesting count, so taskEXIT_CRITICAL() here would unmask them and
+	let the scheduler run while the asserting task spins. An assert in an ISR
+	would also trip the ISR check in vPortEnterCritical(). */
+	uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
 	if ( ( xTask == NULL ) && ( xPortIsInsideInterrupt() ) )
 	{
 		asm volatile( "mov %0, sp" : "=r" (pxEndOfStack) );
@@ -5200,7 +5206,7 @@ StackType_t xStackFillWord;
 			pxEndOfStack -= portSTACK_GROWTH;
 		}
 	}
-	taskEXIT_CRITICAL();
+	portCLEAR_INTERRUPT_MASK_FROM_ISR( uxSavedInterruptStatus );
 #endif
 }
 #endif

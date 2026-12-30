@@ -33,6 +33,23 @@ extern "C" {
 #include "nrc_types.h"
 #include "nrc_sdk.h"
 
+/**********************************************
+ * The functions below that hook Smart Connection / WSIO into the driver
+ * (INCLUDE_WIFI_API_EXT, INCLUDE_WIFI_MGMT_EVT and what comes with them)
+ * are not in a library with v1.3's feature set: the AP-only library
+ * (CONFIG_ONLY_AP, libModemAP.a) and the 2 MB library (libModem2M.a, a 2 MB
+ * build on the 65-station base). Their declarations are here in every build;
+ * an application that calls one there fails at the link on its name:
+ * nrc_wifi_scan_ex2(), nrc_wifi_scan_discover(), nrc_wifi_set_vendor_action_rx(),
+ * nrc_wifi_set_ap_auth_events(), nrc_wifi_set_join_probe_bssid(),
+ * nrc_wifi_join_pin(), nrc_wifi_join_unpin(), nrc_wifi_softap_chan_switch_freq(),
+ * nrc_wifi_get_last_deauth_rx(), nrc_wifi_get_csa_hint(),
+ * nrc_wifi_set_ch_switch_events(), nrc_wifi_sta_set_boot_listen(),
+ * nrc_wifi_sta_set_csa_hint(), nrc_wifi_set_auth_control_defer(),
+ * nrc_wifi_csa_pending(). (nrc_wifi_set_sae_retransmit() is in every library
+ * and does nothing there.)
+ ***********************************************/
+
 #define WIFI_TX_POWER_MIN            1		/* minimum value of tx power input range */
 #define WIFI_TX_POWER_MAX            30		/* maximum value of tx power input range */
 
@@ -102,7 +119,7 @@ tWIFI_STATUS nrc_wifi_set_tx_power (int vif_id, uint8_t txpower, uint8_t type);
  *
  * @param vif_id: Network interface index
  *
- * @param rssi: Pointer to a variable where the RSSI value will be stored.(in dB)
+ * @param rssi: Pointer to a variable where the RSSI value will be stored.(in dBm)
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -112,7 +129,7 @@ tWIFI_STATUS nrc_wifi_get_rssi(int vif_id, int8_t *rssi);
 /**********************************************
  * @fn  tWIFI_STATUS nrc_wifi_get_average_rssi(int vif_id, int8_t *average_rssi)
  *
- * @brief Get the average RSSI based on the latest 4 packets
+ * @brief Get the average RSSI (moving average, 25% weight for the latest beacon / auth / assoc response from the AP)
  *
  * @param vif_id: Network interface index
  *
@@ -242,7 +259,7 @@ tWIFI_STATUS nrc_wifi_set_cca_threshold (int vif_id, int cca_threshold);
  *
  * @brief Set carrier sense time and pause time
  *
- * @param cs_time: Carrier sensing time. Listen before talk (time unit: us) (0~12480)
+ * @param cs_time: Carrier sensing time. Listen before talk (time unit: us) (0, or 52~13260; 0 restores the default)
  *
  * @param pause_time: Tx pause time (time unit : us)
  *
@@ -284,9 +301,86 @@ tWIFI_STATUS nrc_wifi_disable_duty_cycle (void);
  *
  * @param time_us: available duty cycle time (us)
  *
- * @return If enabled, then true. Otherwise, false is returned.
+ * @return true if the duty cycle is enabled and Tx time is available. Otherwise, false is returned.
  ***********************************************/
 bool nrc_wifi_tx_available_duty_cycle(uint32_t *time_us);
+
+/**
+ * @fn  tWIFI_STATUS nrc_wifi_configure_beacon_monitor_milestones(int vif_id, bool enable,
+ *                                                                uint8_t pct1, uint8_t pct2, uint8_t pct3)
+ *
+ * @brief Configure milestone-based Probe Request sending.
+ *
+ *        Sends Probe Requests at configured percentages of the beacon-loss
+ *        threshold to aid recovery before full timeout.
+ *
+ *        Milestones are defined by percentage points of the threshold. Up to three
+ *        segments are supported. If `pct1 == 0`, the configuration is interpreted
+ *        as a two-segment mode and only `pct2` and `pct3` are active.
+ *
+ *        Notes:
+ *        - Percentages above 100 are clamped to 100.
+ *        - Internally, percentages are ordered non-decreasing (pct1 <= pct2 <= pct3).
+ *        - On each beacon update, milestone send-state is reset.
+ *        - If a Probe Request was already sent at the 100% milestone, a duplicate
+ *          send at the threshold boundary is suppressed.
+ *        - The disconnect comes no sooner than one beacon monitor interval
+ *          after the last Probe Request.
+ *        - Milestones are ignored while scanning or if BSSID is not enabled.
+ *
+ *
+ * @param vif_id  Network interface index.
+ * @param enable  true = enable milestone sending, false = disable.
+ * @param pct1    First milestone percentage (0~100). Set 0 to use two-segment mode.
+ * @param pct2    Second milestone percentage (1~100).
+ * @param pct3    Third milestone percentage (1~100).
+ *
+ * @return WIFI_SUCCESS on success;
+ *         WIFI_INVALID if `vif_id` is invalid, or if `enable` is true and
+ *         `pct2` or `pct3` is 0.
+ *
+ * @example
+ *  // 3-segment: 50%, 75%, 100%
+ *  nrc_wifi_configure_beacon_monitor_milestones(0, true, 50, 75, 100);
+ *
+ *  // 2-segment: 75%, 100% (pct1==0 selects two-segment mode)
+ *  nrc_wifi_configure_beacon_monitor_milestones(0, true, 0, 75, 100);
+ *
+ *  // Disable
+ *  nrc_wifi_configure_beacon_monitor_milestones(0, false, 0, 0, 0);
+ */
+tWIFI_STATUS nrc_wifi_configure_beacon_monitor_milestones(int vif_id, bool enable,
+                                                          uint8_t pct1, uint8_t pct2, uint8_t pct3);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_get_system_memory (uint8_t rx_tx, uint16_t *avail_memory, uint16_t *total_memory)
+ *
+ * @brief Get the number of system buffers of the RX or TX pool
+ *
+ * @param rx_tx: 0 for the RX pool, 1 for the TX pool
+ *
+ * @param avail_memory: Pointer to store the number of free buffers
+ *
+ * @param total_memory: Pointer to store the total number of buffers
+ *
+ * @return WIFI_SUCCESS on success, otherwise tWIFI_STATUS error code.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_system_memory (uint8_t rx_tx, uint16_t *avail_memory, uint16_t *total_memory);
+
+/**
+ * Enable bypassing beacon for a limited duration.
+ * Turns ON bypass beacon immediately and automatically turns it OFF after `seconds`.
+ * Duration unit is seconds.
+ *
+ * Special cases:
+ * - seconds == 0: Cancel any pending timer and turn bypass OFF immediately
+ *                 (no ON is performed). Use this to force-disable bypass.
+ *
+ * @param seconds Duration to keep bypass enabled (in seconds). Use 0 to disable immediately.
+ *                A duration that does not fit in the tick counter returns WIFI_INVALID.
+ * @return WIFI_SUCCESS on success, otherwise tWIFI_STATUS error code.
+ */
+tWIFI_STATUS nrc_wifi_bypass_beacon_for(uint32_t seconds);
 
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_enable_scan_random_delay(bool enable)
@@ -295,7 +389,8 @@ bool nrc_wifi_tx_available_duty_cycle(uint32_t *time_us);
  *        active Probe Request frames during scanning. This introduces
  *        a jitter (uniform random 0 ~ 2/3 dwell time) to reduce probe
  *        bursts collision patterns when multiple devices start scans
- *        simultaneously.
+ *        simultaneously. A spread scan (SCAN_CONFIG_EXT.spread) ignores it and
+ *        uses its own offset, U(0, 1/2 dwell).
  *
  * @param enable: true = enable random delay, false = disable.
  *
@@ -313,6 +408,206 @@ tWIFI_STATUS nrc_wifi_enable_scan_random_delay(bool enable);
  * @return WIFI_SUCCESS on success, otherwise tWIFI_STATUS error code.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_get_scan_random_delay(bool *enabled);
+
+/**********************************************
+ * Active-scan spread (scanner side; SCAN_CONFIG_EXT.start_delay_ms /
+ * active_dwell_ms / spread, nrc_wifi_scan_ex2()).
+ *
+ * nrc_wifi_set_active_scan_dwell(bw_mhz, ms)
+ *   Per-channel dwell of a spread active scan by channel width (1, 2, 4
+ *   MHz; 20..2000 ms). Default 300 / 250 / 200 ms: a probe sent at
+ *   U(0, d/2) plus a responder's U(0, D_r) delay (D_r = d/2 - 20 ms,
+ *   nrc_wifi_softap_set_presp_policy()) plus the response fits in d. A
+ *   shorter dwell cuts the tail of the responders' window. Passive scans
+ *   keep nrc_wifi_set_scan_dwell_time().
+ *
+ * nrc_wifi_scan_get_tries() / nrc_wifi_scan_reset_tries()
+ *   tries: consecutive spread broadcast scans for one SSID that sent a
+ *   probe and heard no probe response of that SSID (0..15). Sent in the
+ *   probe's tries IE, which a SoftAP in PROB mode answers with p(tries).
+ *   A probe response of the SSID or an association resets it.
+ *
+ * nrc_wifi_scan_set_tries_ie(oui, type)
+ *   The tries IE's identity (EID 221, len 5: OUI, type, tries): the
+ *   application's vendor OUI and an OUI type of its own, the same on the
+ *   scanners and the responders. None set (the default; NULL or 00:00:00
+ *   clears it): no probe carries the IE and a responder reads none, so
+ *   every probe counts as tries 0.
+ *
+ * nrc_wifi_rand()
+ *   The MAC-seeded generator the spread draws from, for any jitter of the
+ *   application's own (a retry's backoff, a broadcast's delay): one
+ *   generator, so nodes on one schedule never draw alike through two of
+ *   them. The start jitter of a discovery is not the application's: the
+ *   UMAC draws it from the spread settings (d_boot_s / d_rejoin_s,
+ *   nrc_wifi_scan_set_spread()). Seeded from both MACs, the RTC and the TSF.
+ *
+ * nrc_wifi_rand_seed()
+ *   Mixes the caller's own variation (a boot counter, say) into that
+ *   generator; optional. Task context (the generator state is static,
+ *   seeded on first use; no heap).
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_active_scan_dwell(uint8_t bw_mhz, uint16_t ms);
+tWIFI_STATUS nrc_wifi_get_active_scan_dwell(uint8_t bw_mhz, uint16_t *ms);
+uint8_t nrc_wifi_scan_get_tries(void);
+void nrc_wifi_scan_reset_tries(void);
+tWIFI_STATUS nrc_wifi_scan_set_tries_ie(const uint8_t oui[3], uint8_t type);
+uint32_t nrc_wifi_rand(void);
+void nrc_wifi_rand_seed(uint32_t salt);
+
+/**********************************************
+ * Active-scan spread settings: whether a device that looks for its parent /
+ * AP by itself does it by spread broadcast active scans, and with what. The
+ * scans stay per request (SCAN_CONFIG_EXT.spread); these are what an
+ * application's discovery reads - a WSIO node sets them from its discovery
+ * setting (sample_wsio_tree/wsio/wsio_node.c), Smart Connection's detached
+ * discovery reads on - and what it hands its own SoftAP's probe response
+ * policy. Not saved. AT+WSCANSPREAD, console "show scan spread".
+ *   on         discovery by spread broadcast active scans (default off)
+ *   tries_ie   spread scans carry the tries IE (default on; an identity
+ *              must be set, nrc_wifi_scan_set_tries_ie())
+ *   n          network size hint: the SoftAPs that can answer + 1 (0
+ *              unknown), for the PROB probe response policy's n
+ *   d_boot_s   with on: the first spread scan after power-up starts
+ *              U(0, d_boot_s) later
+ *   d_rejoin_s with on: the first spread scan after a lost association
+ *              starts U(0, d_rejoin_s) later
+ *   Both jitters are the UMAC's, drawn once per event (power-up, a lost
+ *   association; the next association ends either) on top of the scan's own
+ *   start_delay_ms; tries counts from the event. A scan that does not
+ *   spread (directed, pinned, fast connect, passive) gets none and leaves
+ *   the event to the next spread one. Suggested: D_boot ~ 0.15 s x the nodes
+ *   powering up together (200 -> 30 s), D_rejoin ~ 0.15 s x the largest
+ *   child count of one parent (10 s).
+ * nrc_wifi_scan_set_spread(): WIFI_INVALID out of range, WIFI_FAIL no
+ * memory (the settings live with the spread state, on the heap from the
+ * first setting other than the default).
+ ***********************************************/
+typedef struct {
+	bool		on;
+	bool		tries_ie;
+	uint16_t	n;
+	uint16_t	d_boot_s;	/* <= NRC_SCAN_SPREAD_D_BOOT_MAX_S */
+	uint16_t	d_rejoin_s;	/* <= NRC_SCAN_SPREAD_D_REJOIN_MAX_S */
+} nrc_scan_spread_t;
+#define NRC_SCAN_SPREAD_D_BOOT_MAX_S	600
+#define NRC_SCAN_SPREAD_D_REJOIN_MAX_S	300
+tWIFI_STATUS nrc_wifi_scan_set_spread(const nrc_scan_spread_t *s);
+tWIFI_STATUS nrc_wifi_scan_get_spread(nrc_scan_spread_t *s);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_scan_get_vendor_ie(int vif_id, const char *bssid,
+ *        uint32_t oui, uint8_t type, uint8_t *buf, uint16_t *len)
+ *
+ * @brief The first vendor-specific IE (EID 221) of OUI oui and type `type`
+ *        in a BSS of the last scan's results, from its beacon or probe
+ *        response, whichever the supplicant kept last.
+ *
+ * @param bssid: "xx:xx:xx:xx:xx:xx"
+ * @param oui: 24-bit OUI, e.g. 0x123456
+ * @param buf: gets the IE body: OUI(3) + type(1) + data (the layout of
+ *        vendor_ie_bcn_t.vie_data)
+ * @param len: in: size of buf, out: bytes written
+ *
+ * @return WIFI_SUCCESS, WIFI_FAIL (no such BSS or IE), WIFI_INVALID
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_scan_get_vendor_ie(int vif_id, const char *bssid, uint32_t oui,
+					 uint8_t type, uint8_t *buf, uint16_t *len);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_send_action(int vif_id, const uint8_t *da,
+ *        const uint8_t *bssid, const uint8_t *body, uint16_t len)
+ *
+ * @brief Send one Action frame from vif_id, on its current channel, with
+ *        A2 = the vif's MAC. Meant for Public Action (category 4) frames,
+ *        Vendor Specific (action 9) among them, e.g. WSIO's Rescue Probe:
+ *        broadcast to every node in range, connected or not, in or out of
+ *        our BSS. A STA vif sends it too while associated (the frame does
+ *        not go through the supplicant).
+ *
+ *        Group DA: no ACK and no retry, the call returns once the frame is
+ *        queued. Group BSSID: sent unprotected (no key is looked up), so
+ *        every receiver can read it - send nothing secret that way. A
+ *        unicast DA waits for the ACK (or the driver's TX timeout): a missing
+ *        ACK returns WIFI_TIMEOUT. A unicast BSSID with a key installed sends it protected. An
+ *        unprotected unicast robust Action is dropped by a receiver on an SAE/OWE
+ *        link (Public Action, category 4, is not; a SoftAP also ignores every category
+ *        but Public and HT from a PMF station): use group addresses for such frames to
+ *        unknown peers.
+ *
+ * @param vif_id: interface to send from
+ * @param da: A1, NULL = ff:ff:ff:ff:ff:ff
+ * @param bssid: A3, NULL = ff:ff:ff:ff:ff:ff (wildcard)
+ * @param body: the frame body from the category byte on
+ * @param len: body length, 2..NRC_WIFI_ACTION_BODY_MAX
+ *
+ * @return WIFI_SUCCESS, WIFI_TIMEOUT (unicast DA, no ACK), WIFI_INVALID,
+ *         WIFI_FAIL (no interface, no memory, no TX buffer; always without
+ *         INCLUDE_NRC_DRIVER_EVENT)
+ ***********************************************/
+#define NRC_WIFI_ACTION_BODY_MAX	256
+tWIFI_STATUS nrc_wifi_send_action(int vif_id, const uint8_t *da, const uint8_t *bssid,
+				  const uint8_t *body, uint16_t len);
+
+/**********************************************
+ * The receive side (the driver's management frame events), both off by
+ * default - the driver then hands every frame on as before.
+ *
+ * nrc_wifi_set_vendor_action_rx(oui, type)
+ *   A Public Action (category 4), Vendor Specific (action 9), of this OUI
+ *   and OUI type, heard on any vif, goes to the application as
+ *   WIFI_EVT_VENDOR_ACTION (nrc_types.h) instead of hostapd /
+ *   wpa_supplicant. One (OUI, type) at a time; oui NULL or 00:00:00: none.
+ *
+ * nrc_wifi_set_ap_auth_events(on)
+ *   WIFI_EVT_AP_AUTH_RX: every Authentication frame a SoftAP receives,
+ *   reported before hostapd handles it (hostapd takes it as before).
+ *
+ * WIFI_EVT_CHANNEL_SWITCH (nrc_wifi_set_ch_switch_events(), below; on while
+ *   Smart Connection runs): an associated STA vif followed its AP's channel
+ *   switch announcement (nrc_types.h nrc_wifi_ch_switch_t: the new S1G
+ *   frequency and bandwidth).
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_vendor_action_rx(const uint8_t oui[3], uint8_t type);
+tWIFI_STATUS nrc_wifi_set_ap_auth_events(bool on);
+
+/**********************************************
+ * nrc_wifi_set_join_probe_bssid(vif_id, bssid) (the directed scans' family
+ * with SCAN_CONFIG_EXT.bssid; WSIO turns it on)
+ *   Every scan the supplicant starts on vif_id (a join's own scans) sends
+ *   its probe request to bssid instead of broadcast, until called again
+ *   with NULL (the default: broadcast). A SoftAP answers a probe addressed
+ *   to it whatever its probe response policy. A scan with its own BSSID
+ *   (SCAN_CONFIG_EXT.bssid) keeps that one. WIFI_INVALID: bad vif, group bssid;
+ *   WIFI_FAIL: no STA interface on vif_id.
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_join_probe_bssid(int vif_id, const uint8_t *bssid);
+
+/**********************************************
+ * nrc_wifi_join_pin(vif_id, bssid, active, dwell_ms) /
+ * nrc_wifi_join_unpin(vif_id) (WSIO turns it on)
+ *   The scans of the joins on vif_id that follow (wifi_connect_with_vif(),
+ *   nrc_wifi_connect()), for a join to one known BSS, until unpinned:
+ *   - active: active whatever the passive scan mode
+ *     (nrc_wifi_set_passive_scan(), a join's scan_mode) - a BSS with its
+ *     beacon off answers a probe only; the mode as set again after;
+ *   - dwell_ms: the scan dwell at least this long (0: as set) - a beacon to
+ *     find the BSS by when its probe response is lost;
+ *   - bssid: the probe requests addressed to it (NULL: broadcast;
+ *     nrc_wifi_set_join_probe_bssid()).
+ *   Held as the SDK's services hold the modem-global settings (their own
+ *   claims stay); one pinned join at a time. Unpin after the join, whatever
+ *   its result. WIFI_INVALID: bad vif, group bssid; WIFI_FAIL: no STA
+ *   interface on vif_id or no memory (nothing pinned).
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_join_pin(int vif_id, const uint8_t *bssid, bool active, uint32_t dwell_ms);
+void nrc_wifi_join_unpin(int vif_id);
 
 /**********************************************
  * @fn tWIFI_STATE_ID nrc_wifi_get_state (int vif_id)
@@ -441,6 +736,18 @@ tWIFI_STATUS nrc_wifi_set_country (int vif_id, tWIFI_COUNTRY_CODE cc);
  ***********************************************/
 tWIFI_STATUS nrc_wifi_get_channel_bandwidth (int vif_id, uint8_t *bandwidth);
 
+/**********************************************
+ * @fn bool nrc_wifi_scan_running(void)
+ *
+ * @brief The radio is scanning: nrc_wifi_get_channel_freq() and
+ *        nrc_wifi_get_channel_bandwidth() read the radio's channel, one
+ *        radio for every vif - during a scan that is the scan's channel,
+ *        not the link's.
+ *
+ * @return true while a scan runs
+ ***********************************************/
+bool nrc_wifi_scan_running(void);
+
 
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_get_channel_freq (int vif_id, uint16_t *s1g_freq)
@@ -515,11 +822,12 @@ tWIFI_STATUS nrc_wifi_get_bssid (int vif_id, char **bssid);
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_set_bssid (int vif_id, char *bssid)
  *
- * @brief Set BSSID of AP that STA wants to connect
+ * @brief Set BSSID of AP that STA wants to connect.
+ *        To clear the BSSID filter (allow any BSSID), pass NULL, "", "any" or "00:00:00:00:00:00".
  *
  * @param vif_id: Network interface index
  *
- * @param bssid: BSSID
+ * @param bssid: BSSID string (e.g. "AA:BB:CC:DD:EE:FF"), or NULL/""/"any"/all-zeros to clear
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -620,9 +928,12 @@ tWIFI_STATUS nrc_wifi_set_pmk(int vif_id, char *pmk);
  * @param vif_id: Network interface index
  *
  * @param sae_pwe: SAE mechanism for PWE derivation
- *                 0 = hunting-and-pecking loop only (default without password identifier)
- *                 1 = hash-to-element only (default with password identifier)
- *                 2 = both hunting-and-pecking loop and hash-to-element enabled
+ *                 0 = hunting-and-pecking loop only
+ *                 1 = hash-to-element only
+ *                 2 = both hunting-and-pecking loop and hash-to-element enabled (NRC default)
+ *
+ * @note Set this before connecting, while the interface is initialized,
+ *       disconnected, or configured as a SoftAP.
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -636,13 +947,38 @@ tWIFI_STATUS nrc_wifi_set_sae_pwe (int vif_id, int sae_pwe);
  * @param vif_id: Network interface index
  *
  * @param sae_pwe: SAE mechanism for PWE derivation
- *                 0 = hunting-and-pecking loop only (default without password identifier)
- *                 1 = hash-to-element only (default with password identifier)
- *                 2 = both hunting-and-pecking loop and hash-to-element enabled
+ *                 0 = hunting-and-pecking loop only
+ *                 1 = hash-to-element only
+ *                 2 = both hunting-and-pecking loop and hash-to-element enabled (NRC default)
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_get_sae_pwe (int vif_id, int *sae_pwe);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_set_sae_groups (int vif_id, const char *sae_groups)
+ *
+ * @brief Set the preference list of enabled groups for SAE (e.g. "19" or "19 20 21")
+ *
+ * @param vif_id: index of virtual interface
+ * @param sae_groups: space-separated SAE group id list string
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_sae_groups (int vif_id, const char *sae_groups);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_get_sae_groups (int vif_id, char *sae_groups, int len)
+ *
+ * @brief Get the current preference list of enabled groups for SAE
+ *
+ * @param vif_id: index of virtual interface
+ * @param sae_groups: buffer to receive the SAE group id list string
+ * @param len: size of the sae_groups buffer
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_sae_groups (int vif_id, char *sae_groups, int len);
 
 
 /**********************************************
@@ -654,8 +990,8 @@ tWIFI_STATUS nrc_wifi_get_sae_pwe (int vif_id, int *sae_pwe);
  *
  * @param ndp_preq: 0 = disable, 1 = enable
  *
-+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
-+ ***********************************************/
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
 tWIFI_STATUS nrc_wifi_get_ndp_preq(int vif_id, bool *ndp_preq);
 
 
@@ -682,7 +1018,7 @@ tWIFI_STATUS nrc_wifi_set_ndp_preq(int vif_id, int ndp_preq);
  *	@param	vif_id		Network interface index (VIF).
  *	@param	out_list	[OUT] Pointer to heap-allocated array of frequencies (MHz).
  *						On success and out_count>0, *out_list is non-NULL and must be freed
- *						by calling nrc_wifi_scan_freq_free().
+ *						by calling nrc_wifi_get_scan_freq_free().
  *	@param	out_count	[OUT] Number of valid entries in *out_list.
  *
  *	@return	If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
@@ -786,7 +1122,7 @@ tWIFI_STATUS nrc_wifi_get_aid (int vif_id, int *aid);
 /**********************************************
  * @fn     tWIFI_STATUS nrc_wifi_scan_ex(const SCAN_CONFIG *cfg)
  *
- * @brief  Unified Wi-Fi scan API (async)
+ * @brief  Unified Wi-Fi scan API (sync: block until scan is done or timeout_ms)
  *
  * @param  cfg: Pointer to SCAN_CONFIG
  *         - vif_id: Network interface index
@@ -799,6 +1135,68 @@ tWIFI_STATUS nrc_wifi_get_aid (int vif_id, int *aid);
  *
  **********************************************/
 tWIFI_STATUS nrc_wifi_scan_ex(const SCAN_CONFIG *cfg);
+
+/**********************************************
+ * @fn     tWIFI_STATUS nrc_wifi_scan_ex2(const SCAN_CONFIG_EXT *cfg)
+ *
+ * @brief  nrc_wifi_scan_ex() with the extensions of SCAN_CONFIG_EXT
+ *         (nrc_types.h): a probe to one BSSID, the active-scan spread, an
+ *         abort flag.
+ *
+ * @param  cfg: Pointer to SCAN_CONFIG_EXT (SCAN_CONFIG_EXT_INIT())
+ *         - base: as nrc_wifi_scan_ex(); base.timeout_ms also covers
+ *           start_delay_ms and a spread scan's boot / rejoin jitter (added here)
+ *         - bssid, start_delay_ms, active_dwell_ms, pin_freq, spread, cancel:
+ *           see SCAN_CONFIG_EXT; all 0 / NULL = nrc_wifi_scan_ex()
+ *
+ * @return If success, then WIFI_SUCCESS. WIFI_ABORTED: *cancel became true.
+ *         Otherwise, error code(tWIFI_STATUS) is returned.
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ **********************************************/
+tWIFI_STATUS nrc_wifi_scan_ex2(const SCAN_CONFIG_EXT *cfg);
+
+/**********************************************
+ * @fn     tWIFI_STATUS nrc_wifi_scan_discover(...)
+ *
+ * @brief  Discovery by probe, the active-scan spread's consumer for any
+ *         application (Smart Connection's dynamic relay and the WSIO node
+ *         runner use it): one broadcast active scan for ssid with the
+ *         spread on (SCAN_CONFIG_EXT.spread: the tries IE, the responders'
+ *         p(tries); nrc_wifi_scan_set_spread()), active even in the passive
+ *         scan mode (the mode is put back), timeout sized from the scan
+ *         channels and the longest active dwell. Then cb once for every BSS
+ *         of ssid in the results, with the vendor IE of (vendor_oui,
+ *         vendor_type) from its probe response or the beacon the supplicant
+ *         kept (vie NULL: none). When and how often is the caller's; the
+ *         start jitter is not: the first spread scan after power-up or
+ *         after a lost association waits U(0, d_boot_s) / U(0, d_rejoin_s)
+ *         of nrc_wifi_scan_set_spread() (the UMAC, once per event).
+ *
+ * @param  ssid: NULL - every SSID (a wildcard probe), cb for every BSS
+ * @param  pin_freq: a channel first (0 none); cancel: WIFI_ABORTED, cb not
+ *         called; heard (may be NULL): the BSSs of ssid
+ *
+ * @return the scan's status (WIFI_TIMEOUT keeps what it heard)
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ **********************************************/
+#define NRC_WIFI_DISC_VIE_MAX	96
+typedef struct {
+	const char *bssid_str;		/* "xx:xx:...", valid during the call */
+	uint8_t bssid[6];
+	int8_t rssi;
+	const uint8_t *vie;		/* OUI + type + payload, valid during the call */
+	uint16_t vie_len;
+	uint16_t freq;			/* its channel, the scan result's (S1G, 100 kHz) */
+	uint8_t bw;			/* that channel's bandwidth, MHz (0: not known) */
+	const char *ssid;		/* its SSID, valid during the call */
+} nrc_wifi_disc_bss_t;
+typedef void (*nrc_wifi_disc_cb_t)(const nrc_wifi_disc_bss_t *b, void *ctx);
+tWIFI_STATUS nrc_wifi_scan_discover(int vif_id, const char *ssid, uint16_t pin_freq,
+				    volatile const bool *cancel,
+				    uint32_t vendor_oui, uint8_t vendor_type,
+				    nrc_wifi_disc_cb_t cb, void *ctx, int *heard);
 
 
 /**********************************************
@@ -817,7 +1215,7 @@ tWIFI_STATUS nrc_wifi_scan (int vif_id);
  * @fn tWIFI_STATUS nrc_wifi_scan_ssid (int vif_id, char *ssid)
  *
  * @brief Start scan procedure (sync: block until scan is done)
- *         It assigns one scan result slot specifically for the specified SSID
+ *         Probe requests carry the specified SSID
  *
  * @param vif_id: Network interface index
  *
@@ -831,7 +1229,7 @@ tWIFI_STATUS nrc_wifi_scan_ssid (int vif_id, char *ssid);
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_scan_timeout (int vif_id, uint32_t timeout, char *ssid)
  *
- * @brief Start scan procedure (async)
+ * @brief Start scan procedure (sync: block until scan is done or timeout)
  *
  * @param vif_id: Network interface index
  *
@@ -918,6 +1316,22 @@ tWIFI_STATUS nrc_wifi_select_network(int vif_id);
  ***********************************************/
 tWIFI_STATUS nrc_wifi_connect(int vif_id, uint32_t timeout);
 
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_connect_ex(int vif_id, uint32_t timeout, uint32_t flags)
+ *
+ * @brief nrc_wifi_connect() with flags:
+ *        NRC_WIFI_CONNECT_F_NO_AUTH_CONTROL - this connect sends its
+ *        Authentication frames without the distributed auth control delay
+ *        (the AP's Authentication Control IE): for a join that is no part
+ *        of a crowd - a station that moves while connected (Smart
+ *        Connection's roams). Set once this call owns the attempt (the
+ *        state was DISCONNECTED), cleared when it returns: a call refused
+ *        at once leaves nothing, and another caller's connect never gets
+ *        it. No effect without auth control.
+ ***********************************************/
+#define NRC_WIFI_CONNECT_F_NO_AUTH_CONTROL	0x01u
+tWIFI_STATUS nrc_wifi_connect_ex(int vif_id, uint32_t timeout, uint32_t flags);
+
 
 /**********************************************
  * @fn int nrc_wifi_disconnect (int vif_id, uint32_t timeout)
@@ -997,7 +1411,7 @@ tWIFI_STATUS nrc_wifi_wps_cancel (int vif_id);
  * @param bw: specify the bandwidth for a wireless connection
  *              (0(BW is selected Automatically), 1(WIFI_1M), 2(WIFI_2M), 4(WIFI_4M))
  *
- * @param mode: security mode (tWIFI_SECURITY)
+ * @param sec_mode: security mode (tWIFI_SECURITY)
  *
  * @param password: PASSWORD
  *
@@ -1015,9 +1429,9 @@ tWIFI_STATUS nrc_wifi_softap_set_conf (int vif_id, char *ssid, uint16_t s1g_freq
  *
  * @param vif_id: Network interface index
  *
- * @param period: bss max idle period. (period value should be between 0 and 2,147,483,647)
+ * @param period: bss max idle period in seconds. (period value should be between 0 and 163,830,000; 0: disabled)
  *
- * @param retry_cnt: retry count for receiving keep alive packet from STA. (retry_cnt value should be between 1 and 100)
+ * @param retry_cnt: retry count for receiving keep alive packet from STA. (retry_cnt value should be between 0 and 100)
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -1045,7 +1459,7 @@ tWIFI_STATUS nrc_wifi_softap_get_max_num_sta(int vif_id, uint8_t *max_sta_num);
  *
  * @param vif_id: Network interface index
  *
- * @param max_sta_num: max station number. (Max 10)
+ * @param max_sta_num: max station number. (1 to MAX_STA, default MAX_STA; a larger value is reduced to MAX_STA)
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -1204,21 +1618,53 @@ uint16_t nrc_wifi_child_node_list(int vif_id, uint8_t (*bssid_list)[6], uint8_t 
 
  * @param sta: STAs' information (state/addr/aid/SNR/RSSI)
  *
- * @return If enabled, then WIFI_SUCCESS. Otherwise, WIFI_FAIL is returned.
+ * @return If found, then WIFI_SUCCESS. WIFI_FAIL_SOFTAP_NOSTA if no station has this address
+ *         (also if vif_id is not a SoftAP), otherwise an error code(tWIFI_STATUS) is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_softap_get_sta_by_addr(int vif_id, uint8_t *addr, STA_INFO *sta);
 
 
 /**********************************************
- * @fn tWIFI_STATUS nrc_wifi_softap_get_sta_num(int vif_id)
+ * @fn uint16_t nrc_wifi_softap_get_sta_num(int vif_id)
  *
- * @brief get number of STA associated (only for AP)
+ * @brief get number of station entries (only for AP)
  *
  * @param vif_id: Network interface index
  *
- * @return number of STA associated
+ * @return number of station entries
  ***********************************************/
 uint16_t nrc_wifi_softap_get_sta_num(int vif_id);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_set_beacon(int vif_id, bool on)
+ *
+ * @brief Switch the SoftAP's beacon off or back on while the SoftAP stays
+ *        up (BSS, stations, keys, hostapd untouched). Off skips the beacon
+ *        at each TBTT and nothing else: the TBTT, the beacon interval and
+ *        BI offset, the TSF, the DTIM count and the group frames sent at
+ *        the DTIM go on as before; the beacon templates hostapd keeps
+ *        sending are kept. On beacons again from the next TBTT, from the
+ *        latest template - only on a SoftAP that is up (a stopped one
+ *        stays silent until its own start). Probe responses (the probe
+ *        response offload) do not depend on the beacon: a SoftAP with its
+ *        beacon off still answers probes and takes authentications.
+ *
+ *        Sticky: off holds over a SoftAP stop / start, a channel restart,
+ *        a hostapd beacon update and a modem recovery, until switched on;
+ *        it may be set before the SoftAP starts (a fast connect restore
+ *        that must not beacon). Default on. Non-blocking (no hostapd call),
+ *        any task.
+ *
+ * @param vif_id: the SoftAP's interface
+ * @param on: true = beacon, false = no beacon
+ *
+ * @return WIFI_SUCCESS, WIFI_INVALID (vif_id)
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_set_beacon(int vif_id, bool on);
+/** true unless switched off with nrc_wifi_softap_set_beacon() */
+bool nrc_wifi_softap_get_beacon(int vif_id);
+/** TBTTs whose beacon was skipped (switched off) since boot; 16 bits, wraps */
+uint16_t nrc_wifi_softap_get_beacon_skipped(int vif_id);
 
 /**********************************************
  * @fn uint16_t nrc_wifi_child_node_num(int vif_id)
@@ -1235,7 +1681,7 @@ uint16_t nrc_wifi_child_node_num(int vif_id);
 /**********************************************
  * @fn    tWIFI_STATUS nrc_wifi_softap_get_beacon_interval(int vif_id, uint16_t *beacon_interval)
  *
- * @brief Get beacon interval for softAP(default: 100)
+ * @brief Get beacon interval set for softAP (0 if not set: the softAP then uses 100)
  *
  * @param vif_id: Network interface index
  *
@@ -1261,7 +1707,164 @@ tWIFI_STATUS nrc_wifi_softap_set_beacon_interval(int vif_id, uint16_t beacon_int
 
 
 /**********************************************
- * @fn     tWIFI_STATUS nrc_wifi_softap_set_dtim_period(int vif_id, uint16_t period)
+ * @fn     tWIFI_STATUS nrc_wifi_softap_set_sae_anti_clogging(int vif_id, uint16_t threshold)
+ *
+ * @brief Set the running SoftAP's SAE anti-clogging threshold: the number of
+ *        SAE sessions open in parallel before the AP asks for a token
+ *        (default: 100, or SOFTAP_SAE_ANTI_CLOGGING_THRESHOLD (200) in a
+ *        many-station SoftAP build; 0 asks always). Call after the SoftAP
+ *        has started.
+ *
+ * @param vif_id: Network interface index
+ *
+ * @param threshold: open SAE sessions
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ *         WIFI_FAIL when no SoftAP is running.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_set_sae_anti_clogging(int vif_id, uint16_t threshold);
+
+
+/*
+ * The many-station SoftAP settings (sdk/apps/wifi_common/
+ * softap_many_sta_profile.mk) at run time. Each starts from its build value
+ * and exists only with it (-1 from the get: not in this build); global,
+ * every SoftAP of the device; not saved (a reboot starts from the build
+ * values again). Read where they act, so a change takes effect at once:
+ *   sae_queue_max      SOFTAP_SAE_QUEUE_MAX: SAE commits in hostapd's queue
+ *                      (0: hostapd's own size, ..MAX_STA). Keep it x 1.3 s
+ *                      within the stations' SAE timeout.
+ *   sae_pending_max    SOFTAP_SAE_PENDING_MAX: open SAE sessions and commits
+ *                      waiting in the driver (0: no cap, ..MAX_STA)
+ *   sae_min_free_heap  SOFTAP_SAE_MIN_FREE_HEAP: bytes of free heap under
+ *                      which a new SAE commit is dropped (0: none, ..65535)
+ *   sae_min_free_block SOFTAP_SAE_MIN_FREE_BLOCK: the same for the largest
+ *                      free piece of the heap (0: none, ..16384)
+ *   fc_restore_reap_s  SOFTAP_FC_RESTORE_REAP_S: s after a fast connect
+ *                      restore the stations not heard are expired (0: off,
+ *                      ..65535; a window in progress takes the new value)
+ *   gtk_rekey_pace_ms  GTK_REKEY_PACE_MS: ms between two stations' Group M1
+ *                      of a group rekey round (0..10000)
+ *   pmksa_max          SOFTAP_PMKSA_MAX: PMKSA cache entries of a SoftAP
+ *                      (the build's SOFTAP_SAE_PENDING_MAX..MAX_STA; a
+ *                      lower value drops the excess at the next new entry)
+ *   sae_min_free_block: with no commit waiting and none let in for 10 s,
+ *                      one goes in under it
+ * Not here, run-time already: the anti-clogging threshold
+ * (nrc_wifi_softap_set_sae_anti_clogging()), the auth control
+ * (nrc_wifi_set_auth_control_param()), the BSS max idle
+ * (nrc_wifi_softap_set_bss_max_idle()), the group rekey period
+ * (nrc_wifi_softap_set_group_rekey_period()), max_num_sta.
+ */
+typedef struct {
+	int32_t sae_queue_max;
+	int32_t sae_pending_max;
+	int32_t sae_min_free_heap;
+	int32_t sae_min_free_block;
+	int32_t fc_restore_reap_s;
+	int32_t gtk_rekey_pace_ms;
+	int32_t pmksa_max;
+} nrc_softap_many_sta_t;
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_get_many_sta(nrc_softap_many_sta_t *cfg)
+ *
+ * @brief The many-station SoftAP settings in force (above): -1 for one not
+ *        in this build.
+ *
+ * @return WIFI_SUCCESS, WIFI_INVALID (cfg NULL), WIFI_FAIL (not a many-station SoftAP build)
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_get_many_sta(nrc_softap_many_sta_t *cfg);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_set_many_sta(const nrc_softap_many_sta_t *cfg)
+ *
+ * @brief Set the many-station SoftAP settings (above): a field of -1 stays
+ *        as it is. All or nothing: a field out of its range, or not in this
+ *        build, sets none.
+ *
+ * @return WIFI_SUCCESS, WIFI_INVALID (cfg NULL, a field out of range or not
+ *         in this build), WIFI_FAIL (not a many-station SoftAP build)
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_set_many_sta(const nrc_softap_many_sta_t *cfg);
+
+/**********************************************
+ * @fn     void nrc_wifi_set_sae_auth_timeout(uint32_t seconds)
+ *
+ * @brief  The STA's SAE authentication timeout: how long wpa_supplicant waits
+ *         from its commit for the AP's answers before it gives the attempt up
+ *         (and, in a connect, rescans and commits again). A WSIO node of a
+ *         tree in a join storm sets it longer than the 8 s default: the root
+ *         answers late, and every retry is one more commit for it.
+ *         Global, read at each SAE start.
+ *
+ * @param  seconds: the timeout, s; 0 the build's (CONFIG_SME_SAE_AUTH_TIMEOUT, 8)
+ *
+ * @return none
+ ***********************************************/
+void nrc_wifi_set_sae_auth_timeout(uint32_t seconds);
+uint32_t nrc_wifi_get_sae_auth_timeout(void);
+
+/**********************************************
+ * @fn     void nrc_wifi_set_sae_retransmit(bool commit, bool confirm)
+ *
+ * @brief  The STA's SAE frames sent again while the AP's answer is out,
+ *         within the SAE timeout: a commit as it was 2 and 4 s after it, a
+ *         confirm (send-confirm one higher) 1, 2 and 4 s after it; ended by
+ *         the first SAE frame from the AP. Builds with CONFIG_NRC_SAE_RETRANS
+ *         (make CONFIG_SMART_CONN = 2, Smart Connection's extensions; WSIO
+ *         builds): both off by default (v1.3); Smart Connection turns both
+ *         on from start_smart_connection() to stop_smart_connection()
+ *         unless this was called before - the application's choice stays.
+ *         A no-op without. Not saved.
+ *         The confirm's needs an AP that answers a confirm in Accepted (this
+ *         SDK's SoftAP from the same change, CONFIG_NRC_SAE_FIX): an older
+ *         one refuses it (status 1, the attempt fails) - off for nodes whose
+ *         root is not updated.
+ *
+ * @param  commit: the commit sent again
+ * @param  confirm: the confirm sent again
+ *
+ * @return none
+ ***********************************************/
+void nrc_wifi_set_sae_retransmit(bool commit, bool confirm);
+
+/**********************************************
+ * @fn     void nrc_wifi_set_keep_alive_max(uint32_t seconds)
+ *
+ * @brief  The STA's keep-alive (QoS Null to the AP that advertised a BSS max
+ *         idle period) at most every this many seconds. Without it the STA
+ *         sends one per idle period minus 1.5 s, counted in 1000 TU - later
+ *         than an NRC SoftAP, which counts seconds, expires a silent STA.
+ *         A station that sends nothing on its own for minutes sets it.
+ *         Global, read when the keep-alive timer re-arms (each association,
+ *         each keep-alive).
+ *
+ * @param  seconds: the longest period, s; 0 the AP's idle period only
+ *
+ * @return none
+ ***********************************************/
+void nrc_wifi_set_keep_alive_max(uint32_t seconds);
+uint32_t nrc_wifi_get_keep_alive_max(void);
+
+/**********************************************
+ * @fn     tWIFI_STATUS nrc_wifi_get_bss_max_idle(int vif_id, uint32_t *period)
+ *
+ * @brief  A STA's BSS max idle period as its AP gave it (the BSS Max Idle
+ *         Period element of the (Re)Association Response; a power save
+ *         restore's record): what the keep-alive above runs from.
+ *
+ * @param  vif_id: the STA's vif
+ * @param  period: in 1000 TU (1.024 s; an NRC SoftAP advertises its
+ *         seconds setting as this number); 0: none given, or not associated
+ *
+ * @return WIFI_SUCCESS, WIFI_INVALID (a bad vif, a SoftAP's, period NULL)
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_bss_max_idle(int vif_id, uint32_t *period);
+
+
+/**********************************************
+ * @fn     tWIFI_STATUS nrc_wifi_softap_set_dtim_period(int vif_id, uint8_t period)
  *
  * @brief Configure the DTIM period for the SoftAP interface.
  *
@@ -1272,6 +1875,38 @@ tWIFI_STATUS nrc_wifi_softap_set_beacon_interval(int vif_id, uint16_t beacon_int
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_softap_set_dtim_period(int vif_id, uint8_t period);
+
+
+/**********************************************
+ * @fn     tWIFI_STATUS nrc_wifi_softap_chan_switch(int vif_id, uint8_t count, uint16_t channel)
+ *
+ * @brief Trigger CSA(Channel Switch Announcement) on the SoftAP interface.
+ *
+ * @param vif_id: Network interface index
+ *
+ * @param count: Number of beacon intervals before channel switch
+ *
+ * @param channel: Target non-S1G channel number for CSA IE
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_chan_switch(int vif_id, uint8_t count, uint16_t channel);
+
+/**********************************************
+ * @fn     tWIFI_STATUS nrc_wifi_softap_chan_switch_freq(int vif_id, uint8_t count,
+ *                                                       uint16_t s1g_freq, uint8_t bw)
+ *
+ * @brief nrc_wifi_softap_chan_switch() to an S1G frequency (100 kHz units,
+ *        e.g. 9025 = 902.5 MHz) at bw
+ *        (MHz; 0: the frequency's own entry), as a scan result gives it.
+ *
+ * @return WIFI_INVALID for a frequency not in the country's plan, else as
+ *         nrc_wifi_softap_chan_switch()
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_chan_switch_freq(int vif_id, uint8_t count, uint16_t s1g_freq,
+					      uint8_t bw);
 
 
 /**********************************************
@@ -1317,13 +1952,11 @@ tWIFI_STATUS nrc_wifi_unregister_event_handler (int vif_id, event_callback_fn fn
 
 
 /**********************************************
- * @fn tNET_ADDR_STATUStWIFI_STATUS nrc_addr_get_state (int vif_id)
+ * @fn tNET_ADDR_STATUS nrc_addr_get_state (int vif_id)
  *
  * @brief Get IP address setting state
  *
  * @param vif_id: Network interface index
- *
- * @param state: Address setting state
  *
  * @return IP address setting state
  ***********************************************/
@@ -1347,7 +1980,8 @@ tWIFI_STATUS nrc_wifi_get_ip_mode (int vif_id, tWIFI_IP_MODE* mode);
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_set_ip_mode (int vif_id, tWIFI_IP_MODE mode, char* ip_addr)
  *
- * @brief Enable DHCP client or set static IP
+ * @brief Store the IP address mode (read by nrc_wifi_get_ip_mode() and nrc_wifi_stop_dhcp_client();
+ *        nrc_wifi_set_ip_address() takes its own mode and address arguments)
  *
  * @param vif_id: Network interface index
  *
@@ -1363,7 +1997,7 @@ tWIFI_STATUS nrc_wifi_set_ip_mode (int vif_id, tWIFI_IP_MODE mode, char* ip_addr
 /**********************************************
  * @fn  tWIFI_STATUS nrc_wifi_get_ip_address (int vif_id, char **ip_addr)
  *
- * @brief Get IP address. Start DHCP or set static IP (Sync: block until getting IP)
+ * @brief Get the current IP address
  *
  * @param vif_id: Network interface index
  *
@@ -1383,7 +2017,8 @@ tWIFI_STATUS nrc_wifi_get_ip_address (int vif_id, char **ip_addr);
  *
  * @param mode: WIFI_STATIC_IP or WIFI_DYNAMIC_IP
  *
- * @param timeout : Wait timeout if WIFI_DYNAMIC_IP is selected. This value ignored for WIFI_STATIC_IP.
+ * @param timeout : seconds for which the DHCP result is monitored in the background if WIFI_DYNAMIC_IP is selected
+ *                  (0: no limit; the call does not wait). This value ignored for WIFI_STATIC_IP.
  *
  * @param ipaddr: IP address for static IP
  *
@@ -1439,7 +2074,7 @@ tWIFI_STATUS nrc_wifi_get_dns_address (int vif_id, char **dns1_addr, char **dns2
 
 
 /**********************************************
- * @fn tWIFI_STATUS nrc_wifi_add_etharp (int vif_id, const char *addr, char *bssid)
+ * @fn tWIFI_STATUS nrc_wifi_add_etharp (int vif_id, const char *addr, char *mac_addr)
  *
  * @brief Add AP's ARP cache manually
  *
@@ -1518,15 +2153,16 @@ tWIFI_STATUS nrc_wifi_set_passive_scan(bool passive_scan_on);
 
 
 /**********************************************
- * @fn tWIFI_STATUS nrc_wifi_set_scan_dwell_time(uint32_t time)
+ * @fn tWIFI_STATUS nrc_wifi_set_scan_dwell_time(int vif_id, uint32_t time_ms)
  *
- * @brief set scan dwell time
+ * @brief set scan dwell time (STA only)
  *
  * @param vif_id: Network interface index
  *
- * @param time (ms)
+ * @param time_ms (ms, at least 100)
  *
- * @return If enabled, then WIFI_SUCCESS. Otherwise, WIFI_FAIL is returned.
+ * @return If success, then WIFI_SUCCESS. WIFI_INVALID for an invalid vif_id or time_ms below 100,
+ *         otherwise WIFI_FAIL is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_set_scan_dwell_time(int vif_id, uint32_t time_ms);
 
@@ -1623,6 +2259,21 @@ void nrc_wifi_set_4address_bcmc_as_uni(bool value);
 bool nrc_wifi_get_4address_bcmc_as_uni(void);
 
 /**********************************************
+ * @fn uint32_t nrc_wifi_get_bcmc_3addr_skipped(void)
+ *
+ * @brief The SoftAP's group frames sent without their 3-address copy.
+ *
+ * In four-address mode a group frame of the SoftAP goes as a pair: a
+ * 3-address frame for its 3-address stations and a 4-address frame for the
+ * others. The rule that left the 3-address frame out while every station
+ * was 4-address is gone (a hop-1 node received fewer group frames with the
+ * 4-address frame alone); kept for the API.
+ *
+ * @return 0
+ ***********************************************/
+uint32_t nrc_wifi_get_bcmc_3addr_skipped(void);
+
+/**********************************************
  * @fn nrc_wifi_set_ap_dhcp_forward_block
  *
  * @brief Enable or disable suppression of downstream DHCP rebroadcast in SoftAP
@@ -1667,7 +2318,7 @@ uint16_t nrc_get_hw_version(void);
  *
  * @brief Get guard interval type
  *
- * @param gi : Guard interval (Long GI:0, Short GI:1)
+ * @param gi : Guard interval (Long GI:0, Short GI:1, automatic (default): WIFI_GI_UNKNOWN(-1))
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -1714,7 +2365,8 @@ tWIFI_STATUS nrc_wifi_set_beacon_loss_detection(int vif_id, bool enable, uint8_t
  * @param listen_interval: listen interval
  *                      Listen Interval Time (us) = listen_interval * beacon_interval * 1TU (1024 us)
  *
- * @param interval_ms : listen interval_ms
+ * @param interval_ms : listen interval time in TU (listen_interval * short beacon interval of the AP,
+ *                      which is its beacon interval if the AP does not use short beacons)
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
@@ -1729,7 +2381,7 @@ tWIFI_STATUS nrc_wifi_get_listen_interval(int vif_id, uint16_t *listen_interval,
  *
  * @param vif_id: Network interface index
  *
- * @param listen_interval: listen interval
+ * @param listen_interval: listen interval (1 ~ 65535; 0 returns WIFI_FAIL)
  *                      Listen Interval Time (us) = listen_interval * beacon_interval * 1TU (1024 us)
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
@@ -1786,11 +2438,98 @@ tWIFI_STATUS nrc_wifi_set_enable_auth_control(int vif_id, bool enable);
  *
  * @brief enable fast connect ((STA ONLY) connection recovery by information in flash)
  *
- * @param enable : true(enable), false(disable)
+ * A SoftAP gets its record (ap.dat) only if fast connect is on when it
+ * starts: a WSIO root or relay application enables fast connect before it
+ * starts its SoftAP.
  *
- * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ * A STA record of another network (the image's SSID or security changed) is
+ * not restored when the application gives its network at boot:
+ * nrc_get_fc_net_config() (wifi_common defines it; an application without
+ * wifi_common defines its own - with wifi_common as well, the link fails on
+ * the duplicate). Without it, the application calls nrc_wifi_set_ssid() and
+ * nrc_wifi_set_security() whether or not nrc_wifi_get_state() is CONNECTED:
+ * on a restored link of another SSID or security they drop the record and
+ * the link (waiting up to 5 s for the disconnect), and the connect that
+ * follows joins the new network. An SAE password is compared when it is
+ * shorter than 32 characters; a WPA2-PSK passphrase is not (the record keeps
+ * its PMK only): a new PSK passphrase on the same SSID is not detected.
+ *
+ * A STA restored by fast connect learns its AP's auth control (DAC) as a
+ * STA connected by its application does (since ACSW-104: its network's
+ * SSID was not given to the driver and no AP's DAC was learnt): with
+ * nrc_wifi_set_enable_auth_control() on, its (re)joins - a sensor's or an
+ * EPD's wake from deep sleep among them - wait the DAC delay the AP
+ * advertises before their first Authentication frame.
+ *
+ * Where the SoftAP record is kept on the heap (the 65- and the 210-station
+ * bases), enabling it again after a deep-sleep wake runs the first-enable
+ * steps again (the IP record is reset, LittleFS mounted, ip.dat written):
+ * a STA that sleeps enables it once, not at every wake.
+ *
+ * Disable erases the fast connect records (STA, SoftAP, IP) from the flash,
+ * also when fast connect was not in use at this boot (a record an earlier
+ * boot or image wrote would otherwise be restored by a later boot that wants
+ * fast connect): the LittleFS volume is then mounted for the erase, mount
+ * only (a volume that does not mount is never formatted).
+ *
+ * @param enable : true(enable), false(disable and erase the records)
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned
+ *         (disable: an erase failed, or the volume did not mount and the
+ *         records could not be checked).
  ***********************************************/
 tWIFI_STATUS nrc_wifi_set_fast_connect(bool value);
+
+/**********************************************
+ * @fn  void nrc_wifi_fast_connect_seal(void)
+ *
+ * @brief No fast connect record is written until the next boot (an erase
+ *        still is): an application that erased them and runs on - a clean
+ *        that waits for a power cycle - keeps them erased. The SDK's other
+ *        fast connect state is not saved meanwhile either (Smart
+ *        Connection's saved path). No-op without
+ *        CONFIG_FAST_CONNECT.
+ ***********************************************/
+void nrc_wifi_fast_connect_seal(void);
+
+/**********************************************
+ * @fn  void nrc_wifi_fast_connect_channel_switched(void)
+ *
+ * @brief The radio followed a channel switch announcement - a SoftAP's own
+ *        (nrc_wifi_softap_chan_switch(), once its count ran out) or the
+ *        parent's a STA followed, and a relay SoftAP with it: the fast
+ *        connect records take the channel the radio is on now, written a
+ *        debounce period later, or a boot would restore the old channel.
+ *        The firmware does it by itself at every switch (with
+ *        WIFI_EVT_CHANNEL_SWITCH for a STA); a call is only needed to write
+ *        them again. No-op without CONFIG_FAST_CONNECT.
+ ***********************************************/
+void nrc_wifi_fast_connect_channel_switched(void);
+
+/**********************************************
+ * @fn  bool nrc_wifi_remove_fast_connect_sta(void)
+ *
+ * @brief Erase the STA's fast connect record (sta.dat; a write still queued
+ *        is cancelled): the next boot does not restore this link, a SoftAP's
+ *        record stays, and fast connect stays as it is - the next STA link
+ *        writes a record again. For a link the application drops on
+ *        purpose (a parent that no longer knows it). No-op without
+ *        CONFIG_FAST_CONNECT.
+ *        Only while fast connect is in use at this boot (wanted at the
+ *        boot or enabled since): otherwise it does not touch the flash and
+ *        returns true - a record an earlier boot or image wrote stays.
+ *        nrc_wifi_set_fast_connect(false) erases all records also then.
+ *
+ * @return true when the record was erased (or there was none to erase, or
+ *         fast connect is not in use: nothing erased);
+ *         false when the erase failed and a record is left: the firmware
+ *         then marks it in NVS (an internal key, in every application
+ *         built with NVS, ATCMD included), so the next power-on does
+ *         not restore it (a SoftAP record still restores), erases it
+ *         again and joins normally. An image without NVS that turns fast
+ *         connect on by its own means keeps no mark (the log says so).
+ ***********************************************/
+bool nrc_wifi_remove_fast_connect_sta(void);
 
 
 /**********************************************
@@ -1798,11 +2537,95 @@ tWIFI_STATUS nrc_wifi_set_fast_connect(bool value);
  *
  * @brief return connection is recovered by fast connect
  *
+ *        True on the boot that restored the link from its fast connect
+ *        record (a power-on, reset or WDT boot with fast connect on), until
+ *        the link goes; false on a normal join and on deep-sleep wakes.
+ *        After a restore the firmware sends the AP an unprotected Null:
+ *        at the restore's association on the 65-station base, 1.0-1.9 s
+ *        after it on the 210-station base, then twice more 2 s (plus the
+ *        same per-MAC slot) apart. An AP that dropped this station while
+ *        it was off (BSS max idle, an AP restart) answers with a
+ *        deauthentication within tens of ms (measured 9-20 ms; up to ~55 ms
+ *        with the AP's retries), and the station rejoins. On a link with
+ *        management frame protection (WPA3-SAE, OWE, DPP) that
+ *        deauthentication is unprotected: the station checks it with an SA
+ *        Query, which an AP that lost the station cannot answer, and
+ *        leaves the link about 1.75 s after the Null (measured in firmware
+ *        time on an NRC SoftAP, n=5; console timestamps had read 2.0-2.3 s
+ *        on two APs), then rejoins.
+ *        Asleep, the station would miss either and keep a dead link, so
+ *        the SDK holds the first sleep request that keeps the link
+ *        (nrc_ps_wifi_tim_deep_sleep(), nrc_ps_deep_sleep() while
+ *        connected, ATCMD's AT+WDEEPSLEEP, modem sleep; TWT dozes only
+ *        after such a request) until the answers to the first Null and to
+ *        the next can be in: 0.5 s after the second Null, 2.5 s on a link
+ *        with management frame protection (as scheduled at the restore; a
+ *        Null the supplicant sends late moves it out). From the restore's
+ *        association that is normally 2.5 s (4.5 s with protection) on
+ *        the 65-station base and up to 5.3 s (7.3 s) on the 210-station
+ *        base; a busy supplicant moves it out, never beyond 5.5 s
+ *        (11.5 s) on the 65-station base and 9.2 s (15.2 s) on the
+ *        210-station base (the bounds to size a timeout with). Measured
+ *        on the 210-station base (a relay node whose slot puts the Null
+ *        1.6 s after the association): an AP that had forgotten it
+ *        deauthenticated it 60-91 ms after the Null (n=5); with WPA3-SAE
+ *        the relay's own SoftAP start kept the supplicant busy ~3.5 s,
+ *        the second Null went 1.2 s late and the SA Query ended 5.4 s
+ *        after the association (n=3): a hold would have run to 7.9 s.
+ *        The call blocks until then and sleeps, or fails (NRC_FAIL, as
+ *        when not connected) if the AP ended the restored link meanwhile:
+ *        ask again once connected. Within the hold, a request from the
+ *        timer task, lwIP's thread, the supplicant's task, an interrupt or
+ *        before the scheduler runs fails at once (they may not wait); a
+ *        request from any other task blocks that task for the hold - an
+ *        application task, an event callback (the event task) or a console
+ *        command (the SYSTEM Task). The watchdog watches only the LMAC and
+ *        SYSTEM Tasks: an application, AT or event task may wait any
+ *        hold. The SYSTEM Task blocked for more than 10-12 s (6 missed
+ *        2 s alive checks) makes the alive monitor print its report and
+ *        stop reloading the watchdog, which resets ~50 s after the task
+ *        stopped (two 20 s time-outs); a hold over 10 s there prints the
+ *        report, without a reset. Do not call the sleep APIs from the
+ *        SYSTEM Task (console commands, its work queue): there
+ *        nrc_ps_deep_sleep() never completes, with or without fast
+ *        connect. Not held: a sleep that leaves the link
+ *        (nrc_ps_sleep_alone(), nrc_ps_start_schedule(),
+ *        nrc_ps_resume_deep_sleep()), sleeps after a deep-sleep wake or a
+ *        normal join, and any request after the hold. An application needs
+ *        no wait of its own (sample_ps_standalone has none).
+ *        Not covered: a link restored with an active TWT agreement sends
+ *        no Null (TWT owns the keep-alive), so the hold runs its full
+ *        length and an AP that forgot the station is not found out by it;
+ *        a WDT boot keeps the power-save mode in the retention, so such a
+ *        link may doze at its first TWT service period without a request;
+ *        and the hold ends early, the sleep going ahead, if the restore
+ *        state is cleared for another reason than the link's end (a
+ *        failed recovery, fast connect turned off, the record erased).
+ *        With DHCP, a plain STA's power-on restore also renews the lease
+ *        at once (one unicast REQUEST/ACK). A lost one is sent again only
+ *        after a minute awake (lwIP's coarse timer, 60 s period); a
+ *        power-save station that sleeps before that does not send it
+ *        again (a sleep of 2 min or more drops the retry). A relay or a
+ *        station restored with a SoftAP IP record does not renew.
+ *
  * @param vif_id : vif_id
  *
  * @return If recovered, then true. Otherwise, false is returned.
  ***********************************************/
 bool nrc_wifi_get_recovered_by_fast_connect(int vif_id);
+
+
+/**********************************************
+ * @fn  bool nrc_wifi_fast_connect_supported(void)
+ *
+ * @brief Returns whether this build/platform supports fast connect.
+ *
+ * This wrapper lets higher-level code query support without directly
+ * depending on platform-local helpers.
+ *
+ * @return true if fast connect is supported, false otherwise.
+ ***********************************************/
+bool nrc_wifi_fast_connect_supported(void);
 
 
 /**********************************************
@@ -1822,11 +2645,11 @@ tWIFI_STATUS nrc_wifi_get_enable_auth_control(int vif_id, uint8_t *val);
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_set_auth_control_param(uint8_t slot, uint8_t ti_min, uint8_t ti_max)
  *
- * @brief set DAC (Distributed Auth Control) parameter
+ * @brief set DAC (Distributed Auth Control) parameter (auth control must be enabled)
  *
- * @param slot : authentication slot (in units of TUs)
+ * @param slot : authentication slot (in units of TUs, 0 to 127)
  *
- * @param ti_min : minimum transmission interval (in units of beacon intervals)
+ * @param ti_min : minimum transmission interval (in units of beacon intervals, 0 to 127)
  *
  * @param ti_max : maximum transmission interval (in units of beacon intervals)
  *
@@ -1873,6 +2696,81 @@ tWIFI_STATUS nrc_wifi_set_auth_control_scale(uint8_t scale_factor);
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_get_auth_control_scale(uint8_t *scale_factor);
+
+
+/** @brief A SoftAP's auth control adaptation (nrc_wifi_softap_get_auth_control_adapt()) */
+typedef struct {
+	bool on;
+	uint8_t ti_min, ti_max;		/* advertised now (beacon intervals) */
+	uint8_t top_min, top_max;	/* the SoftAP's setting: the start, and a crowd's */
+	uint8_t low_min, low_max;	/* the floor */
+	uint8_t quiet;			/* quiet windows in a row */
+	uint8_t queue;			/* the SAE queue size its thresholds follow */
+	uint16_t window_s;
+	/* the last window: SAE commits in, unanswered, stations gone (net) */
+	uint16_t win_in, win_lost, win_left;
+	uint16_t changes;		/* since it was turned on */
+} WIFI_AUTH_CONTROL_ADAPT;
+
+/** the adaptation's window, s */
+#define NRC_WIFI_AUTH_CONTROL_ADAPT_WINDOW_S	30
+/** narrowed, its short check in between, s (a divisor of the window) */
+#define NRC_WIFI_AUTH_CONTROL_ADAPT_CHECK_S	5
+/** its floor when the caller gives none (0, 0) */
+#define NRC_WIFI_AUTH_CONTROL_ADAPT_LOW_MIN	2
+#define NRC_WIFI_AUTH_CONTROL_ADAPT_LOW_MAX	4
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_set_auth_control_adapt(int vif_id, bool enable, uint8_t ti_min_low, uint8_t ti_max_low)
+ *
+ * @brief Adapt the DAC (Distributed Auth Control) interval a SoftAP
+ *        advertises to its SAE load: wide while many stations join at once
+ *        (a power return, a reboot of the AP), narrow while it is quiet - a
+ *        station that joins alone then waits less.
+ *
+ * It starts at the SoftAP's setting (nrc_wifi_set_auth_control_param(): the
+ * interval a crowd needs) and judges every
+ * NRC_WIFI_AUTH_CONTROL_ADAPT_WINDOW_S: an SAE commit that went unanswered
+ * (refused, or the SAE queue full), as many commits in as the SAE queue holds
+ * (softap_many_sta_profile.mk SOFTAP_SAE_QUEUE_MAX), or as many stations gone
+ * (a mass idle expiry: they come back together) - back to the setting at
+ * once; at most a third of that in 2 windows in a row - both ends halved,
+ * down to the floor. Narrowed, it checks every
+ * NRC_WIFI_AUTH_CONTROL_ADAPT_CHECK_S too: an SAE commit unanswered or half
+ * the queue's commits in that span - back to the setting at once, a crowd
+ * does not wait out a window behind the narrow interval; at the setting the
+ * window alone runs. Each change prints one line. The advertised interval
+ * only: the setting (nrc_wifi_get_auth_control_param(), what a fast connect
+ * record keeps) stays, a relay's STA keeps its parent's interval and its
+ * backoff; nrc_wifi_set_auth_control_param() meanwhile is the new start.
+ * The advertised interval is one for every SoftAP vif, as the setting.
+ * Call it after the SoftAP's auth control is set, at each start of the
+ * SoftAP: it starts again from the setting.
+ *
+ * Needs the SoftAP's SAE admission (softap_many_sta_profile.mk), its input.
+ *
+ * @param vif_id : the SoftAP's vif
+ * @param enable : true: on (again from the setting); false: off, the setting
+ *                 advertised again
+ * @param ti_min_low, ti_max_low : the floor (beacon intervals; 0, 0:
+ *                 NRC_WIFI_AUTH_CONTROL_ADAPT_LOW_MIN / _MAX), never above
+ *                 the setting
+ *
+ * @return WIFI_SUCCESS; WIFI_INVALID_STATE: auth control off or not set on
+ *         this SoftAP; WIFI_FAIL: not in this build, or no heap;
+ *         WIFI_INVALID: vif_id not 0 or 1
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_set_auth_control_adapt(int vif_id, bool enable, uint8_t ti_min_low,
+						    uint8_t ti_max_low);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_get_auth_control_adapt(int vif_id, WIFI_AUTH_CONTROL_ADAPT *st)
+ *
+ * @brief The adaptation's state (on false: never turned on, or off)
+ *
+ * @return WIFI_SUCCESS; WIFI_FAIL: not in this build; WIFI_INVALID: st NULL
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_get_auth_control_adapt(int vif_id, WIFI_AUTH_CONTROL_ADAPT *st);
 
 
 /**********************************************
@@ -1937,11 +2835,30 @@ tWIFI_STATUS nrc_wifi_set_auth_bo_cnt(uint8_t cnt);
  *
  * @brief set auth control powersave threshold (ms)
  *
- * @param threshold_ms threshold in ms. (0: disable, >=1000: enable)
+ * @param threshold_ms threshold in ms. (0: disable, other values: enable)
+ *        With the deferred delay (INCLUDE_AUTH_CONTROL_DEFER) a delay over
+ *        it is slept (STA alone) and 0 waits every delay awake - a STA
+ *        alone (no SoftAP) too: set a threshold for it to sleep a long
+ *        delay out; without INCLUDE_AUTH_CONTROL_DEFER 0 is no delay at
+ *        all. Not kept over a fast connect boot (0 then).
  *
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_set_auth_control_ps(uint32_t threshold_ms);
+
+
+/**********************************************
+ * @fn uint32_t nrc_wifi_get_auth_control_delay_since(uint32_t since_ms)
+ *
+ * @brief the auth control delay the STA paid before its first Authentication
+ *        frame (the AP's distributed auth control element, the STA's own
+ *        NRC_WIFI_AUTH_CONTROL on), if it began at or after since_ms
+ *
+ * @param since_ms FreeRTOS tick time, ms (xTaskGetTickCount() x portTICK_PERIOD_MS)
+ *
+ * @return its length, ms; 0: none since then (or auth control not built)
+ ***********************************************/
+uint32_t nrc_wifi_get_auth_control_delay_since(uint32_t since_ms);
 
 
 /**********************************************
@@ -2143,6 +3060,28 @@ tWIFI_STATUS nrc_wifi_get_dhcp_mcs(int8_t *mcs);
 tWIFI_STATUS nrc_wifi_set_dhcp_mcs(int8_t mcs);
 
 /**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_get_arp_mcs(int8_t *mcs)
+ *
+ * @brief get current mcs for arp frames
+ *
+ * @param mcs (10 or [0-7] : fixed MCS, -1 : robust (MCS 10), -2 : rate control)
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_arp_mcs(int8_t *mcs);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_set_arp_mcs(int8_t mcs)
+ *
+ * @brief set mcs for arp frames
+ *
+ * @param mcs (10 or [0-7] : fixed MCS, -1 : robust (MCS 10), -2 : rate control)
+ *
+ * @return If success, then WIFI_SUCCESS. WIFI_INVALID for any other mcs value.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_arp_mcs(int8_t mcs);
+
+/**********************************************
  * @fn tWIFI_STATUS nrc_wifi_get_beacon_mcs(int vif_id, int8_t *mcs)
  *
  * @brief get current mcs for beacon frames
@@ -2169,6 +3108,39 @@ tWIFI_STATUS nrc_wifi_get_beacon_mcs(int vif_id, int8_t *mcs);
 tWIFI_STATUS nrc_wifi_set_beacon_mcs(int vif_id, int8_t mcs);
 
 /**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_get_beacon_bw_1m(int vif_id, bool *enable)
+ *
+ * @brief get whether beacon frames are sent at 1 MHz on the primary channel
+ *        for any beacon MCS (see nrc_wifi_set_beacon_bw_1m())
+ *
+ * @param vif_id : vif_id
+ *
+ * @param enable : true if on
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_beacon_bw_1m(int vif_id, bool *enable);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_set_beacon_bw_1m(int vif_id, bool enable)
+ *
+ * @brief send beacon frames at 1 MHz on the primary channel (no short GI),
+ *        as MCS 10 is, also for a beacon MCS of 0..7, which otherwise goes
+ *        at the channel's width. MCS 0 at 1 MHz takes half the airtime of
+ *        MCS 10 for ~3 dB less reach.
+ *        nrc_wifi_set_beacon_mcs() turns this off, so call this after it.
+ *        While on, the beacon MCS is kept over a SoftAP restart (until set
+ *        again or a reboot); while off, a restart sets it back to 10.
+ *
+ * @param vif_id : vif_id
+ *
+ * @param enable : true to send beacons at 1 MHz (default false)
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_beacon_bw_1m(int vif_id, bool enable);
+
+/**********************************************
  * @fn tWIFI_STATUS nrc_wifi_get_probe_resp_mcs(int vif_id, int8_t *mcs)
  *
  * @brief get current mcs for probe response frames
@@ -2189,6 +3161,39 @@ tWIFI_STATUS nrc_wifi_get_probe_resp_mcs(int8_t *mcs);
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  ***********************************************/
 tWIFI_STATUS nrc_wifi_set_probe_resp_mcs(int8_t mcs);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_get_tx_min_mcs(int8_t *mcs)
+ *
+ * @brief get current minimum MCS for all TX frames
+ *
+ * @param mcs ([0-7] : minimum MCS, -1 : disabled)
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_tx_min_mcs(int8_t *mcs);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_set_tx_min_mcs(int8_t mcs)
+ *
+ * @brief set minimum MCS for all TX frames
+ *
+ * When set, every frame whose MCS would be lower than this minimum is sent
+ * at this minimum instead. MCS 10 counts as the lowest MCS, so it is raised
+ * as well. This covers the rates of rate control and its retries, the
+ * per-frame MCS settings (nrc_wifi_set_dhcp_mcs() and the like), the robust
+ * MCS 10 of management, EAPOL and broadcast frames, and beacons.
+ * A frame that the peer cannot receive at this MCS is lost: the range of
+ * the link becomes that of this MCS.
+ * The setting is common to all interfaces and is disabled (-1) at boot.
+ * It is not kept across deep sleep: after a wake-up it is disabled again
+ * and has to be set again.
+ *
+ * @param mcs ([0-7] : minimum MCS, -1 : disable minimum MCS enforcement)
+ *
+ * @return If success, then WIFI_SUCCESS. WIFI_INVALID for any other mcs value.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_tx_min_mcs(int8_t mcs);
 
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_sta_set_filter_beacon_scan (bool on)
@@ -2466,6 +3471,30 @@ tWIFI_STATUS nrc_wifi_softap_get_best_ch(int pref_bw, int dwell_time, OPT_CH_RES
 
 
 /**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_start_chmgr(uint8_t profile, const char *cc, int pref_bw, int dwell_ms, uint16_t *picked_ch, uint8_t *picked_bw)
+ *
+ * @brief Arm the FW channel manager (DCS) and get its boot pick
+ *
+ * @param profile: channel manager profile (0(conservative) 1(normal) 2(aggressive))
+ *
+ * @param cc: country code
+ *
+ * @param pref_bw: preferred bandwidth (1/2/4 MHz; 0: 1 MHz, or - only when cc is NULL or empty - the
+ *                 current candidate channels when the channel manager is running or the SoftAP is
+ *                 up with a candidate list)
+ *
+ * @param dwell_ms: boot-sweep dwell per candidate (ms)
+ *
+ * @param picked_ch: [out] picked S1G channel (freq x10)
+ *
+ * @param picked_bw: [out] picked bandwidth (bw_t)
+ *
+ * @return WIFI_SUCCESS on arm, WIFI_FAIL otherwise
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_start_chmgr(uint8_t profile, const char *cc, int pref_bw, int dwell_ms, uint16_t *picked_ch, uint8_t *picked_bw);
+
+
+/**********************************************
  * @fn bool nrc_wifi_softap_get_ssid_match_probing(void)
  *
  * @brief Get current SSID Match Probing configuration for SoftAP.
@@ -2475,7 +3504,8 @@ tWIFI_STATUS nrc_wifi_softap_get_best_ch(int pref_bw, int dwell_time, OPT_CH_RES
  * whose SSID field is a wildcard.
  *
  * Note:
- *    This setting must be applied before starting the SoftAP.
+ *    The SoftAP start sets this from its hidden-SSID setting
+ *    (ignore_broadcast_ssid); see nrc_wifi_softap_set_ssid_match_probing().
  *
  * @return true if SSID Match Probing is enabled, false otherwise.
  **********************************************/
@@ -2494,7 +3524,9 @@ bool nrc_wifi_softap_get_ssid_match_probing(void);
  *                  whose SSID is wildcard.
  *
  * Note:
- *    This setting must be applied before starting the SoftAP.
+ *    This setting must be applied after the SoftAP has started: the SoftAP
+ *    start sets the probing type from its hidden-SSID setting
+ *    (ignore_broadcast_ssid), which replaces a value set before.
  *
  * @return void
  **********************************************/
@@ -2528,6 +3560,95 @@ tWIFI_STATUS nrc_wifi_softap_get_loc_1m_prim_ch(uint8_t *loc);
 tWIFI_STATUS nrc_wifi_softap_set_loc_1m_prim_ch(uint8_t loc);
 
 
+/* Probe response policy of the SoftAP probe response offload */
+typedef enum {
+	NRC_PRESP_MODE_LEGACY = 0,	/* default: behaviour before this API */
+	NRC_PRESP_MODE_ALWAYS = 1,	/* root / small network: answer at once */
+	NRC_PRESP_MODE_PROB   = 2,	/* spread: directed at once, broadcast with p(t) */
+	NRC_PRESP_MODE_DIRECTED = 3,	/* directed at once, no broadcast reply */
+} nrc_presp_mode_t;
+
+typedef struct {
+	uint8_t		mode;		/* nrc_presp_mode_t */
+	uint8_t		k;		/* target responders per broadcast probe */
+	uint16_t	n;		/* responders in range, 0 = unknown -> p = 1 */
+	uint8_t		growth;		/* p multiplier per unanswered round (>= 1) */
+	uint8_t		t_full;		/* tries >= t_full -> p = 1 (0 = rule off) */
+	uint8_t		rate_cap;	/* broadcast replies per second (0 = no cap) */
+	uint8_t		ssid_filter;	/* 1 = no reply to a probe naming another SSID */
+} nrc_presp_policy_t;
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_set_presp_policy(int vif_id, const nrc_presp_policy_t *policy)
+ *
+ * @brief Set how the SoftAP probe response offload answers probe requests,
+ *        to spread replies when many APs hear the same active scan.
+ *
+ * Decision per received probe request (modes ALWAYS / PROB):
+ *   1. SSID filter (ssid_filter = 1): a probe that names another SSID is
+ *      not answered. A wildcard SSID is: with the tries IE (EID 221, len 5,
+ *      OUI, type, tries: nrc_wifi_scan_set_tries_ie()) at p(tries), without
+ *      it (an older build, another vendor's scanner) as tries 0. Hidden-SSID settings
+ *      (ignore_broadcast_ssid) still apply first.
+ *   2. Directed (addr1 or addr3 == our BSSID): always answered, at once,
+ *      from a dedicated buffer.
+ *   3. Broadcast: answered with p(t) after a uniform delay U(0, D_r),
+ *      D_r = dwell/2 - 20 ms = 130 / 105 / 80 ms at 1 / 2 / 4 MHz.
+ *      Skipped while the previous broadcast reply is still pending, and
+ *      limited to rate_cap replies per second.
+ *   ALWAYS answers broadcast probes at once with p = 1 (SSID filter and
+ *   rate_cap still apply). DIRECTED answers directed probes only: a
+ *   SoftAP that should not draw the scanners of a broadcast (a tree node
+ *   without a path to its root). LEGACY keeps the behaviour before this API and
+ *   is the default: until a policy other than it is set, the offload runs
+ *   exactly as before (no state, no timer, no second buffer).
+ *
+ * Parameters (suggested values):
+ *   mode      : NRC_PRESP_MODE_ALWAYS (root / small network) |
+ *               NRC_PRESP_MODE_PROB (spread). A root uses ALWAYS once its
+ *               nodes spread (WSIO: presp_always, AT+WPRESP=1).
+ *   k         : target number of responders. Default 5. Keep k x 8 ms <= D_r/2
+ *               so k 8 ms frames fit in the reply window D_r
+ *               (1 MHz: D_r 130 ms -> k <= 8).
+ *   n         : number of nodes that can answer (tree nodes + 1).
+ *               0 = unknown -> p = 1. A tree application (e.g. WSIO) derives
+ *               it from the root tree table and carries it hop by hop.
+ *   growth    : factor p is multiplied by per round. Default 4
+ *               (n=200, k=5: 2.5% -> 10% -> 40% -> 100%).
+ *   t_full    : p = 1 at tries >= t_full. Default 3. This is the rescue bound
+ *               for sparse areas; do not exceed 3 even in dense networks
+ *               (avoids a 100% reply storm).
+ *   rate_cap  : replies per second per responder. Default 5 (root 20).
+ *   ssid_filter: 1 recommended (no reply to other SSIDs / foreign scanners).
+ *   p(t) = min(1, k/n * growth^t), t = consecutive rounds without a reply
+ *   (the tries byte of the probe, 0 when the IE is absent).
+ *
+ * @param vif_id: Network interface index (the SoftAP interface). Only
+ *                range-checked: the policy is one for the whole device.
+ *
+ * @param policy: policy to apply. PROB requires k >= 1, growth >= 1,
+ *                t_full <= 15.
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise WIFI_INVALID (bad vif_id,
+ *         policy NULL or refused, no memory for the policy state).
+ **********************************************/
+tWIFI_STATUS nrc_wifi_softap_set_presp_policy(int vif_id, const nrc_presp_policy_t *policy);
+
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_get_presp_policy(int vif_id, nrc_presp_policy_t *policy)
+ *
+ * @brief Get the probe response policy (see nrc_wifi_softap_set_presp_policy).
+ *
+ * @param vif_id: Network interface index
+ *
+ * @param policy: current policy
+ *
+ * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+ **********************************************/
+tWIFI_STATUS nrc_wifi_softap_get_presp_policy(int vif_id, nrc_presp_policy_t *policy);
+
+
 /**********************************************
  * @fn tWIFI_STATUS nrc_wifi_get_bw_4m_2m_prim_loc(int8_t *loc)
  *
@@ -2556,6 +3677,347 @@ tWIFI_STATUS nrc_wifi_get_bw_4m_2m_prim_loc(int8_t *loc);
  * @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
  **********************************************/
 tWIFI_STATUS nrc_wifi_set_bw_4m_2m_prim_loc(int8_t loc);
+
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_get_tpc(int vif_id, bool *enable)
+ *
+ * @brief Retrieve TPC(TX Power Control) settings
+ *
+ * @param vif_id: Network interface index
+ *
+ * @param enable: Pointer to a variable to store the TPC enable setting.
+ *
+ * @return WIFI_SUCCESS, or WIFI_INVALID for a bad vif_id or enable NULL.
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_get_tpc(int vif_id, bool *enable);
+
+
+/**********************************************
+* @fn tWIFI_STATUS nrc_wifi_set_tpc(int vif_id, bool enable)
+*
+* @brief Configure TPC(TX Power Control) settings.
+*
+* @param enable:  TPC enable / disable (0|1)
+*
+* @return If success, then WIFI_SUCCESS. Otherwise, error code(tWIFI_STATUS) is returned.
+***********************************************/
+tWIFI_STATUS nrc_wifi_set_tpc(int vif_id, bool enable);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_relay_backtrack_set_enable(bool enable)
+ *
+ * @brief Enable or disable relay backtrack feature.
+ *        When enabled, if a relay reconnects to its parent AP on a different
+ *        channel after beacon loss, it will temporarily switch back to the old
+ *        channel and transmit CSA beacons to notify downstream STAs/relays
+ *        of the channel change before switching to the new channel.
+ *        This feature is only effective in relay mode (AP+STA concurrent).
+ *
+ *        Recommended usage with nrc_wifi_set_scan_dwell_time():
+ *        Set scan dwell time >= beacon interval (e.g. 2100ms for BI=2s)
+ *        so that when the scan passes through the old channel, at least
+ *        one beacon is transmitted to keep downstream nodes connected
+ *        during the reconnect scan phase.
+ *
+ * @param enable: true to enable, false to disable (default: disabled)
+ *
+ * @return WIFI_SUCCESS on success, WIFI_FAIL otherwise.
+ **********************************************/
+tWIFI_STATUS nrc_wifi_relay_backtrack_set_enable(bool enable);
+
+/**********************************************
+ * @fn bool nrc_wifi_relay_backtrack_get_enable(void)
+ *
+ * @brief Check if relay backtrack feature is enabled.
+ *
+ * @return true if enabled, false otherwise.
+ **********************************************/
+bool nrc_wifi_relay_backtrack_get_enable(void);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_relay_backtrack_set_beacon_count(uint8_t count)
+ *
+ * @brief Set the number of CSA beacons to transmit on the old channel
+ *        before switching to the new channel. A larger count gives
+ *        downstream STAs more time to receive the CSA but increases
+ *        the time the relay is absent from the parent AP channel.
+ *
+ * @param count: Number of CSA beacons (1~20, default: 5)
+ *
+ * @return WIFI_SUCCESS on success, WIFI_FAIL otherwise.
+ **********************************************/
+tWIFI_STATUS nrc_wifi_relay_backtrack_set_beacon_count(uint8_t count);
+
+/**********************************************
+ * @fn uint8_t nrc_wifi_relay_backtrack_get_beacon_count(void)
+ *
+ * @brief Get the configured number of CSA beacons for relay backtrack.
+ *
+ * @return CSA beacon count.
+ **********************************************/
+uint8_t nrc_wifi_relay_backtrack_get_beacon_count(void);
+
+/* Optional application hook, called after SDK socket retention with the
+ * number of saved sockets, or a negative error. The default is a no-op. */
+void nrc_wifi_socket_retention_saved(int sessions);
+/*
+ * SDK API additions of the v1.3 port (generic: any build has them). Names
+ * that v1.3 already has keep v1.3's signature: nrc_wifi_get_recovered_by_fast_connect
+ * takes the vif, nrc_wifi_set/get_route_expire_time is the route lifetime.
+ */
+
+/**********************************************
+ * @fn bool nrc_wifi_is_local_mac(const uint8_t *addr)
+ *
+ * @brief Check whether a MAC address is one of this device's own interface
+ *        addresses (any vif).
+ *
+ * @param addr: MAC address, 6 bytes
+ *
+ * @return true if addr is the address of one of our vifs, otherwise false.
+ *         Always false in a build without lwIP and without WSIO.
+ ***********************************************/
+bool nrc_wifi_is_local_mac(const uint8_t *addr);
+
+/**********************************************
+ * @fn int nrc_wifi_get_ap_vif_id(void)
+ *
+ * @brief Get the index of the network interface running as SoftAP
+ *
+ * @return vif_id of the SoftAP interface, -1 if there is none.
+ ***********************************************/
+int nrc_wifi_get_ap_vif_id(void);
+
+/**********************************************
+ * @fn int nrc_wifi_get_sta_vif_id(void)
+ *
+ * @brief Get the index of the network interface running as station
+ *
+ * @return vif_id of the station interface, -1 if there is none.
+ ***********************************************/
+int nrc_wifi_get_sta_vif_id(void);
+
+/**********************************************
+ * @fn  bool nrc_wifi_get_recovered_by_fast_connect_vif(int vif_id)
+ *
+ * @brief Alias of nrc_wifi_get_recovered_by_fast_connect(vif_id), which on
+ *        this SDK takes the vif too (there is no void variant); the WSIO
+ *        services call it by this name.
+ *
+ * @return true if the vif's current link is the one fast connect restored at
+ *         boot; false if it never was, or the restored STA link was lost since
+ *         (see nrc_wifi_get_fast_connect_lost()).
+ ***********************************************/
+bool nrc_wifi_get_recovered_by_fast_connect_vif(int vif_id);
+
+/**********************************************
+ * @fn  bool nrc_wifi_get_fast_connect_lost(int vif_id, uint8_t *bssid)
+ *
+ * @brief Whether this boot restored the vif's STA link by fast connect and
+ *        that link has been lost since (deauth, disassoc, beacon loss,
+ *        disconnect) - typically before the application came up to see it.
+ *        The vif is then no longer "recovered by fast connect": a connect
+ *        after the loss is a normal one.
+ *        A restored network (fast connect boot or deep sleep wake) scans the
+ *        link's channel only: the application's scan list is not restored.
+ *        After the loss the application sets its list again
+ *        (nrc_wifi_set_scan_freq()), or an AP that moved channel meanwhile
+ *        is not found.
+ *
+ * @param vif_id : vif_id
+ * @param bssid : if not NULL, receives the BSSID the link was restored to (6 bytes)
+ *
+ * @return If lost, then true. Otherwise (never restored, still up, or a build
+ *         without fast connect), false is returned.
+ ***********************************************/
+bool nrc_wifi_get_fast_connect_lost(int vif_id, uint8_t *bssid);
+
+/**********************************************
+ * @fn  bool nrc_wifi_get_fast_connect_channel(int vif_id, uint16_t *nons1g_freq, uint8_t *bw_mhz)
+ *
+ * @brief The channel of the STA link this boot restored by fast connect (the
+ *        record's), whether the link is still up or lost since
+ *        (nrc_wifi_get_fast_connect_lost()): where the parent was, the first
+ *        channel worth a rejoin's scan.
+ *
+ * @param vif_id : the STA vif
+ * @param nons1g_freq : out, non-S1G frequency (as nrc_wifi_set_scan_freq_nons1g())
+ * @param bw_mhz : out, bandwidth in MHz (1, 2, 4); may be NULL
+ *
+ * @return true if this boot restored the vif and the record had a channel.
+ ***********************************************/
+bool nrc_wifi_get_fast_connect_channel(int vif_id, uint16_t *nons1g_freq, uint8_t *bw_mhz);
+
+/** nrc_wifi_set_route_timeout(): routes are kept until a path change. Same
+ *  value as nrc_wifi_set_route_expire_time()'s "disabled". */
+#define NRC_WIFI_ROUTE_TIMEOUT_NEVER	0
+
+/**
+ * @fn void nrc_wifi_set_route_timeout(uint32_t sec)
+ *
+ * @brief Lifetime of a learned 4-address (WDS) route, in seconds, or
+ *        NRC_WIFI_ROUTE_TIMEOUT_NEVER. Alias of
+ *        nrc_wifi_set_route_expire_time().
+ *
+ * A route to a MAC behind an associated STA is refreshed by uplink frames from
+ * that MAC and by nothing else, so the right value depends on how often the
+ * application expects its stations to speak. The route time stamps are
+ * absolute, so a shorter value applies to the routes already learned at once.
+ *
+ * @param sec lifetime in seconds, 0 = never expire
+ */
+void nrc_wifi_set_route_timeout(uint32_t sec);
+
+/**
+ * @fn uint32_t nrc_wifi_get_route_timeout(void)
+ * @brief Current 4-address route lifetime in seconds, 0 if routes never expire
+ *        (nrc_wifi_get_route_expire_time()).
+ */
+uint32_t nrc_wifi_get_route_timeout(void);
+
+/* The last deauthentication or disassociation the STA's AP sent it. */
+typedef struct {
+	uint8_t bssid[6];	/* the AP (the frame's BSSID) */
+	uint16_t reason;	/* reason code of the frame */
+	uint32_t age_ms;	/* received this long ago */
+	uint32_t seq;		/* such frames received on the vif since boot (1..) */
+} WIFI_DEAUTH_RX;
+
+/**********************************************
+ * @fn  bool nrc_wifi_get_last_deauth_rx(int vif_id, WIFI_DEAUTH_RX *info)
+ *
+ * @brief the last deauthentication or disassociation frame the AP the vif
+ *        was associated to sent it. WIFI_EVT_DISCONNECT carries only the
+ *        peer address, the same for a drop by the AP, a beacon loss and a
+ *        disconnect of our own; read this from the event callback (it is
+ *        recorded before the event is raised) and compare the address, age
+ *        and seq to tell them apart.
+ *
+ * @param vif_id : vif_id
+ * @param info : out
+ *
+ * @return true if the vif has received one since boot, otherwise false.
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+bool nrc_wifi_get_last_deauth_rx(int vif_id, WIFI_DEAUTH_RX *info);
+
+/**********************************************
+ * @fn  bool nrc_wifi_get_csa_hint(int vif_id, uint16_t *nons1g_freq, uint8_t *bw_mhz)
+ *
+ * @brief the channel the BSS the STA was joining (or had its BSSID set to)
+ *        announced a channel switch to while the STA was not associated. Such
+ *        a STA does not move with the announcement (an associated one does,
+ *        and raises WIFI_EVT_CHANNEL_SWITCH; a relay whose SoftAP holds
+ *        children moves with them); its next scans can take this channel.
+ *        Lasts from the announcement to a few minutes past its count,
+ *        cleared by a CSA move the application is told of
+ *        (WIFI_EVT_CHANNEL_SWITCH).
+ *        Always false in a build without the STA channel switch hook
+ *        (CONFIG_STA_CSA_SUPPORT = n or CONFIG_S1G_HOOK = n).
+ *
+ * @param vif_id : the STA vif
+ * @param nons1g_freq : out, non-S1G frequency (as nrc_wifi_set_scan_freq_nons1g())
+ * @param bw_mhz : out, bandwidth in MHz (0: not known); may be NULL
+ *
+ * @return true if there is one.
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+bool nrc_wifi_get_csa_hint(int vif_id, uint16_t *nons1g_freq, uint8_t *bw_mhz);
+
+/**********************************************
+ * Run-time switches of behaviours v1.3 did not have. Each is off by
+ * default (the code path is v1.3's) and on while the application turns it
+ * on here or Smart Connection runs (start_smart_connection() to
+ * stop_smart_connection()); Smart Connection's stop does not turn off what
+ * the application turned on. Not saved.
+ *
+ * nrc_wifi_set_ch_switch_events(on)
+ *   WIFI_EVT_CHANNEL_SWITCH: an associated STA vif followed its AP's
+ *   channel switch announcement.
+ *
+ * nrc_wifi_sta_set_boot_listen(on)
+ *   With nrc_wifi_sta_set_filter_beacon_scan() on, a STA that has never
+ *   associated (no SSID of its own) hears the vendor IEs of every SSID;
+ *   off: none until it has an SSID to compare with (v1.3).
+ *
+ * nrc_wifi_sta_set_csa_hint(on)
+ *   A STA vif that is not associated does not move with a channel switch
+ *   announcement of the BSS it has its BSSID set to (unless a relay's
+ *   SoftAP holds children); it notes the channel for nrc_wifi_get_csa_hint().
+ *   Off: the radio moves as v1.3, no hint. No effect in a build without the STA
+ *   channel switch hook (CONFIG_STA_CSA_SUPPORT = n or CONFIG_S1G_HOOK = n).
+ *
+ * nrc_wifi_set_auth_control_defer(on)
+ *   The auth control delay of a STA's join is the supplicant's timer, a
+ *   relay's STA included (its SoftAP keeps running). Off: the LMAC holds
+ *   the delay and a STA next to a SoftAP has none (v1.3).
+ *
+ * @return WIFI_SUCCESS
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_set_ch_switch_events(bool on);
+tWIFI_STATUS nrc_wifi_sta_set_boot_listen(bool on);
+tWIFI_STATUS nrc_wifi_sta_set_csa_hint(bool on);
+tWIFI_STATUS nrc_wifi_set_auth_control_defer(bool on);
+
+/**********************************************
+ * @fn  bool nrc_wifi_csa_pending(int vif_id)
+ *
+ * @brief the STA vif is associated and its BSS announced a channel switch
+ *        whose count has not run out: the STA (and a relay's SoftAP with it)
+ *        moves at the count's end. False once moved, for a SoftAP vif, a STA
+ *        not associated, or without INCLUDE_STA_CSA_SUPPORT.
+ *
+ * @param vif_id : the STA vif
+ *
+ * @return true while the countdown runs.
+ * Not in the AP-only and 2 MB libraries (v1.3's feature set): a call there fails
+ * at the link on its name (see the note at the top of this file).
+ ***********************************************/
+bool nrc_wifi_csa_pending(int vif_id);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_set_group_rekey_period(int vif_id, uint32_t sec)
+ *
+ * @brief The running SoftAP's group key (GTK) rekey period: the next rekey
+ *        round sec from now, then one every sec. 0: 86400 s, the period a
+ *        SoftAP starts with (CCMP). The setting lasts until the SoftAP
+ *        stops; a SoftAP (re)start, a reboot included, starts with 86400 s
+ *        again.
+ *
+ * @param vif_id : the SoftAP vif
+ * @param sec : 60 .. 0x7fffffff, or 0
+ *
+ * @return WIFI_SUCCESS, WIFI_INVALID (sec out of range) or WIFI_FAIL (no
+ *         SoftAP with WPA running on vif_id)
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_set_group_rekey_period(int vif_id, uint32_t sec);
+
+/**********************************************
+ * @fn tWIFI_STATUS nrc_wifi_softap_get_group_rekey_period(int vif_id, uint32_t *sec)
+ *
+ * @brief The running SoftAP's group key (GTK) rekey period, s.
+ *
+ * @param vif_id : the SoftAP vif
+ * @param sec : the period
+ *
+ * @return WIFI_SUCCESS or WIFI_FAIL (no SoftAP with WPA running on vif_id)
+ ***********************************************/
+tWIFI_STATUS nrc_wifi_softap_get_group_rekey_period(int vif_id, uint32_t *sec);
+
+#if defined(WSIO_TEST_CMDS) && WSIO_TEST_CMDS
+/* Test builds only (make WSIO_TEST_CMDS=1), a bench's GTK rekey tools:
+ * nrc_wifi_test_softap_rekey_gtk() starts a group rekey round of the
+ * SoftAP now (the next one wpa_group_rekey later); _sta_diag() writes one
+ * line on a station: hostapd's flags and key state machines, the driver's
+ * PS state, buffered units and last data RX. WIFI_SUCCESS or WIFI_FAIL. */
+tWIFI_STATUS nrc_wifi_test_softap_rekey_gtk(int vif_id);
+tWIFI_STATUS nrc_wifi_test_softap_sta_diag(int vif_id, const uint8_t *mac, char *buf, size_t len);
+#endif
 
 #ifdef __cplusplus
 }

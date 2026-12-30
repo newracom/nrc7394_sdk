@@ -215,9 +215,24 @@ struct wpa_eapol_key {
 
 #define WPA_EAPOL_KEY_MIC_MAX_LEN 32
 #define WPA_KCK_MAX_LEN 32
+/*
+ * NRC: struct wpa_ptk sits in every SoftAP station's wpa_state_machine, so
+ * its arrays are sized for what the build can derive. Only FILS-SHA384 has a
+ * 64-octet KEK (wpa_kek_len()); KCK2/KEK2 are FT's; a KDK is only consumed
+ * by PASN/secure LTF, FILS and FT - without those a requested KDK is 0
+ * octets, which leaves KCK/KEK/TK as they were.
+ */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_FILS) /* NRC: per-STA diet */
 #define WPA_KEK_MAX_LEN 64
+#else /* NRC: per-STA diet, CONFIG_FILS */
+#define WPA_KEK_MAX_LEN 32
+#endif /* NRC: per-STA diet, CONFIG_FILS */
 #define WPA_TK_MAX_LEN 32
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_PASN) || defined(CONFIG_FILS) || defined(CONFIG_IEEE80211R) /* NRC: per-STA diet */
 #define WPA_KDK_MAX_LEN 32
+#else /* NRC: per-STA diet */
+#define WPA_KDK_MAX_LEN 0
+#endif
 #define FILS_ICK_MAX_LEN 48
 #define FILS_FT_MAX_LEN 48
 #define WPA_PASN_KCK_LEN 32
@@ -231,9 +246,13 @@ struct wpa_ptk {
 	u8 kck[WPA_KCK_MAX_LEN]; /* EAPOL-Key Key Confirmation Key (KCK) */
 	u8 kek[WPA_KEK_MAX_LEN]; /* EAPOL-Key Key Encryption Key (KEK) */
 	u8 tk[WPA_TK_MAX_LEN]; /* Temporal Key (TK) */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_IEEE80211R) /* NRC: per-STA diet */
 	u8 kck2[WPA_KCK_MAX_LEN]; /* FT reasoc Key Confirmation Key (KCK2) */
 	u8 kek2[WPA_KEK_MAX_LEN]; /* FT reassoc Key Encryption Key (KEK2) */
+#endif /* NRC: per-STA diet, CONFIG_IEEE80211R */
+#if WPA_KDK_MAX_LEN > 0 /* NRC: per-STA diet (CONFIG_NRC_STA_DIET) */
 	u8 kdk[WPA_KDK_MAX_LEN]; /* Key Derivation Key */
+#endif /* NRC: per-STA diet, WPA_KDK_MAX_LEN > 0 */
 	size_t kck_len;
 	size_t kek_len;
 	size_t tk_len;

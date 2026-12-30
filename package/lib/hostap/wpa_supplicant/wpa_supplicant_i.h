@@ -598,6 +598,18 @@ enum ip_version {
 };
 
 
+#if !defined(SUPPORT_LWIP) && !defined(NRC_NO_LWIP_IN_ADDR_DEFINED)
+#define NRC_NO_LWIP_IN_ADDR_DEFINED
+/* Without an IP stack lwIP's sockets.h is gone; only the shape is needed here. */
+struct in_addr {
+	uint32_t s_addr;
+};
+
+struct in6_addr {
+	uint8_t s6_addr[16];
+};
+#endif
+
 struct ipv4_params {
 	struct in_addr src_ip;
 	struct in_addr dst_ip;
@@ -1006,6 +1018,15 @@ struct wpa_supplicant {
 		int prev_bssid_set;
 		int auth_alg;
 		int proto;
+#if defined(INCLUDE_AUTH_CONTROL_DEFER)
+		/* NRC: the Authentication frame waiting out the auth control
+		 * delay (sme.c, struct sme_nrc_auth_defer) */
+		void *nrc_auth_defer;
+#endif
+#ifdef CONFIG_NRC_PMF_FIX
+		/* NRC: association comeback (status 30) */
+		u16 assoc_auth_type; /* WLAN_AUTH_* of the last association */
+#endif /* CONFIG_NRC_PMF_FIX */
 
 		int sa_query_count; /* number of pending SA Query requests;
 				     * 0 = no SA Query in progress */
@@ -1026,11 +1047,22 @@ struct wpa_supplicant {
 		struct wpabuf *sae_token;
 		int sae_group_index;
 		unsigned int sae_pmksa_caching:1;
+#ifdef CONFIG_DRIVER_FREERTOS
+		unsigned int assoc_comeback_pending:1;
+		/* restarted the connection after an assoc reject */
+		unsigned int assoc_reject_retry:1;
+		unsigned int assoc_comeback_retries;
+		u8 assoc_comeback_bssid[ETH_ALEN];
+		struct wpa_ssid *assoc_comeback_ssid;
+#endif
 		u16 seq_num;
 		u8 ext_auth_bssid[ETH_ALEN];
 		u8 ext_auth_ssid[SSID_MAX_LEN];
 		size_t ext_auth_ssid_len;
 		int *sae_rejected_groups;
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+		struct wpa_ssid *sae_reuse_ssid; /* network of kept commit */
+#endif
 #endif /* CONFIG_SAE */
 	} sme;
 #endif /* CONFIG_SME */
@@ -1597,6 +1629,7 @@ int wpa_supplicant_set_suites(struct wpa_supplicant *wpa_s,
 			      struct wpa_bss *bss, struct wpa_ssid *ssid,
 			      u8 *wpa_ie, size_t *wpa_ie_len);
 int wpas_restore_permanent_mac_addr(struct wpa_supplicant *wpa_s);
+void wpa_s_clear_sae_rejected(struct wpa_supplicant *wpa_s);
 void wpa_supplicant_associate(struct wpa_supplicant *wpa_s,
 			      struct wpa_bss *bss,
 			      struct wpa_ssid *ssid);

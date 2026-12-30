@@ -327,6 +327,24 @@ static int tfota_send_ack(int sock, uint32_t session_id, uint32_t written,
 	return 0;
 }
 
+static void tfota_mark_failed(const char *reason)
+{
+	uint8_t pct = (g_fw_len) ?
+		(uint8_t)((g_written * 100ULL) / g_fw_len) : 0;
+
+	if (pct > 100)
+		pct = 100;
+
+	TFOTA_LOG("FAIL %s (sess=0x%08" PRIx32 " written=%" PRIu32
+		"/%" PRIu32 ")\n", reason ? reason : "",
+		g_session, g_written, g_fw_len);
+	tfota_report(NRC_FOTA_STATUS_FAILED, pct, 0);
+	if (g_client_sock >= 0) {
+		tfota_send_ack(g_client_sock, g_session, g_written,
+			NRC_FOTA_STATUS_FAILED, pct);
+	}
+}
+
 /* ---------------- message handlers ---------------- */
 
 static void tfota_handle_start(const nrc_fota_start_t *st)
@@ -376,8 +394,20 @@ static void tfota_handle_start(const nrc_fota_start_t *st)
 		  g_session, g_new_fw_ver, g_fw_len, g_fw_crc, g_chunk_size,
 		  st->target_app_name);
 
+	uint32_t max_fw_size = util_fota_get_max_fw_size();
+	if (!nrc_fota_is_support() || !g_fw_len ||
+			!max_fw_size || g_fw_len > max_fw_size) {
+		TFOTA_LOG("invalid firmware size/support: len=%" PRIu32
+			" max=%" PRIu32 "\n", g_fw_len, max_fw_size);
+		tfota_mark_failed("invalid firmware size or unsupported flash");
+		return;
+	}
+
 	uint32_t t0 = tfota_now_ms();
-	nrc_fota_erase();
+	if (nrc_fota_erase() != NRC_SUCCESS) {
+		tfota_mark_failed("flash erase");
+		return;
+	}
 	uint32_t dt = tfota_now_ms() - t0;
 	TFOTA_LOG("flash erase done in %u ms\n", (unsigned)dt);
 
@@ -394,6 +424,11 @@ static void tfota_handle_chunk(const nrc_fota_chunk_t *ch)
 		return;
 	}
 
+	if (g_last_report_state == NRC_FOTA_STATUS_FAILED) {
+		tfota_mark_failed("chunk received after failure");
+		return;
+	}
+
 	if (ch->payload_len == 0) {
 		TFOTA_LOG("drop CHUNK: payload_len=0\n");
 		return;
@@ -402,6 +437,15 @@ static void tfota_handle_chunk(const nrc_fota_chunk_t *ch)
 	if (ch->payload_len > g_chunk_size) {
 		TFOTA_LOG("drop CHUNK: payload_len=%u > chunk_size=%" PRIu32 "\n",
 			  (unsigned)ch->payload_len, g_chunk_size);
+		return;
+	}
+
+	if (ch->offset >= g_fw_len ||
+			ch->payload_len > (g_fw_len - ch->offset)) {
+		TFOTA_LOG("CHUNK exceeds firmware: off=%" PRIu32
+			" n=%u fw_len=%" PRIu32 "\n",
+			ch->offset, (unsigned)ch->payload_len, g_fw_len);
+		tfota_mark_failed("chunk exceeds firmware length");
 		return;
 	}
 
@@ -419,7 +463,11 @@ static void tfota_handle_chunk(const nrc_fota_chunk_t *ch)
 	}
 
 	uint32_t t0 = tfota_now_ms();
-	nrc_fota_write(ch->offset, (uint8_t *)ch->payload, ch->payload_len);
+	if (nrc_fota_write(ch->offset, (uint8_t *)ch->payload,
+			ch->payload_len) != NRC_SUCCESS) {
+		tfota_mark_failed("flash write");
+		return;
+	}
 	uint32_t dt = tfota_now_ms() - t0;
 
 	if (dt >= TFOTA_LOG_SLOW_FLASH_MS) {
@@ -450,18 +498,34 @@ static void tfota_handle_end(const nrc_fota_hdr_t *hdr)
 		return;
 	}
 
-	TFOTA_LOG("RX END sess=0x%08" PRIx32 " written=%" PRIu32 "/%" PRIu32 "\n",
-		  g_session, g_written, g_fw_len);
-
-	if (g_written < g_fw_len) {
-		TFOTA_LOG("END FAIL: incomplete written=%" PRIu32 " fw_len=%" PRIu32 "\n", g_written, g_fw_len);
-		tfota_report(NRC_FOTA_STATUS_FAILED, 0, 0);
-		if (g_client_sock >= 0)
-			tfota_send_ack(g_client_sock, g_session, g_written, NRC_FOTA_STATUS_FAILED, 0);
+	if (g_last_report_state == NRC_FOTA_STATUS_FAILED) {
+		tfota_mark_failed("end received after failure");
 		return;
 	}
 
-	nrc_fota_set_info(g_fw_len, g_fw_crc);
+	TFOTA_LOG("RX END sess=0x%08" PRIx32 " written=%" PRIu32 "/%" PRIu32 "\n",
+		  g_session, g_written, g_fw_len);
+
+	if (g_written != g_fw_len) {
+		TFOTA_LOG("END FAIL: incomplete written=%" PRIu32 " fw_len=%" PRIu32 "\n", g_written, g_fw_len);
+		tfota_mark_failed("incomplete firmware");
+		return;
+	}
+
+	uint32_t staged_crc = 0;
+	if (nrc_fota_cal_crc((uint8_t *)(uintptr_t)util_fota_fw_addr(),
+			g_fw_len, &staged_crc) != NRC_SUCCESS ||
+			staged_crc != g_fw_crc) {
+		TFOTA_LOG("END FAIL: CRC staged=0x%08" PRIx32
+			" expected=0x%08" PRIx32 "\n", staged_crc, g_fw_crc);
+		tfota_mark_failed("staged CRC");
+		return;
+	}
+
+	if (nrc_fota_set_info(g_fw_len, g_fw_crc) != NRC_SUCCESS) {
+		tfota_mark_failed("FOTA metadata");
+		return;
+	}
 
 	TFOTA_LOG("READY_TO_REBOOT sess=0x%08" PRIx32 " len=%" PRIu32 " crc=0x%08" PRIx32 "\n",
 		  g_session, g_fw_len, g_fw_crc);
@@ -479,12 +543,22 @@ static void tfota_handle_reboot(const nrc_fota_hdr_t *hdr)
 		return;
 	}
 
+	if (g_last_report_state != NRC_FOTA_STATUS_READY_TO_REBOOT) {
+		TFOTA_LOG("drop REBOOT: firmware is not ready (state=%u)\n",
+			(unsigned)g_last_report_state);
+		tfota_mark_failed("reboot before verification");
+		return;
+	}
+
 	TFOTA_LOG("RX REBOOT sess=0x%08" PRIx32 "\n", g_session);
 
 	tfota_report(NRC_FOTA_STATUS_REBOOTING, 100, 0);
 
 	TFOTA_LOG("REBOOT sess=0x%08" PRIx32 "\n", g_session);
-	nrc_fota_update_done();
+	if (nrc_fota_update_done() != NRC_SUCCESS) {
+		tfota_mark_failed("mark FOTA ready");
+		return;
+	}
 
 	while (1);
 }
@@ -606,6 +680,13 @@ static void tfota_server_task(void *arg)
 			}
 
 			if (hdr.type == NRC_FOTA_MSG_START) {
+				if (hdr.len != sizeof(nrc_fota_start_t)) {
+					TFOTA_LOG("bad START len=%u expected=%u\n",
+						(unsigned)hdr.len,
+						(unsigned)sizeof(nrc_fota_start_t));
+					break;
+				}
+
 				nrc_fota_start_t st;
 				memcpy(&st.hdr, &hdr, sizeof(hdr));
 
@@ -615,13 +696,19 @@ static void tfota_server_task(void *arg)
 					TFOTA_LOG("recv(START) failed r=%d/%d errno=%d\n", r, remain, errno);
 					break;
 				}
+				st.target_app_name[NRC_APP_NAME_MAX - 1] = '\0';
 
 				tfota_handle_start(&st);
 
 			} else if (hdr.type == NRC_FOTA_MSG_CHUNK) {
-				if (hdr.len > (sizeof(nrc_fota_chunk_t) + TFOTA_CHUNK_MAX)) {
-					TFOTA_LOG("bad CHUNK len=%u > %u\n",
-						  (unsigned)hdr.len, (unsigned)(sizeof(nrc_fota_chunk_t) + TFOTA_CHUNK_MAX));
+				if (hdr.len < sizeof(nrc_fota_chunk_t) ||
+						hdr.len > (sizeof(nrc_fota_chunk_t) +
+							TFOTA_CHUNK_MAX)) {
+					TFOTA_LOG("bad CHUNK len=%u range=%u..%u\n",
+						(unsigned)hdr.len,
+						(unsigned)sizeof(nrc_fota_chunk_t),
+						(unsigned)(sizeof(nrc_fota_chunk_t) +
+							TFOTA_CHUNK_MAX));
 					break;
 				}
 
@@ -642,6 +729,15 @@ static void tfota_server_task(void *arg)
 					break;
 				}
 
+				uint16_t wire_payload_len =
+					(uint16_t)(hdr.len - sizeof(nrc_fota_chunk_t));
+				if (ch->payload_len != wire_payload_len) {
+					TFOTA_LOG("bad CHUNK payload_len=%u wire=%u\n",
+						(unsigned)ch->payload_len,
+						(unsigned)wire_payload_len);
+					break;
+				}
+
 				/* basic trace for first chunk and every 256KB */
 				if (ch->offset == 0 || (ch->offset % (256 * 1024)) == 0) {
 					TFOTA_LOG("RX CHUNK sess=0x%08" PRIx32 " off=%" PRIu32 " n=%u (hdr.len=%u)\n",
@@ -651,9 +747,21 @@ static void tfota_server_task(void *arg)
 				tfota_handle_chunk(ch);
 
 			} else if (hdr.type == NRC_FOTA_MSG_END) {
+				if (hdr.len != sizeof(hdr)) {
+					TFOTA_LOG("bad END len=%u expected=%u\n",
+						(unsigned)hdr.len,
+						(unsigned)sizeof(hdr));
+					break;
+				}
 				tfota_handle_end(&hdr);
 
 			} else if (hdr.type == NRC_FOTA_MSG_REBOOT) {
+				if (hdr.len != sizeof(hdr)) {
+					TFOTA_LOG("bad REBOOT len=%u expected=%u\n",
+						(unsigned)hdr.len,
+						(unsigned)sizeof(hdr));
+					break;
+				}
 				tfota_handle_reboot(&hdr);
 
 			} else {

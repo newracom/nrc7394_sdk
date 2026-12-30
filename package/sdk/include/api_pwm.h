@@ -255,8 +255,10 @@ nrc_err_t nrc_pwm_apply(uint8_t ch);
  *
  * @param gpio_num: GPIO number assigned for PWM
  *
- * @param use_high_clk: If 0, then the pulse duration for 1-bit in each pattern is about 20.8us.
+ * @param use_high_clk: NRC7292: If 0, then the pulse duration for 1-bit in each pattern is about 20.8us.
  *                        Otherwise, about 10.4us.
+ *                      Other chips: If 0, the PWM counter clock is the base clock divided by 16
+ *                        (NRC_PWM_CLK_DIV_16). Otherwise, divided by 8 (NRC_PWM_CLK_DIV_8).
  *
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/

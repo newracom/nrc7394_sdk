@@ -26,12 +26,22 @@
 
 #include "atcmd.h"
 #include "umac_info.h"
-#include "nrc_lwip.h"
 #include "nrc_ps_type.h"
-
+#if !defined(SUPPORT_LWIP)
+/*
+ * These are plain interface indices that nrc_lwip.h happens to declare; they
+ * say nothing about an IP stack, so keep them for a build without one.
+ */
+#define WLAN0_INTERFACE		0
+#define WLAN1_INTERFACE		1
+#define BRIDGE_INTERFACE	2
+#endif
+#if defined(SUPPORT_LWIP)
+#include "nrc_lwip.h"
 #include "lwip/dhcp.h"
 #include "netif/bridgeif.h"
 #include "dhcpserver.h"
+#endif /* SUPPORT_LWIP */
 #include "driver_nrc.h"
 
 
@@ -97,6 +107,13 @@ static wifi_event_cb_t g_wifi_event_cb[WIFI_EVT_MAX] =
 	[WIFI_EVT_ASSOC_REJECT] = NULL,
 	[WIFI_EVT_BEACON] = NULL,
 	[WIFI_EVT_CONNECT_ABORT] = NULL,
+	[WIFI_EVT_AUTH_REJECT] = NULL,
+	[WIFI_EVT_AUTH_REJECT_MAX_STA] = NULL,
+#if defined(INCLUDE_WIFI_MGMT_EVT)
+	[WIFI_EVT_VENDOR_ACTION] = NULL,
+	[WIFI_EVT_AP_AUTH_RX] = NULL,
+	[WIFI_EVT_CHANNEL_SWITCH] = NULL,
+#endif
 };
 
 static void _wifi_api_event_handler (int vif_id, tWIFI_EVENT_ID id, int data_len, void *data)
@@ -114,13 +131,25 @@ static void _wifi_api_event_handler (int vif_id, tWIFI_EVENT_ID id, int data_len
 		[WIFI_EVT_ASSOC_REJECT] = "assocication_reject",
 		[WIFI_EVT_BEACON] = "beacon",
 		[WIFI_EVT_CONNECT_ABORT] = "connect_abort",
+		[WIFI_EVT_AUTH_REJECT] = "auth_reject",
+		[WIFI_EVT_AUTH_REJECT_MAX_STA] = "auth_reject_max_sta",
+#if defined(INCLUDE_WIFI_MGMT_EVT)
+		[WIFI_EVT_VENDOR_ACTION] = "vendor_action",
+		[WIFI_EVT_AP_AUTH_RX] = "ap_auth_rx",
+		[WIFI_EVT_CHANNEL_SWITCH] = "channel_switch",
+#endif
 	};
 
 	if (id < 0 || id >= WIFI_EVT_MAX)
 		_atcmd_info("[%d] wifi_event: %d (invalid)", vif_id, id);
 	else if (!g_wifi_event_cb[id])
 	{
-		if (id != WIFI_EVT_VENDOR_IE &&  id != WIFI_EVT_BEACON)
+		/* the per-frame ones (beacons, auth, WSIO actions) would flood the log */
+		if (id != WIFI_EVT_VENDOR_IE && id != WIFI_EVT_BEACON
+#if defined(INCLUDE_WIFI_MGMT_EVT)
+				&& id != WIFI_EVT_VENDOR_ACTION && id != WIFI_EVT_AP_AUTH_RX
+#endif
+				)
 			_atcmd_info("[%d] wifi_event: %d, %s (unused)", vif_id, id, str_event[id]);
 	}
 	else
@@ -313,6 +342,7 @@ int wifi_api_set_if_mode (int if_mode)
 	return 0;
 }
 
+#if defined(SUPPORT_LWIP)
 struct netif *wifi_api_get_netif (void)
 {
 	if (wifi_api_is_relay_mode())
@@ -320,6 +350,7 @@ struct netif *wifi_api_get_netif (void)
 	else
 		return nrc_netif_get_by_idx(WLAN0_INTERFACE);
 }
+#endif /* SUPPORT_LWIP */
 
 int16_t wifi_api_get_s1g_freq (uint16_t non_s1g_freq)
 {
@@ -798,7 +829,8 @@ int wifi_api_get_tx_time (uint16_t *cs_time, uint32_t *pause_time)
 
 int wifi_api_set_tx_time (uint16_t cs_time, uint32_t pause_time)
 {
-	if (cs_time > 13260)
+	/* the setters' ranges: outside them they return false and set nothing */
+	if ((cs_time && (cs_time < 52 || cs_time > 13260)) || pause_time > 65535)
 		return -EINVAL;
 
 	system_modem_api_set_cs_time(cs_time);
@@ -903,18 +935,37 @@ bool wifi_api_disconnected (void)
 	return false;
 }
 
-int wifi_api_get_beacon_interval (uint16_t *beacon_interval)
+int wifi_api_get_beacon_interval (uint16_t *beacon_interval, bool ap)
 {
-	uint16_t listen_interval;
-	uint32_t listen_interval_tu;
-
 	if (!beacon_interval)
 		return -EINVAL;
 
-	if (nrc_wifi_get_listen_interval(vif_id_sta, &listen_interval, &listen_interval_tu) != WIFI_SUCCESS)
-		return -1;
+	if (ap)
+	{
+		if (nrc_wifi_softap_get_beacon_interval(vif_id_ap, beacon_interval) != WIFI_SUCCESS)
+			return -1;
+	}
+	else 
+	{
+		uint16_t listen_interval;
+		uint32_t listen_interval_tu;
 
-	*beacon_interval = listen_interval_tu / listen_interval;
+		if (nrc_wifi_get_listen_interval(vif_id_sta, &listen_interval, &listen_interval_tu) != WIFI_SUCCESS)
+			return -1;
+
+		*beacon_interval = listen_interval_tu / listen_interval;
+	}
+
+	return 0;
+}
+
+int wifi_api_set_beacon_interval (uint16_t beacon_interval, bool ap)
+{
+	if (!ap)
+		return -ENOTSUP;
+
+	if (nrc_wifi_softap_set_beacon_interval(vif_id_ap, beacon_interval) != WIFI_SUCCESS)
+		return -1;
 
 	return 0;
 }
@@ -959,7 +1010,27 @@ int wifi_api_set_ndp_preq (bool ndp_preq)
 
 int wifi_api_start_scan (char *ssid, uint32_t timeout)
 {
-	switch (nrc_wifi_scan_timeout(vif_id_sta, timeout, ssid))
+	tWIFI_STATUS st;
+#if defined(INCLUDE_WIFI_API_EXT)
+	nrc_scan_spread_t sp;
+
+	/* the active-scan spread settings on (AT+WSCANSPREAD): a scan for an
+	 * SSID spreads its probes (the tries IE, the responders p(tries)) -
+	 * the settings act on the plain AT scan too, not only in WSIO */
+	if (ssid && ssid[0] && nrc_wifi_scan_get_spread(&sp) == WIFI_SUCCESS && sp.on)
+	{
+		SCAN_CONFIG_EXT c = SCAN_CONFIG_EXT_INIT(vif_id_sta);
+
+		c.base.timeout_ms = timeout;
+		c.base.ssid = ssid;
+		c.spread = NRC_SCAN_SPREAD_ON;
+		st = nrc_wifi_scan_ex2(&c);
+	}
+	else
+#endif
+	st = nrc_wifi_scan_timeout(vif_id_sta, timeout, ssid);
+
+	switch (st)
 	{
 		case WIFI_SUCCESS:
 			return 0;
@@ -1115,6 +1186,8 @@ int wifi_api_set_sae_pwe (int sae_pwe, bool ap)
 
 int wifi_api_connect (uint32_t timeout)
 {
+	atcmd_wifi_fast_connect_arm();	/* AT+WFASTCONN=1 */
+
 	switch (nrc_wifi_connect(vif_id_sta, timeout))
 	{
 		case WIFI_SUCCESS:
@@ -1171,6 +1244,7 @@ int wifi_api_get_ap_info (wifi_ap_info_t *info)
 	return 0;
 }
 
+#if defined(SUPPORT_LWIP)
 int wifi_api_set_hostname (char *hostname)
 {
 	if (!hostname)
@@ -1233,9 +1307,7 @@ int wifi_api_set_ip4_address (char *address, char *netmask, char *gateway)
 	else
 		netif = nrc_netif[vif_id_sta];
 
-	netif_set_netmask(netif, ip_2_ip4(&ipaddr[1]));
-	netif_set_gw(netif, ip_2_ip4(&ipaddr[2]));
-	netif_set_ipaddr(netif, ip_2_ip4(&ipaddr[0]));
+	netif_set_addr(netif, ip_2_ip4(&ipaddr[0]), ip_2_ip4(&ipaddr[1]), ip_2_ip4(&ipaddr[2]));
 
 	system_modem_api_set_static_ip(vif_id_sta);
 
@@ -1310,11 +1382,12 @@ int wifi_api_start_dhcp_client (uint32_t timeout_msec, dhcpc_event_cb_t event_cb
 
 	if (wifi_api_set_ip4_address(str_ip4addr_any, str_ip4addr_any, str_ip4addr_any) != 0)
 		_atcmd_error("failed to reset ip address");
-
+	ATCMD_WIFI_FASTCONN_IP_MODE_DHCP()	/* atcmd_wifi.h */
 	if (wifi_dhcpc_start_with_event(vif_id, _wifi_api_dhcp_client_event_handler) != 0)
 		return DHCP_FAIL;
 
-	for (i = 0 ; i < timeout_msec ; i += 10)
+	/* timeout 0: no timeout, as for the other AT+WTIMEOUT commands */
+	for (i = 0 ; timeout_msec == 0 || i < timeout_msec ; i += (timeout_msec ? 10 : 0))
 	{
 		if (get_dhcp_status(vif_id))
 		{
@@ -1345,6 +1418,13 @@ int wifi_api_start_dhcp_client (uint32_t timeout_msec, dhcpc_event_cb_t event_cb
 
 		if (!wifi_dhcpc_status(vif_id))
 			return DHCP_STOP;
+
+		/* no timeout: the link going down ends the wait */
+		if (timeout_msec == 0 && !wifi_api_connected())
+		{
+			wifi_dhcpc_stop(vif_id);
+			return DHCP_STOP;
+		}
 
 		_delay_ms(10);
 	}
@@ -1382,6 +1462,7 @@ int wifi_api_get_dhcp_lease_time (void)
 
 	return lease_time;
 }
+#endif /* SUPPORT_LWIP */
 
 /**********************************************************************************************/
 
@@ -1418,7 +1499,12 @@ int wifi_api_start_deep_sleep (uint32_t timeout, uint8_t gpio)
 		err = nrc_ps_wifi_tim_deep_sleep(idle_timeout, 0);
 	}
 
-	if (err != NRC_SUCCESS)
+	if (err == NRC_ERR_TWT_NO_AGREEMENT)
+	{
+		_atcmd_error("failed to start deep sleep: no TWT agreement");
+		return -1;
+	}
+	else if (err != NRC_SUCCESS)
 	{
 		_atcmd_error("failed to start deep sleep");
 		return -1;
@@ -1435,6 +1521,93 @@ bool wifi_api_wakeup_done (void)
 	system_modem_api_ps_event_user_clear(PS_EVT_WAKEUP_DEEPSLEEP);
 
 	return true;
+}
+
+/**********************************************************************************************/
+
+/*
+ * TWT (STA, one individual agreement)
+ *  - interval: wake interval to ask the AP for (msec), 0 turns TWT off
+ *  - Not connected: the request goes in the next Association Request.
+ *    Connected: a TWT Setup action frame is sent now.
+ *  - The firmware takes an interval it cannot run without an error and
+ *    leaves TWT off: -EINVAL then.
+ */
+int wifi_api_set_twt (uint32_t interval, bool unannounced)
+{
+#if defined(INCLUDE_TWT_SUPPORT)
+	if (interval > 0)
+	{
+		/* The service period is left to the firmware default and the AP
+		 * chooses the parameters (setup command "request"). An agreement
+		 * that is running is set up again with these settings. */
+		nrc_twt_config_t config =
+		{
+			.wake_interval_us = (uint64_t)interval * 1000,
+			.service_period_us = 0,
+			.setup = NRC_TWT_SETUP_REQUEST,
+			.unannounced = unannounced,
+		};
+
+		/* not a station, or a setting the firmware does not take (unannounced, MACSW-1412) */
+		if (nrc_ps_twt_set_config(&config) != NRC_SUCCESS || nrc_ps_twt_start() != NRC_SUCCESS)
+			return -ENOTSUP;
+	}
+	else if (nrc_ps_twt_stop() != NRC_SUCCESS)
+		return -ENOTSUP; /* the interface is not a station */
+
+	if (interval > 0)
+	{
+		nrc_twt_status_t status = { 0, };
+
+		/* An interval the firmware refused leaves TWT off: stop it so the
+		 * wake from a deep sleep does not turn it on (MACSW-1414). */
+		if (nrc_ps_twt_get_status(&status) != NRC_SUCCESS || !status.enabled)
+		{
+			nrc_ps_twt_stop();
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+#else
+	return -ENOTSUP;
+#endif
+}
+
+/*
+ *  - interval: the interval TWT is on with (msec, as the firmware encodes it), 0 if off
+ *  - active: an agreement with the AP is running
+ *  - agreed: its wake interval (msec), 0 without one
+ *  - remain: time left in the service period (msec), 0 outside one
+ */
+int wifi_api_get_twt (uint32_t *interval, bool *active, uint32_t *agreed, uint32_t *remain)
+{
+#if defined(INCLUDE_TWT_SUPPORT)
+	nrc_twt_status_t status = { 0, };
+
+	*interval = 0;
+	*active = false;
+	*agreed = 0;
+	*remain = 0;
+
+	if (nrc_ps_twt_get_status(&status) != NRC_SUCCESS || !status.enabled)
+		return 0;
+
+	/* the interval TWT was turned on with (MACSW-1415) */
+	*interval = (uint32_t)(status.req_interval_us / 1000);
+
+	if (!status.active)
+		return 0;
+
+	*active = true;
+	*agreed = (uint32_t)(status.wake_interval_us / 1000);
+	*remain = (uint32_t)(status.remaining_us / 1000);
+
+	return 0;
+#else
+	return -ENOTSUP;
+#endif
 }
 
 /**********************************************************************************************/
@@ -1519,6 +1692,28 @@ int wifi_api_start_softap (int bw, int freq,
 
 	if (nrc_wifi_softap_set_conf(vif_id_ap, ssid, freq, bw, sec_mode, password, sae_pwe) != WIFI_SUCCESS)
 		return -1;
+	else
+	{
+		uint16_t beacon_interval = 0;
+
+		if (wifi_api_get_beacon_interval(&beacon_interval, true) != 0)
+			return -1;
+		else if (beacon_interval == 0)
+		{
+			beacon_interval = ATCMD_WIFI_SOFTAP_BI_INIT;
+
+			if (wifi_api_set_beacon_interval(beacon_interval, true) != 0)
+				return -1;
+		}
+		
+/*		_atcmd_info("%s: beacon_interval=%u", __func__, beacon_interval); */
+	}
+
+	atcmd_wifi_fast_connect_arm();	/* AT+WFASTCONN=1 */
+#if defined(CONFIG_ATCMD_WSIO)
+	/* with WSIO on the root SoftAP profile */
+	atcmd_wsio_softap_conf(vif_id_ap);
+#endif
 
 	if (nrc_wifi_softap_start_timeout(vif_id_ap, timeout) != WIFI_SUCCESS)
 		return -1;
@@ -1586,6 +1781,7 @@ int wifi_api_set_bss_max_idle (uint16_t period, uint8_t retry_cnt)
 	return 0;
 }
 
+#if defined(SUPPORT_LWIP)
 int wifi_api_start_dhcp_server (void)
 {
 	if (nrc_wifi_softap_start_dhcp_server(vif_id_ap) != WIFI_SUCCESS)
@@ -1618,19 +1814,14 @@ int wifi_api_get_sta_ip4_address (uint8_t *macaddr, char *str_ipaddr)
 
 	return 0;	
 }
+#endif /* SUPPORT_LWIP */
 
 void wifi_api_get_relay_mode (bool *enable)
 {
-	if (vif_id_ap == vif_id_sta)
-	{
-/*		ASSERT(!system_modem_api_is_relay()); */
-		*enable = false;
-	}
-	else
-	{
-		ASSERT(system_modem_api_is_ap(vif_id_ap) && system_modem_api_is_sta(vif_id_sta));
-		*enable = true;
-	}
+	/* the vif layout (wifi_api_set_if_mode()), not the vifs' types now: a
+	 * SoftAP stop leaves vif 0 NONE (deinit_ap) until the next start sets
+	 * it AP again (nrc_wifi_softap_set_conf()) */
+	*enable = (vif_id_ap != vif_id_sta);
 }
 
 void wifi_api_set_relay_mode (bool enable)
@@ -1640,14 +1831,18 @@ void wifi_api_set_relay_mode (bool enable)
 		_atcmd_debug("relay_mode: enable");
 
 		wifi_api_set_if_mode(IF_MODE_RELAY);
+#if defined(SUPPORT_LWIP)
 		wifi_api_add_bridge();
+#endif
 	}
 	else
 	{
 		_atcmd_debug("relay_mode: disable");
 
 		wifi_api_set_if_mode(IF_MODE_STA);
+#if defined(SUPPORT_LWIP)
 		wifi_api_delete_bridge();
+#endif
 	}
 }
 
@@ -1660,6 +1855,7 @@ bool wifi_api_is_relay_mode (void)
 	return enable;
 }
 
+#if defined(SUPPORT_LWIP)
 void wifi_api_add_bridge (void)
 {
 	if (netif_is_up(&br_netif))
@@ -1691,6 +1887,7 @@ void wifi_api_delete_bridge (void)
 	else
 		delete_wifi_bridge_interface();
 }
+#endif /* SUPPORT_LWIP */
 
 void wifi_api_get_4address (bool *enable)
 {

@@ -16,6 +16,7 @@
 #include <semphr.h>
 
 #include "common.h"
+#include "system_freertos.h"
 #include "trace.h"
 #include "eloop.h"
 #include "eloop_freeRTOS.h"
@@ -182,6 +183,11 @@ void eloop_unregister_sock(int sock, eloop_event_type type)
 	wpa_printf(MSG_INFO, "eloop: %s", __func__);
 }
 
+#include "system_common.h"
+
+/* the eloop.execute entry whose handler is running (eloop task) */
+static struct eloop_timeout *eloop_running;
+
 static void eloop_remove_timeout(struct eloop_timeout *timeout)
 {
 	dl_list_del(&timeout->list);
@@ -232,7 +238,12 @@ static int eloop_trigger_timeout(void)
 
 	dl_list_for_each_safe(timeout, prev, &eloop.execute,
 		struct eloop_timeout, list) {
+		eloop_running = timeout;
 		timeout->handler(timeout->eloop_data, timeout->user_data);
+		eloop_running = NULL;
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+		nrc_apdiag_memset_ok("eloop", (void *) timeout->handler);
+#endif
 
 		uint32_t flags = system_irq_save();
 		eloop_remove_timeout(timeout);
@@ -343,6 +354,43 @@ int eloop_register_timeout(unsigned int secs, unsigned int usecs,
 	return 0;
 }
 
+static void eloop_cancelled_timeout(void *eloop_data, void *user_data)
+{
+}
+
+/*
+ * A cancel must also reach eloop.execute: an entry there (due, or registered
+ * with no delay) has not run yet, and its context is usually freed right after
+ * the cancel (wpa_auth_sta_deinit(), ap_free_sta()). eloop_trigger_timeout()
+ * may be walking that list, so the entry is not unlinked here; its handler
+ * becomes a no-op and the walk frees it. The running entry is left alone, as
+ * upstream eloop has already unlinked it before calling its handler.
+ * Returns the number of entries cancelled (at most max).
+ */
+static int eloop_cancel_queued(eloop_timeout_handler handler,
+		void *eloop_data, void *user_data, int max)
+{
+	struct eloop_timeout *t;
+	int hit = 0;
+	uint32_t flags = system_irq_save();
+
+	dl_list_for_each(t, &eloop.execute, struct eloop_timeout, list) {
+		if (hit < max && t != eloop_running && t->handler == handler &&
+			(t->eloop_data == eloop_data ||
+				eloop_data == ELOOP_ALL_CTX) &&
+			(t->user_data == user_data ||
+				user_data == ELOOP_ALL_CTX)) {
+			t->handler = eloop_cancelled_timeout;
+			hit++;
+		}
+	}
+	system_irq_restore(flags);
+	if (hit)
+		wpa_printf(MSG_DEBUG, "eloop: cancel dropped %d queued %p",
+			hit, handler);
+	return hit;
+}
+
 int eloop_cancel_timeout(eloop_timeout_handler handler,
 		void *eloop_data, void *user_data)
 {
@@ -351,6 +399,8 @@ int eloop_cancel_timeout(eloop_timeout_handler handler,
 
 	if (!lock_timeout_list())
 		return -1;
+
+	removed = eloop_cancel_queued(handler, eloop_data, user_data, 0x7fffffff);
 
 	dl_list_for_each_safe(timeout, prev, &eloop.timeout,
 		struct eloop_timeout, list) {
@@ -394,6 +444,9 @@ int eloop_cancel_timeout_one(eloop_timeout_handler handler,
 			break;
 		}
 	}
+	/* already due: nothing remaining */
+	if (!removed)
+		removed = eloop_cancel_queued(handler, eloop_data, user_data, 1);
 	unlock_timeout_list();
 	return removed;
 }
@@ -413,6 +466,21 @@ int eloop_is_timeout_registered(eloop_timeout_handler handler,
 			unlock_timeout_list();
 			return 1;
 		}
+	}
+	{
+		/* due but not run yet is still registered */
+		uint32_t flags = system_irq_save();
+
+		dl_list_for_each(tmp, &eloop.execute, struct eloop_timeout, list) {
+			if (tmp != eloop_running && tmp->handler == handler &&
+				tmp->eloop_data == eloop_data &&
+				tmp->user_data == user_data) {
+				system_irq_restore(flags);
+				unlock_timeout_list();
+				return 1;
+			}
+		}
+		system_irq_restore(flags);
 	}
 	unlock_timeout_list();
 	return 0;
@@ -441,7 +509,6 @@ int eloop_deplete_timeout(unsigned int req_secs, unsigned int req_usecs,
 			os_get_reltime(&now);
 			os_reltime_sub(&tmp->time, &now, &remaining);
 			if (os_reltime_before(&requested, &remaining)) {
-#ifdef true
 				if (os_get_reltime(&tmp->time) < 0) {
 					os_free(tmp);
 					unlock_timeout_list();
@@ -462,14 +529,6 @@ int eloop_deplete_timeout(unsigned int req_secs, unsigned int req_usecs,
 				}
 				unlock_timeout_list();
 				eloop_run_signal();
-#else // mutex overlapped
-				eloop_cancel_timeout(handler, eloop_data,
-						     user_data);
-				eloop_register_timeout(requested.sec,
-						       requested.usec,
-						       handler, eloop_data,
-						       user_data);
-#endif
 				return 1;
 			}
 			unlock_timeout_list();
@@ -500,7 +559,6 @@ int eloop_replenish_timeout(unsigned int req_secs, unsigned int req_usecs,
 			os_get_reltime(&now);
 			os_reltime_sub(&tmp->time, &now, &remaining);
 			if (os_reltime_before(&remaining, &requested)) {
-#ifdef true
 				if (os_get_reltime(&tmp->time) < 0) {
 					os_free(tmp);
 					unlock_timeout_list();
@@ -521,14 +579,6 @@ int eloop_replenish_timeout(unsigned int req_secs, unsigned int req_usecs,
 				}
 				unlock_timeout_list();
 				eloop_run_signal();
-#else // mutex overlapped
-				eloop_cancel_timeout(handler, eloop_data,
-						     user_data);
-				eloop_register_timeout(requested.sec,
-						       requested.usec,
-						       handler, eloop_data,
-						       user_data);
-#endif
 				return 1;
 			}
 			unlock_timeout_list();
@@ -603,7 +653,13 @@ void eloop_run(void)
 						wpa_printf(MSG_ERROR, "eloop: %s, xQueueSend() failed", __func__);
 						CTRL_IFACE_RESP_FREE(resp);
 					}
-				} 
+				} else {
+					/* NRC: no reply (out of heap, or none made): a
+					 * FAIL now, not a requester waiting its 5 s out */
+					ctrl_iface_resp_t fail = { .len = -1, .msg = NULL };
+
+					xQueueSend(eloop_message_queue_rsp, &fail, 0);
+				}
 			} else {
 				ctrl_iface_receive(eloop_msg.vif_id, eloop_msg.buf);
 			}

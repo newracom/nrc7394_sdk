@@ -219,8 +219,8 @@ nrc_err_t run_sample_wifi_state(WIFI_CONFIG *param)
 	ap_info = nrc_mem_malloc(sizeof(AP_INFO));
 	if (ap_info) {
 		if (nrc_wifi_get_ap_info(0, ap_info) == WIFI_SUCCESS) {
-			nrc_usr_print("[%s] AP ("MACSTR" %s (len:%d) %c%c bw:%d ch:%d freq:%d security:%d)\n",
-				__func__, MAC2STR(ap_info->bssid), ap_info->ssid, ap_info->ssid_len,
+			nrc_usr_print("[%s] AP ("MACSTR" %.*s (len:%d) %c%c bw:%d ch:%d freq:%d security:%d)\n",
+				__func__, MAC2STR(ap_info->bssid), (int)ap_info->ssid_len, ap_info->ssid, ap_info->ssid_len,
 				ap_info->cc[0],ap_info->cc[1], ap_info->bw, ap_info->ch, ap_info->freq,
 				ap_info->security);
 		} else {

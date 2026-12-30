@@ -36,6 +36,7 @@
 #include "lwip/sys.h"
 #include "lwip/mem.h"
 #include "lwip/stats.h"
+#include "lwip/tcpip.h"
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "task.h"
@@ -276,6 +277,36 @@ sys_mutex_unlock(sys_mutex_t *mutex)
   ret = xSemaphoreGiveRecursive(mutex->mut);
   LWIP_ASSERT("failed to give the mutex", ret == pdTRUE);
   #endif
+}
+
+/* Takes the mutex only if it is free now; returns 1 when taken, 0 otherwise. */
+int
+sys_mutex_trylock(sys_mutex_t *mutex)
+{
+  #if LWIP_FREERTOS_SYS_ARCH_NOT_USE_RECURSIVE_MUTEX
+  return xSemaphoreTake(mutex->mut, 0) == pdTRUE;
+  #else
+  return xSemaphoreTakeRecursive(mutex->mut, 0) == pdTRUE;
+  #endif
+}
+
+/* Core lock from any task; not recursive, so 0 if held already (or before tcpip_init()). */
+int
+sys_core_lock(void)
+{
+  if (!sys_mutex_valid(&lock_tcpip_core) ||
+      xSemaphoreGetMutexHolder(lock_tcpip_core.mut) == xTaskGetCurrentTaskHandle()) {
+    return 0;
+  }
+  LOCK_TCPIP_CORE();
+  return 1;
+}
+
+void
+sys_core_unlock(int locked)
+{
+  if (locked)
+    UNLOCK_TCPIP_CORE();
 }
 
 void

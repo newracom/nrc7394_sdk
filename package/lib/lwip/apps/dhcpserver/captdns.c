@@ -17,6 +17,7 @@ the internal webserver.
 
 
 #include "nrc_lwip.h"
+#include "captdns.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -26,7 +27,26 @@ the internal webserver.
 
 #if LWIP_DHCPS && LWIP_DNS
 
-static int sockFd;
+static int sockFd = -1;
+static TaskHandle_t captdnsInit_task_handle = NULL;
+/* Interface the DNS socket is bound to; captdnsInit() may move it (e.g. the
+ * DHCP server restarted on the bridge after WLAN0). */
+static struct netif * volatile captdns_netif = NULL;
+
+static int captdns_bind_netif(int fd, struct netif *netif)
+{
+	struct ifreq iface;
+
+	memset(&iface, 0, sizeof(iface));
+	snprintf(iface.ifr_name, sizeof(iface.ifr_name), "%c%c%d",
+			netif->name[0], netif->name[1], netif->num);
+	if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &iface, sizeof(iface)) < 0) {
+		LWIP_DEBUGF(DNS_DEBUG | LWIP_DBG_TRACE,
+				("captdns failed to bind to %s!\n", iface.ifr_name));
+		return -1;
+	}
+	return 0;
+}
 
 #define DNS_LEN 512
 
@@ -113,33 +133,48 @@ static uint16_t my_ntohs(uint16_t *in) {
 }
 
 
+//A name that follows more compression pointers than this is dropped. A
+//pointer may only point backwards in a valid packet, so a real name needs
+//far fewer; the limit ends a pointer loop (e.g. a pointer to itself).
+#define DNS_MAX_PTR_JUMPS 16
+
 //Parses a label into a C-string containing a dotted
-//Returns pointer to start of next fields in packet
+//Returns pointer to start of next fields in packet, or NULL when the name is
+//malformed, leaves the packet or does not fit in res
 static char* labelToStr(char *packet, char *labelPtr, int packetSz, char *res, int resMaxLen) {
-	int i, j, k;
+	int i=0, k;
+	int jumps=0;
 	char *endPtr=NULL;
-	i=0;
-	do {
-		if ((*labelPtr&0xC0)==0) {
-			j=*labelPtr++; //skip past length
+	while (1) {
+		uint8_t len;
+		//the length byte itself must be inside the packet
+		if ((labelPtr-packet)>=packetSz) return NULL;
+		len=(uint8_t)*labelPtr;
+		if (len==0) break;
+		if ((len&0xC0)==0) {
+			labelPtr++; //skip past length
+			if ((labelPtr-packet)+len>packetSz) return NULL;
+			//separator, label and the terminating zero must fit
+			if (i+(i!=0)+len>=resMaxLen) return NULL;
 			//Add separator period if there already is data in res
-			if (i<resMaxLen && i!=0) res[i++]='.';
+			if (i!=0) res[i++]='.';
 			//Copy label to res
-			for (k=0; k<j; k++) {
-				if ((labelPtr-packet)>packetSz) return NULL;
-				if (i<resMaxLen) res[i++]=*labelPtr++;
-			}
-		} else if ((*labelPtr&0xC0)==0xC0) {
+			for (k=0; k<len; k++) res[i++]=*labelPtr++;
+		} else if ((len&0xC0)==0xC0) {
 			//Compressed label pointer
-			endPtr=labelPtr+2;
-			int offset=my_ntohs(((uint16_t *)labelPtr))&0x3FFF;
+			if ((labelPtr-packet)+1>=packetSz) return NULL;
+			if (++jumps>DNS_MAX_PTR_JUMPS) return NULL;
+			//the fields after the name follow the first pointer
+			if (endPtr==NULL) endPtr=labelPtr+2;
+			int offset=((len&0x3F)<<8)|(uint8_t)labelPtr[1];
 			//Check if offset points to somewhere outside of the packet
-			if (offset>packetSz) return NULL;
+			if (offset>=packetSz) return NULL;
 			labelPtr=&packet[offset];
+		} else {
+			//0x40 and 0x80 label types are not supported
+			return NULL;
 		}
-		//check for out-of-bound-ness
-		if ((labelPtr-packet)>packetSz) return NULL;
-	} while (*labelPtr!=0);
+	}
 	res[i]=0; //zero-terminate
 	if (endPtr==NULL) endPtr=labelPtr+1;
 	return endPtr;
@@ -147,9 +182,16 @@ static char* labelToStr(char *packet, char *labelPtr, int packetSz, char *res, i
 
 
 //Converts a dotted hostname to the weird label form dns uses.
+//Returns NULL when it does not fit in maxLen bytes
 static char *strToLabel(char *str, char *label, int maxLen) {
 	char *len=label; //ptr to len byte
 	char *p=label+1; //ptr to next label byte to be written
+	//one length byte per label, the label bytes and the terminating zero
+	if (maxLen<2 || strlen(str)>(size_t)(maxLen-2)) return NULL;
+	if (*str==0) {
+		*label=0;	//the root name is a single zero byte
+		return label+1;
+	}
 	while (1) {
 		if (*str=='.' || *str==0) {
 			*len=((p-len)-1);	//write len of label bit
@@ -159,7 +201,6 @@ static char *strToLabel(char *str, char *label, int maxLen) {
 			str++;
 		} else {
 			*p++=*str++;	//copy byte
-//			if ((p-label)>maxLen) return NULL;	//check out of bounds
 		}
 	}
 	*len=0;
@@ -167,8 +208,11 @@ static char *strToLabel(char *str, char *label, int maxLen) {
 }
 
 
+//Bytes left after rend in reply, which must be the array itself
+#define DNS_REPLY_ROOM(reply, rend) ((int)(sizeof(reply)-((rend)-(reply))))
+
 //Receive a DNS packet and maybe send a response back
- void captdnsRecv(struct sockaddr_in *premote_addr, char *pusrdata, unsigned short length) {
+ void captdnsRecv(struct netif *netif, struct sockaddr_in *premote_addr, char *pusrdata, unsigned short length) {
 	char buff[DNS_LEN];
 	char reply[DNS_LEN];
 	int i;
@@ -193,6 +237,7 @@ static char *strToLabel(char *str, char *label, int maxLen) {
 		//Grab the labels in the q string
 		p=labelToStr(pusrdata, p, length, buff, sizeof(buff));
 		if (p==NULL) return;
+		if ((p-pusrdata)+(int)sizeof(DnsQuestionFooter)>length) return;	//type and class are not in the packet
 		DnsQuestionFooter *qf=(DnsQuestionFooter*)p;
 		p+=sizeof(DnsQuestionFooter);
 		LWIP_DEBUGF(DNS_DEBUG | LWIP_DBG_TRACE, ("DNS: Q (type 0x%X class 0x%X) for %s\n",\
@@ -201,31 +246,33 @@ static char *strToLabel(char *str, char *label, int maxLen) {
 		if (my_ntohs(&qf->type)==QTYPE_A) {
 			//They want to know the IPv4 address of something.
 			//Build the response.
-			rend=strToLabel(buff, rend, sizeof(reply)-(rend-reply)); //Add the label
+			rend=strToLabel(buff, rend, DNS_REPLY_ROOM(reply, rend)); //Add the label
 			if (rend==NULL) return;
+			if (DNS_REPLY_ROOM(reply, rend)<(int)sizeof(DnsResourceFooter)+4) return;	//4 bytes of rdata
 			DnsResourceFooter *rf=(DnsResourceFooter *)rend;
 			rend+=sizeof(DnsResourceFooter);
 			setn16(&rf->type, QTYPE_A);
 			setn16(&rf->class, QCLASS_IN);
 			setn32(&rf->ttl, 0);
 			setn16(&rf->rdlength, 4); //IPv4 addr is 4 bytes;
-			//Grab the current IP of the softap interface
-			struct ip_info info;
-			wifi_get_ip_info(0, &info);
-			*rend++=ip4_addr1(ip_2_ip4(&info.ip));
-			*rend++=ip4_addr2(ip_2_ip4(&info.ip));
-			*rend++=ip4_addr3(ip_2_ip4(&info.ip));
-			*rend++=ip4_addr4(ip_2_ip4(&info.ip));
+			/* Reply with the current address of the bound interface. */
+			const ip4_addr_t *addr = netif_ip4_addr(netif);
+			*rend++=ip4_addr1(addr);
+			*rend++=ip4_addr2(addr);
+			*rend++=ip4_addr3(addr);
+			*rend++=ip4_addr4(addr);
 			setn16(&rhdr->ancount, my_ntohs(&rhdr->ancount)+1);
 			LWIP_DEBUGF(DNS_DEBUG | LWIP_DBG_TRACE, ("Added A rec to resp. Resp len is %d\n", (rend-reply)));
 		} else if (my_ntohs(&qf->type)==QTYPE_NS) {
 			//Give ns server. Basically can be whatever we want because it'll get resolved to our IP later anyway.
-			rend=strToLabel(buff, rend, sizeof(reply)-(rend-reply)); //Add the label
+			rend=strToLabel(buff, rend, DNS_REPLY_ROOM(reply, rend)); //Add the label
+			if (rend==NULL) return;
+			if (DNS_REPLY_ROOM(reply, rend)<(int)sizeof(DnsResourceFooter)+4) return;	//4 bytes of rdata
 			DnsResourceFooter *rf=(DnsResourceFooter *)rend;
 			rend+=sizeof(DnsResourceFooter);
 			setn16(&rf->type, QTYPE_NS);
 			setn16(&rf->class, QCLASS_IN);
-			setn16(&rf->ttl, 0);
+			setn32(&rf->ttl, 0);
 			setn16(&rf->rdlength, 4);
 			*rend++=2;
 			*rend++='n';
@@ -235,14 +282,16 @@ static char *strToLabel(char *str, char *label, int maxLen) {
 			LWIP_DEBUGF(DNS_DEBUG | LWIP_DBG_TRACE, ("Added NS rec to resp. Resp len is %d\n", (rend-reply)));
 		} else if (my_ntohs(&qf->type)==QTYPE_URI) {
 			//Give uri to us
-			rend=strToLabel(buff, rend, sizeof(reply)-(rend-reply)); //Add the label
+			rend=strToLabel(buff, rend, DNS_REPLY_ROOM(reply, rend)); //Add the label
+			if (rend==NULL) return;
+			if (DNS_REPLY_ROOM(reply, rend)<(int)(sizeof(DnsResourceFooter)+sizeof(DnsUriHdr))+16) return;	//16 bytes of uri
 			DnsResourceFooter *rf=(DnsResourceFooter *)rend;
 			rend+=sizeof(DnsResourceFooter);
 			DnsUriHdr *uh=(DnsUriHdr *)rend;
 			rend+=sizeof(DnsUriHdr);
 			setn16(&rf->type, QTYPE_URI);
 			setn16(&rf->class, QCLASS_URI);
-			setn16(&rf->ttl, 0);
+			setn32(&rf->ttl, 0);
 			setn16(&rf->rdlength, 4+16);
 			setn16(&uh->prio, 10);
 			setn16(&uh->weight, 1);
@@ -257,6 +306,7 @@ static char *strToLabel(char *str, char *label, int maxLen) {
 }
 
 static void captdnsTask(void *pvParameters) {
+	struct netif *netif;
 	struct sockaddr_in server_addr;
 	int ret;
 	struct sockaddr_in from;
@@ -279,6 +329,16 @@ static void captdnsTask(void *pvParameters) {
 		}
 	} while (sockFd==-1);
 
+	/* read after sockFd is set: a later captdnsInit() rebinds it itself */
+	netif = captdns_netif;
+	if (netif && captdns_bind_netif(sockFd, netif) < 0) {
+		close(sockFd);
+		sockFd = -1;
+		captdnsInit_task_handle = NULL;
+		vTaskDelete(NULL);
+		return;
+	}
+
 	do {
 		ret=bind(sockFd, (struct sockaddr *)&server_addr, sizeof(server_addr));
 		if (ret!=0) {
@@ -292,7 +352,7 @@ static void captdnsTask(void *pvParameters) {
 		memset(&from, 0, sizeof(from));
 		fromlen=sizeof(struct sockaddr_in);
 		ret=recvfrom(sockFd, (uint8_t *)udp_msg, DNS_LEN, 0,(struct sockaddr *)&from,(socklen_t *)&fromlen);
-		if (ret>0) captdnsRecv(&from,udp_msg,ret);
+		if (ret>0) captdnsRecv(captdns_netif,&from,udp_msg,ret);
 	}
 
 	close(sockFd);
@@ -300,10 +360,13 @@ static void captdnsTask(void *pvParameters) {
 }
 
 
-static TaskHandle_t captdnsInit_task_handle = NULL;
-
-void captdnsInit(void) {
+void captdnsInit(struct netif *netif) {
+	if (!netif)
+		return;
 	LWIP_DEBUGF(DNS_DEBUG | LWIP_DBG_TRACE, ("captdnsInit\n"));
+	if (captdnsInit_task_handle && captdns_netif != netif && sockFd >= 0)
+		captdns_bind_netif(sockFd, netif);	/* follow the DHCP server */
+	captdns_netif = netif;
 	if(!captdnsInit_task_handle)
 		xTaskCreate(captdnsTask, (const char *)"captdns_task", 1200, NULL, 3, &captdnsInit_task_handle);
 }

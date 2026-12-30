@@ -25,11 +25,24 @@
 #ifndef __NRC_SDK_LOG_H__
 #define __NRC_SDK_LOG_H__
 
+#include <stdarg.h>
+#include <stdbool.h>
+
+#include "hal_log.h"
+
 /**
  * SDK Log Level definitions
  *
- * Usage in standalone.c (user configures this):
- *   nrc_sdk_log_init(SDK_LOG_INFO);
+ * Console print level, for prints that carry a level: the SDK macros
+ * below, the modem trace logs, nrc_usr_print() and printf(). Such a print
+ * goes out when its level is at or below this level, or while a console
+ * command (or its echo) runs. nrc_usr_print() and printf() are SDK_LOG_INFO.
+ * system_printf()/hal_uart_printf() and console command output have no level
+ * and are always printed.
+ *
+ * The level is SDK_LOG_INFO at boot and can be changed at run time with
+ * nrc_uart_console_set_log_level(). The wpa_supplicant console level is
+ * separate (nrc_uart_console_set_wpa_log_level()).
  *
  * Usage in SDK/API code:
  *   static const char *TAG = "WIFI";
@@ -42,61 +55,24 @@
  *   [I][WIFI] scan done, n=3
  */
 
-#define SDK_LOG_NONE    0
-#define SDK_LOG_ERROR   1
-#define SDK_LOG_WARN    2
-#define SDK_LOG_INFO    3
-#define SDK_LOG_DEBUG   4
-
-/**
- * Compile-time maximum log level.
- * Logs above this level are removed entirely from the binary (zero code size).
- * Override via Makefile: -DSDK_LOG_MAX_LEVEL=SDK_LOG_INFO
- */
-#ifndef SDK_LOG_MAX_LEVEL
-#define SDK_LOG_MAX_LEVEL  SDK_LOG_DEBUG
-#endif
-
-/**
- * Runtime log level initialization.
- * Call once at startup (e.g. in standalone.c before nrc_user_app_main()).
- * Default level if not called: SDK_LOG_INFO
- */
-void nrc_sdk_log_init(int level);
-
-/**
- * Internal log write function — do not call directly, use macros below.
- */
-void nrc_sdk_log_write(int level, const char *tag, const char *fmt, ...);
+#define SDK_LOG_NONE    HAL_LOG_FORCE
+#define SDK_LOG_ERROR   HAL_LOG_ERROR
+#define SDK_LOG_WARN    HAL_LOG_WARN
+#define SDK_LOG_INFO    HAL_LOG_INFO
+#define SDK_LOG_DEBUG   HAL_LOG_DEBUG
 
 /* --- Log macros ---------------------------------------------------------- */
 
-#if SDK_LOG_MAX_LEVEL >= SDK_LOG_ERROR
 #define SDK_LOGE(tag, fmt, ...) \
-	nrc_sdk_log_write(SDK_LOG_ERROR, tag, "[E][%s] " fmt, tag, ##__VA_ARGS__)
-#else
-#define SDK_LOGE(tag, fmt, ...)  do {} while (0)
-#endif
+	hal_log_printf(SDK_LOG_ERROR, "[E][%s] " fmt, tag, ##__VA_ARGS__)
 
-#if SDK_LOG_MAX_LEVEL >= SDK_LOG_WARN
 #define SDK_LOGW(tag, fmt, ...) \
-	nrc_sdk_log_write(SDK_LOG_WARN,  tag, "[W][%s] " fmt, tag, ##__VA_ARGS__)
-#else
-#define SDK_LOGW(tag, fmt, ...)  do {} while (0)
-#endif
+	hal_log_printf(SDK_LOG_WARN, "[W][%s] " fmt, tag, ##__VA_ARGS__)
 
-#if SDK_LOG_MAX_LEVEL >= SDK_LOG_INFO
 #define SDK_LOGI(tag, fmt, ...) \
-	nrc_sdk_log_write(SDK_LOG_INFO,  tag, "[I][%s] " fmt, tag, ##__VA_ARGS__)
-#else
-#define SDK_LOGI(tag, fmt, ...)  do {} while (0)
-#endif
+	hal_log_printf(SDK_LOG_INFO, "[I][%s] " fmt, tag, ##__VA_ARGS__)
 
-#if SDK_LOG_MAX_LEVEL >= SDK_LOG_DEBUG
 #define SDK_LOGD(tag, fmt, ...) \
-	nrc_sdk_log_write(SDK_LOG_DEBUG, tag, "[D][%s] " fmt, tag, ##__VA_ARGS__)
-#else
-#define SDK_LOGD(tag, fmt, ...)  do {} while (0)
-#endif
+	hal_log_printf(SDK_LOG_DEBUG, "[D][%s] " fmt, tag, ##__VA_ARGS__)
 
 #endif /* __NRC_SDK_LOG_H__ */

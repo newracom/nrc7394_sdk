@@ -1,3 +1,14 @@
+/*
+SC16IS750/752 Driver
+
+Copyright (c) 2021 nopnop2002
+  https://github.com/nopnop2002/SC16IS752 (RaspberryPi, 69ab4a08)
+Modified by Newracom, Inc. for the NRC SDK I2C/SPI API
+
+SPDX-License-Identifier: MIT
+See the accompanying LICENSE file for the full text of the license.
+*/
+
 #ifndef MAIN_SC16IS750_H_
 #define MAIN_SC16IS750_H_
 
@@ -112,6 +123,9 @@ enum SC16IS750_IIR {
 
 #define OUTPUT 1
 #define INPUT 0
+
+/* Forward declaration for SPI device (not used in I2C mode) */
+typedef struct spi_device spi_device_t;
 
 typedef struct {
 	i2c_device_t* i2c;

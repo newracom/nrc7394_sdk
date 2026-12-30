@@ -18,7 +18,12 @@
 
 #if defined(MBEDTLS_ENTROPY_C)
 #ifdef NRC_MBEDTLS
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+#include "nrc_entropy.h"
+#include "mbedtls/platform_util.h"
+#else
 #include "task.h"
+#endif
 #endif
 #include "mbedtls/entropy.h"
 #include "entropy_poll.h"
@@ -149,6 +154,8 @@ static int sysctl_arnd_wrapper(unsigned char *buf, size_t buflen)
 
 #include <stdio.h>
 
+const char *mbedtls_platform_dev_random = MBEDTLS_PLATFORM_DEV_RANDOM;
+
 int mbedtls_platform_entropy_poll(void *data,
                                   unsigned char *output, size_t len, size_t *olen)
 {
@@ -182,7 +189,7 @@ int mbedtls_platform_entropy_poll(void *data,
 
     *olen = 0;
 
-    file = fopen("/dev/urandom", "rb");
+    file = fopen(mbedtls_platform_dev_random, "rb");
     if (file == NULL) {
         return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
     }
@@ -234,6 +241,33 @@ int mbedtls_nv_seed_poll(void *data,
 int mbedtls_hardware_poll(void *data,
                           unsigned char *output, size_t len, size_t *olen)
 {
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+    unsigned char entropy[NRC_PLATFORM_ENTROPY_SIZE];
+    size_t use_len;
+    int ret;
+
+    ((void) data);
+    if (olen == NULL || (output == NULL && len != 0)) {
+        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    }
+    *olen = 0;
+    if (len == 0) {
+        return 0;
+    }
+
+    ret = nrc_platform_entropy_get(entropy, NULL);
+    if (ret != NRC_ENTROPY_SUCCESS) {
+        mbedtls_platform_zeroize(entropy, sizeof(entropy));
+        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    }
+
+    use_len = len < sizeof(entropy) ? len : sizeof(entropy);
+    memcpy(output, entropy, use_len);
+    mbedtls_platform_zeroize(entropy, sizeof(entropy));
+    *olen = use_len;
+
+    return 0;
+#else
     uint32_t tick = xTaskGetTickCount();
     ((void) data);
     *olen = 0;
@@ -245,6 +279,7 @@ int mbedtls_hardware_poll(void *data,
     *olen = sizeof(uint32_t);
 
     return 0;
+#endif
 }
 #endif /* MBEDTLS_ENTROPY_HARDWARE_ALT */
 #endif /* MBEDTLS_ENTROPY_C */

@@ -63,6 +63,7 @@ typedef struct {
 
 #if defined(SUPPORT_HTTPS_CLIENT)
 #include "mbedtls/ssl.h"
+#include "mbedtls/ssl_ciphersuites.h"
 //#include "mbedtls/certs.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
@@ -79,6 +80,25 @@ typedef struct {
 	mbedtls_x509_crt clicert;
 	mbedtls_pk_context pkey;
 } http_ssl_t;
+
+#if defined(NRC_TLS_FAST_PROFILE)
+static const int http_tls_ciphersuites[] = {
+	MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	0
+};
+
+#if MBEDTLS_VERSION_MAJOR >= 3
+static const uint16_t http_tls_groups[] = { 23u, 0u };
+#else
+static const mbedtls_ecp_group_id http_tls_curves[] = {
+	MBEDTLS_ECP_DP_SECP256R1,
+	MBEDTLS_ECP_DP_NONE
+};
+#endif
+#endif
 
 /** This macro defines the deault HTTPS port.  */
 #define HTTPS_PORT 443
@@ -147,12 +167,8 @@ static int httpc_parse_url(const char *url, http_info_t *info)
 		}
 		memset(info->host, 0x0, sizeof(info->host));
 
-		if (info->host != NULL) {
-			memcpy(info->host, url_ptr, host_len);
-			*(info->host + host_len) = 0;
-		} else {
-			goto alloc_fail;
-		}
+		memcpy(info->host, url_ptr, host_len);
+		*(info->host + host_len) = 0;
 
 		if (uri != NULL) {
 			memset(info->port, 0, sizeof(info->port));
@@ -164,23 +180,15 @@ static int httpc_parse_url(const char *url, http_info_t *info)
 			}
 			memset(info->uri, 0x0, sizeof(info->uri));
 
-			if (info->uri != NULL) {
-				memcpy(info->uri, uri, uri_len);
-				info->uri[uri_len] = '\0';
-			} else {
-				goto alloc_fail;
-			}
+			memcpy(info->uri, uri, uri_len);
+			info->uri[uri_len] = '\0';
 		} else {
 			memset(info->port, 0, sizeof(info->port));
 			strncpy(info->port, (port + 1), (url_len - (port - url) - 1));
 			memset(info->uri, 0x0, sizeof(info->uri));
 
-			if (info->uri != NULL) {
-				*(info->uri) = '/';
-				*(info->uri + 1) = 0;
-			} else {
-				goto alloc_fail;
-			}
+			*(info->uri) = '/';
+			*(info->uri + 1) = 0;
 		}
 	} else {
 		if (info->scheme == HTTP) {
@@ -200,12 +208,8 @@ static int httpc_parse_url(const char *url, http_info_t *info)
 
 			memset(info->host, 0x0, sizeof(info->host));
 
-			if (info->host != NULL) {
-				memcpy(info->host, url_ptr, host_len);
-				*(info->host + host_len) = 0;
-			} else {
-				goto alloc_fail;
-			}
+			memcpy(info->host, url_ptr, host_len);
+			*(info->host + host_len) = 0;
 			uri_len = url_len - (uri - url);
 			if (uri_len + 1 > HTTPC_MAX_URI) {
 				HTTPC_LOGE("[%s] Error: URI too long (max: %d - 1).", __func__, HTTPC_MAX_URI);
@@ -214,12 +218,8 @@ static int httpc_parse_url(const char *url, http_info_t *info)
 
 			memset(info->uri, 0x0, sizeof(info->uri));
 
-			if (info->uri != NULL) {
-				memcpy(info->uri, uri, uri_len);
-				info->uri[uri_len] = '\0';
-			} else {
-				goto alloc_fail;
-			}
+			memcpy(info->uri, uri, uri_len);
+			info->uri[uri_len] = '\0';
 		} else {
 			host_len = url_len - (info->scheme == HTTP ? 7 : 8);
 			if (host_len + 1 > HTTPC_MAX_HOSTNAME) {
@@ -229,20 +229,12 @@ static int httpc_parse_url(const char *url, http_info_t *info)
 
 			memset(info->host, 0x0, sizeof(info->host));
 
-			if (info->host != NULL) {
-				strncpy(info->host, url_ptr, host_len);
-				*(info->host + host_len) = 0;
-			} else {
-				goto alloc_fail;
-			}
+			strncpy(info->host, url_ptr, host_len);
+			*(info->host + host_len) = 0;
 			memset(info->uri, 0x0, sizeof(info->uri));
 
-			if (info->uri != NULL) {
-				*(info->uri) = '/';
-				*(info->uri + 1) = 0;
-			} else {
-				goto alloc_fail;
-			}
+			*(info->uri) = '/';
+			*(info->uri + 1) = 0;
 		}
 	}
 
@@ -270,7 +262,8 @@ static int httpc_conn(con_handle_t *handle, char *host, char *port)
 	hints.ai_protocol = IPPROTO_TCP;
 
 	if (getaddrinfo(host, port, &hints, &addr_list) != 0) {
-		HTTPC_LOGE("[%s] Error!! HTTPC_RET_ERROR_RESOLVING_DNS returned.", __func__);
+		HTTPC_LOGE("[%s] DNS lookup failed host=%s port=%s; "
+			"check DHCP DNS and Internet access.", __func__, host, port);
 		return HTTPC_RET_ERROR_RESOLVING_DNS;
 	}
 
@@ -289,10 +282,15 @@ static int httpc_conn(con_handle_t *handle, char *host, char *port)
 		}
 
 		close(sockfd);
+		sockfd = -1;	/* the handle must not keep the number of a closed socket */
 		ret = HTTPC_RET_ERROR_CONNECTION;
 	}
 
 	freeaddrinfo(addr_list);
+	if (ret == HTTPC_RET_ERROR_CONNECTION) {
+		HTTPC_LOGE("[%s] TCP connect failed host=%s port=%s; "
+			"check route, firewall, and server port.", __func__, host, port);
+	}
 
 	*handle = (con_handle_t)sockfd ;
 	return ret;
@@ -310,6 +308,9 @@ static int httpc_ssl_conn(con_handle_t *handle, http_info_t *info, ssl_certs_t *
 	http_ssl_t *http_ssl = NULL;
 	int have_ca_cert = 0;
 	int have_client_cert = 0;
+#if defined(NRC_TLS_TIMING)
+	TickType_t handshake_start_tick;
+#endif
 	uint32_t flags;
 	int ret = 0;
 
@@ -410,8 +411,20 @@ static int httpc_ssl_conn(con_handle_t *handle, http_info_t *info, ssl_certs_t *
 	HTTPC_LOGD( "  . Connecting to tcp/%s/%s...", info->host, info->port );
 
 	if( ( ret = mbedtls_net_connect( &http_ssl->net_ctx, info->host,
-								info->port, MBEDTLS_NET_PROTO_TCP ) ) != 0 ) {
-		HTTPC_LOGE(" failed\n  ! mbedtls_net_connect returned -0x%x", -ret);
+									info->port, MBEDTLS_NET_PROTO_TCP ) ) != 0 ) {
+		if (ret == MBEDTLS_ERR_NET_UNKNOWN_HOST) {
+			HTTPC_LOGE(" DNS lookup failed host=%s rc=%d (-0x%04X); "
+				"check DHCP DNS and Internet access.",
+				info->host, ret, (unsigned)(-ret));
+		} else if (ret == MBEDTLS_ERR_NET_CONNECT_FAILED) {
+			HTTPC_LOGE(" TCP connect failed host=%s port=%s rc=%d (-0x%04X); "
+				"check route, firewall, and server port.",
+				info->host, info->port, ret, (unsigned)(-ret));
+		} else {
+			HTTPC_LOGE(" network connect failed host=%s port=%s "
+				"rc=%d (-0x%04X)", info->host, info->port,
+				ret, (unsigned)(-ret));
+		}
 		goto exit;
 	}
 
@@ -431,6 +444,15 @@ static int httpc_ssl_conn(con_handle_t *handle, http_info_t *info, ssl_certs_t *
 	}
 
 	HTTPC_LOGD( " ok" );
+
+#if defined(NRC_TLS_FAST_PROFILE)
+	mbedtls_ssl_conf_ciphersuites(&http_ssl->ssl_conf, http_tls_ciphersuites);
+#if MBEDTLS_VERSION_MAJOR >= 3
+	mbedtls_ssl_conf_groups(&http_ssl->ssl_conf, http_tls_groups);
+#else
+	mbedtls_ssl_conf_curves(&http_ssl->ssl_conf, http_tls_curves);
+#endif
+#endif
 
 	/* OPTIONAL is not optimal for security,
 	 * but makes interop easier in this simplified example */
@@ -468,12 +490,24 @@ static int httpc_ssl_conn(con_handle_t *handle, http_info_t *info, ssl_certs_t *
 	 */
 	HTTPC_LOGD( "  . Performing the SSL/TLS handshake..." );
 
+#if defined(NRC_TLS_TIMING)
+	handshake_start_tick = xTaskGetTickCount();
+#endif
+
 	while( ( ret = mbedtls_ssl_handshake( &http_ssl->ssl_ctx ) ) != 0 ) {
 		if( ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE ) {
 			HTTPC_LOGE(" failed\n  ! mbedtls_ssl_handshake returned -0x%x\n", -ret );
 			goto exit;
 		}
 	}
+
+#if defined(NRC_TLS_TIMING)
+	nrc_usr_print("[TLS][HTTP] handshake_ms=%u protocol=%s ciphersuite=%s\n",
+	              (unsigned)((xTaskGetTickCount() - handshake_start_tick) *
+	                         portTICK_PERIOD_MS),
+	              mbedtls_ssl_get_version(&http_ssl->ssl_ctx),
+	              mbedtls_ssl_get_ciphersuite(&http_ssl->ssl_ctx));
+#endif
 
 	HTTPC_LOGD( " ok\n    [ Protocol is %s ]\n    [ Ciphersuite is %s ]",
 			mbedtls_ssl_get_version( &http_ssl->ssl_ctx ),

@@ -27,4 +27,14 @@ message LinkStatus {
 
   repeated Candidate candidates = 6;
   repeated BlackItem  blacklist  = 7;
+
+  // 15: reserved - uint32 ctrl_state (0 off, 1 on). The WSIO L2 build's
+  // nodes append it to every report (l2/sc_report.c) and its root reads it
+  // (l2/sc_col.c); it is not declared here so that link_status.pb.[ch],
+  // which the lwIP build compiles too, stay as they are.
+  // 23..27: reserved the same way (sample_wsio_tree/wsio/multi_role_wsio_app.h
+  // MR_LS_FIELD_*), each as "optional uint32" would encode it: 23 the report's
+  // number since the node's boot, 24/25 uplink roams this boot / total,
+  // 26/27 uplink reconnects this boot / total. A decoder without them skips
+  // them (unknown fields).
 }

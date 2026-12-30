@@ -33,6 +33,9 @@
 
 #define ATCMD_MSG_LEN_MIN		4			/* 'AT\r\n' */
 #define ATCMD_MSG_LEN_MAX		(1 * 128)
+/* a message from the target: room past the target's own 128 B, so that a
+ * target built with a larger message buffer is not cut here */
+#define ATCMD_RECV_MSG_LEN_MAX	(4 * 128)
 
 #define ATCMD_DATA_LEN_MAX		(4 * 1024) 	/* f/w atcmd.h ATCMD_DATA_LEN_MAX */
 
@@ -76,6 +79,9 @@ enum ATCMD_EVENT
 	ATCMD_WEVENT_CONNECT_SUCCESS,
 	ATCMD_WEVENT_DISCONNECT,
 
+	ATCMD_WEVENT_STA_CONNECT,
+	ATCMD_WEVENT_STA_DISCONNECT,
+
 	ATCMD_WEVENT_DHCP_START,
 	ATCMD_WEVENT_DHCP_STOP,
 	ATCMD_WEVENT_DHCP_BUSY,
@@ -101,6 +107,21 @@ enum ATCMD_EVENT
 	ATCMD_SEVENT_RECV_READY,
 	ATCMD_SEVENT_RECV_ERROR,
 
+	/* WSIO Events (+WSIOEVENT): names of their own, looked up apart from the others */
+	ATCMD_WSIOEVENT_START,
+	ATCMD_WSIOEVENT_ROOT_UP = ATCMD_WSIOEVENT_START,
+	ATCMD_WSIOEVENT_ROOT_FAIL,
+	ATCMD_WSIOEVENT_SEND_DONE,
+	ATCMD_WSIOEVENT_SEND_IDLE,
+	ATCMD_WSIOEVENT_SEND_DROP,
+	ATCMD_WSIOEVENT_SEND_EXIT,
+	ATCMD_WSIOEVENT_SEND_ERROR,
+	ATCMD_WSIOEVENT_TX_RESULT,
+	ATCMD_WSIOEVENT_RX_DROP,
+	ATCMD_WSIOEVENT_PING_DONE,
+	ATCMD_WSIOEVENT_TREE_FAIL,
+	ATCMD_WSIOEVENT_BC_DONE,	/* <id>,<status>: an AT+WSIOBC send's end (atcmd_wsio_tx.c) */
+
 	ATCMD_EVENT_END,
 	ATCMD_EVENT_NUM = ATCMD_EVENT_END,
 };
@@ -118,8 +139,11 @@ enum ATCMD_DATA_TYPE
 	ATCMD_DATA_SOCKET = 0,
 	ATCMD_DATA_FWBIN,
 	ATCMD_DATA_SFUSER,
-	ATCMD_DATA_SFSYSUSER
+	ATCMD_DATA_SFSYSUSER,
+	ATCMD_DATA_WSIO
 };
+
+#define ATCMD_MACADDR_LEN		17
 
 typedef struct
 {
@@ -140,6 +164,12 @@ typedef struct
 		{
 			int offset;
 		}; /* sfuser & sfsysuser */
+
+		struct
+		{
+			char src_mac[ATCMD_MACADDR_LEN + 1];
+			int proto;	/* +WSIORXP's protocol; 0: +WSIORXD (the application's) */
+		} wsio;
 	};
 } atcmd_rxd_t;
 
@@ -157,6 +187,9 @@ extern void nrc_atcmd_set_ready (bool ready);
 
 extern int nrc_atcmd_send (char *buf, int len);
 extern int nrc_atcmd_send_cmd (const char *fmt, ...);
+/* seconds a command waits for its OK / ERROR before it returns
+ * ATCMD_RET_TIMEOUT; 0 (the default): for ever. Returns the previous value. */
+extern int nrc_atcmd_set_timeout (int sec);
 extern int nrc_atcmd_send_data (char *data, int len);
 extern void nrc_atcmd_recv (char *buf, int len);
 

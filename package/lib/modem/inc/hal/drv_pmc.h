@@ -101,6 +101,7 @@ uint32_t drv_pmc_get_pwr_alarm_cnt(void);
 
 const char *drv_scfg_get_boot_reason_str(uint8_t reason);
 void drv_scfg_store_boot_reason();
+void drv_pmc_arm_reset_guard(void);
 uint8_t drv_get_boot_reason();
 void drv_set_boot_reason(uint32_t br);
 uint8_t drv_scfg_get_boot_reason();
@@ -115,6 +116,8 @@ void remap_and_reset(int remap, int others);
 //void drv_pmc_test(int mode, uint64_t duration_sec);
 
 void drv_pmc_rf_power(bool power_on);
+/* Switch WIFI power/isolation only when the domain has no live CPU SRAM. */
+void drv_pmc_modem_power(bool power_on);
 void drv_pmc_core_power(bool power_on);
 void drv_pmc_wakeup_modemsleep();
 

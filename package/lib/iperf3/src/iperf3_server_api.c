@@ -407,6 +407,7 @@ iperf3_run_server(struct iperf3_test *test)
     struct iperf3_stream *sp;
     struct timeval now;
     struct timeval* timeout;
+    struct timeval cap;
     int ret = -1;
 
     if (test->affinity != -1)
@@ -443,6 +444,7 @@ iperf3_run_server(struct iperf3_test *test)
 
 		iperf3_gettimeofday(&now);
 		timeout = tmr_timeout(&now);
+		iperf3_rcv_timeout(test, &timeout, &cap);
 
         result = select(test->max_fd + 1, &read_set, &write_set, NULL, timeout);
         if (result < 0 && errno != EINTR) {
@@ -575,6 +577,7 @@ iperf3_run_server(struct iperf3_test *test)
 			iperf3_gettimeofday(&now);
 			tmr_run(&now);
 		}
+		iperf3_rcv_timeout(test, NULL, NULL);
     }
 
     cleanup_server(test);

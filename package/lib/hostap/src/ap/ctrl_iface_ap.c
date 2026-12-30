@@ -161,6 +161,7 @@ static int hostapd_get_sta_info(struct hostapd_data *hapd,
 	if (!os_snprintf_error(buflen - len, ret))
 		len += ret;
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	if ((sta->flags & WLAN_STA_VHT) && sta->vht_capabilities) {
 		ret = os_snprintf(buf + len, buflen - len,
 				  "rx_vht_mcs_map=%04x\n"
@@ -178,6 +179,7 @@ static int hostapd_get_sta_info(struct hostapd_data *hapd,
 						   sta->ht_capabilities->
 						   supported_mcs_set);
 	}
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 
 	if (data.flags & STA_DRV_DATA_LAST_ACK_RSSI) {
 		ret = os_snprintf(buf + len, buflen - len,
@@ -314,12 +316,14 @@ static int hostapd_ctrl_iface_sta_mib(struct hostapd_data *hapd,
 	}
 #endif /* CONFIG_SAE */
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 	if (sta->vlan_id > 0) {
 		res = os_snprintf(buf + len, buflen - len, "vlan_id=%d\n",
 				  sta->vlan_id);
 		if (!os_snprintf_error(buflen - len, res))
 			len += res;
 	}
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
 
 	res = mbo_ap_get_info(sta, buf + len, buflen - len);
 	if (res >= 0)
@@ -354,6 +358,7 @@ static int hostapd_ctrl_iface_sta_mib(struct hostapd_data *hapd,
 	}
 #endif /* CONFIG_IEEE80211AC */
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	if ((sta->flags & WLAN_STA_HT) && sta->ht_capabilities) {
 		res = os_snprintf(buf + len, buflen - len,
 				  "ht_caps_info=0x%04x\n",
@@ -362,6 +367,7 @@ static int hostapd_ctrl_iface_sta_mib(struct hostapd_data *hapd,
 		if (!os_snprintf_error(buflen - len, res))
 			len += res;
 	}
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 
 	if (sta->ext_capability &&
 	    buflen - len > (unsigned) (11 + 2 * sta->ext_capability[0])) {

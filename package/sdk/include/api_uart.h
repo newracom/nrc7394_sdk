@@ -119,7 +119,9 @@ nrc_err_t nrc_uart_set_config(NRC_UART_CONFIG *conf);
 /**********************************************
  * @fn nrc_err_t nrc_uart_set_channel(int ch)
  *
- * @brief Set UART channel
+ * @brief Check whether the UART channel can be used by the application
+ *        (it fails for the console UART while the console is enabled).
+ *        No setting is stored.
  *
  * @param ch channel number
  *
@@ -221,13 +223,79 @@ nrc_err_t nrc_uart_register_interrupt_handler(int ch, intr_handler_fn cb);
 /**********************************************
  * @fn nrc_err_t nrc_uart_console_enable(bool enabled)
  *
- * @brief enable uart console
+ * @brief Turn the UART console on or off as a whole.
+ *        Off: nothing is printed at any log level (SDK, modem, wpa_supplicant,
+ *        printf(), console command output, fault dumps) and console input is ignored.
+ *        On: console input is handled and logs follow the console log level
+ *        (nrc_uart_console_set_log_level()); console command output is
+ *        always printed.
  *
- * @param enabled: enable/disable console print and command handler
+ * @param enabled: true to turn the console on, false to turn it off
  *
  * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
  ***********************************************/
 nrc_err_t nrc_uart_console_enable(bool enabled);
+
+
+/**********************************************
+ * @fn bool nrc_uart_console_is_enabled(void)
+ *
+ * @brief Check whether the UART console is on.
+ *
+ * @return true if the console is on, false if it is off
+ ***********************************************/
+bool nrc_uart_console_is_enabled(void);
+
+
+/**********************************************
+ * @fn nrc_err_t nrc_uart_console_set_log_level(int level)
+ *
+ * @brief Set the console log level of the SDK logs (nrc_sdk_log, nrc_usr_print()),
+ *        the modem trace logs and printf().
+ *        A print goes out when its level is at or below this level.
+ *        The default is SDK_LOG_INFO. The wpa_supplicant level is not changed;
+ *        use nrc_uart_console_set_wpa_log_level() for it.
+ *
+ * @param level: SDK_LOG_NONE, SDK_LOG_ERROR, SDK_LOG_WARN, SDK_LOG_INFO or SDK_LOG_DEBUG
+ *        SDK_LOG_NONE does not silence the console: forced prints
+ *        (asserts, dumps) still go out.
+ *
+ * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ ***********************************************/
+nrc_err_t nrc_uart_console_set_log_level(int level);
+
+
+/**********************************************
+ * @fn int nrc_uart_console_get_log_level(void)
+ *
+ * @brief Get the console log level of the SDK and modem.
+ *
+ * @return The current level (SDK_LOG_NONE .. SDK_LOG_DEBUG)
+ ***********************************************/
+int nrc_uart_console_get_log_level(void);
+
+
+/**********************************************
+ * @fn nrc_err_t nrc_uart_console_set_wpa_log_level(int level)
+ *
+ * @brief Set the console log level of wpa_supplicant (wpa_debug_level).
+ *        Same as the CLI "wpa LOG_LEVEL". The default is SDK_LOG_INFO.
+ *
+ * @param level: SDK_LOG_NONE, SDK_LOG_ERROR, SDK_LOG_WARN, SDK_LOG_INFO or SDK_LOG_DEBUG
+ *
+ * @return If success, then NRC_SUCCESS. Otherwise, NRC_FAIL is returned.
+ ***********************************************/
+nrc_err_t nrc_uart_console_set_wpa_log_level(int level);
+
+
+/**********************************************
+ * @fn int nrc_uart_console_get_wpa_log_level(void)
+ *
+ * @brief Get the console log level of wpa_supplicant.
+ *
+ * @return The current level (SDK_LOG_NONE .. SDK_LOG_DEBUG)
+ ***********************************************/
+int nrc_uart_console_get_wpa_log_level(void);
 
 #ifdef __cplusplus
 }

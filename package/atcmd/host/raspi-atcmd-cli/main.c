@@ -59,10 +59,17 @@ static int raspi_get_time (double *time) /* usec */
 
 static void raspi_cli_version (void)
 {
-	const char *version = "1.3.5";
+	const char *version = "1.3.6";
 
 	printf("raspi-atcmd-cli version %s\n", version);
- 	printf("Copyright (c) 2019-2023  <NEWRACOM LTD>\n");
+#if defined(SDK_VERSION) && defined(ATCMD_VERSION) /* VERSION file of an SDK package (Makefile) */
+	printf("SDK version %s, ATCMD version %s\n", SDK_VERSION, ATCMD_VERSION);
+#elif defined(SDK_VERSION)
+	printf("SDK version %s\n", SDK_VERSION);
+#elif defined(ATCMD_VERSION)
+	printf("ATCMD version %s\n", ATCMD_VERSION);
+#endif
+	printf("Copyright (c) 2019-2026 Newracom, Inc.\n");
 }
 
 static void raspi_cli_help (char *cmd)
@@ -79,7 +86,7 @@ static void raspi_cli_help (char *cmd)
 	printf("UART/SPI:\n");
 	printf("  -D, --device #        Specify the device. (default: %s, %s)\n", DEFAULT_SPI_DEVICE, DEFAULT_UART_DEVICE);
 	printf("  -s, --script #        Specify the script file.\n");
-	printf("  -n, --noexit #        Do not exit the script when the AT command responds with an error.\n");
+	printf("  -n, --noexit          Do not exit the script when the AT command responds with an error.\n");
 	printf("\n");
 
 	printf("SPI:\n");

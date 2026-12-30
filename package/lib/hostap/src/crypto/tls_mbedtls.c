@@ -560,6 +560,17 @@ static int tls_create_mbedtls_handle(const struct tls_connection_params *params,
 		wpa_printf(MSG_ERROR, "mbedtls_ssl_setup returned -0x%x", -ret);
 		goto exit;
 	}
+
+	/*
+	 * An EAP server has no host name to match: its certificate is checked
+	 * against ca_cert only. Mbed TLS 3.6.3 and later fail a handshake with
+	 * VERIFY_REQUIRED unless a host name was set, so set none explicitly.
+	 */
+	ret = mbedtls_ssl_set_hostname(&tls->ssl, NULL);
+	if (ret != 0) {
+		wpa_printf(MSG_ERROR, "mbedtls_ssl_set_hostname returned -0x%x", -ret);
+		goto exit;
+	}
 #if defined(MBEDTLS_SSL_CBC_RECORD_SPLITTING)
 	/* Disable BEAST attack countermeasures for Windows 2008 interoperability */
 	mbedtls_ssl_conf_cbc_record_splitting(&tls->conf, MBEDTLS_SSL_CBC_RECORD_SPLITTING_DISABLED);
@@ -983,6 +994,10 @@ static int tls_connection_prf(void *tls_ctx, struct tls_connection *conn,
 #if (MBEDTLS_VERSION_MAJOR >= 3)
 	const mbedtls_ssl_ciphersuite_t *ciphersuite_info;
 	get_ciphersuite_info(ssl, &ciphersuite_info);
+	if (!ciphersuite_info) {
+		wpa_printf(MSG_ERROR, "TLS: %s, no ciphersuite info", __func__);
+		return -1;
+	}
 	ciphersuite_info_mac = ciphersuite_info->mac;
 #else
 	ciphersuite_info_mac = ssl->transform->ciphersuite_info->mac;

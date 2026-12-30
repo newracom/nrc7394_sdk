@@ -71,7 +71,12 @@
 #endif
 #endif
 
+#if defined(SUPPORT_LWIP)
 #include "lwip/inet.h"
+#endif
+#ifdef NRC_WPA_SUPP
+bool nrc_scan_freq_usable(const char *value);
+#endif
 
 static int wpa_supplicant_global_iface_list(struct wpa_global *global,
 					    char *buf, int len);
@@ -564,6 +569,35 @@ static int wpa_supplicant_ctrl_iface_set(struct wpa_supplicant *wpa_s,
 			value[-1] = '=';
 			wpa_config_process_global(wpa_s->conf, cmd, -1);
 		}
+#ifdef CONFIG_NRC_LEAN_AP
+	} else if (os_strcasecmp(cmd, "max_num_sta") == 0) {
+		/* NRC: a SoftAP's max_num_sta at run time */
+		value[-1] = '=';
+		ret = wpa_config_process_global(wpa_s->conf, cmd, -1);
+		/* the INT parser returns 1 for "value unchanged"
+		 * (wpa_global_config_parse_int); only < 0 is an error. The
+		 * build default is MAX_STA, which is exactly what the app
+		 * asks for, so a fresh SoftAP start hits this case. The
+		 * generic branch below treats 1 as OK; so must this one. */
+		if (ret == 1)
+			ret = 0;
+#ifdef CONFIG_AP
+		/* a running SoftAP (one the boot restored) enforces its own
+		 * copy (sta_info.c), which may differ from the global even
+		 * when the global did not change: keep it with the setting */
+		if (!ret && wpa_s->ap_iface && wpa_s->ap_iface->bss[0] &&
+		    wpa_s->ap_iface->bss[0]->conf) {
+			/* under the driver's ceiling, as at the start (ap.c) */
+			if (wpa_s->max_stations &&
+			    wpa_s->max_stations < wpa_s->conf->max_num_sta)
+				wpa_s->ap_iface->bss[0]->conf->max_num_sta =
+					wpa_s->max_stations;
+			else
+				wpa_s->ap_iface->bss[0]->conf->max_num_sta =
+					wpa_s->conf->max_num_sta;
+		}
+#endif /* CONFIG_AP */
+#endif /* CONFIG_NRC_LEAN_AP */
 	} else if (os_strcasecmp(cmd, "wps_fragment_size") == 0) {
 		wpa_s->wps_fragment_size = atoi(value);
 #ifdef CONFIG_WPS_TESTING
@@ -952,6 +986,8 @@ static int wpa_supplicant_ctrl_iface_set(struct wpa_supplicant *wpa_s,
 		}
 #if defined(CONFIG_AP) || defined(INCLUDE_SOFT_AP)
 	} else if (os_strcasecmp(cmd, "sae_anti_clogging_threshold") == 0) {
+		if (!wpa_s->ap_iface) /* no AP running: nothing to set */
+			return -1;
 		wpa_s->ap_iface->conf->bss[0]->anti_clogging_threshold = atoi(value);
 		if (wpa_s->ap_iface->conf->bss[0]->anti_clogging_threshold < 0 ||
 			wpa_s->ap_iface->conf->bss[0]->anti_clogging_threshold > 65535) {
@@ -1020,6 +1056,21 @@ static int wpa_supplicant_ctrl_iface_get(struct wpa_supplicant *wpa_s,
 	} else if (os_strcasecmp(cmd, "last_tk_key_idx") == 0) {
 		res = os_snprintf(buf, buflen, "%d", wpa_s->last_tk_key_idx);
 #endif /* CONFIG_TESTING_OPTIONS */
+#ifdef CONFIG_SAE
+	} else if (os_strcasecmp(cmd, "sae_groups") == 0) {
+		int *g = wpa_s->conf->sae_groups;
+		int i;
+		res = 0;
+		for (i = 0; g && g[i]; i++) {
+			int r = os_snprintf(buf + res, buflen - res, "%s%d",
+					    i ? " " : "", g[i]);
+			if (os_snprintf_error(buflen - res, r)) {
+				res = -1;
+				break;
+			}
+			res += r;
+		}
+#endif /* CONFIG_SAE */
 	} else {
 		res = wpa_config_get_value(cmd, wpa_s->conf, buf, buflen);
 	}
@@ -3651,6 +3702,15 @@ static int wpa_supplicant_ctrl_iface_add_network(
 }
 
 
+/* NRC: the last network gone, the driver's SSID of this interface with it
+ * (the auth control's own network, driver_nrc.c net_ssid) */
+static void nrc_net_ssid_clear(struct wpa_supplicant *wpa_s)
+{
+	if (!wpa_s->conf->ssid)
+		wpa_drv_set_ssid(wpa_s, "", 0);
+}
+
+
 static int wpa_supplicant_ctrl_iface_remove_network(
 	struct wpa_supplicant *wpa_s, char *cmd)
 {
@@ -3660,7 +3720,9 @@ static int wpa_supplicant_ctrl_iface_remove_network(
 	/* cmd: "<network id>" or "all" */
 	if (os_strcmp(cmd, "all") == 0) {
 		wpa_printf(MSG_DEBUG, "CTRL_IFACE: REMOVE_NETWORK all");
-		return wpa_supplicant_remove_all_networks(wpa_s);
+		result = wpa_supplicant_remove_all_networks(wpa_s);
+		nrc_net_ssid_clear(wpa_s);
+		return result;
 	}
 
 	id = atoi(cmd);
@@ -3677,6 +3739,7 @@ static int wpa_supplicant_ctrl_iface_remove_network(
 			   "network id=%d", id);
 		return -1;
 	}
+	nrc_net_ssid_clear(wpa_s);
 	return 0;
 }
 
@@ -3687,6 +3750,12 @@ static int wpa_supplicant_ctrl_iface_update_network(
 {
 	int ret;
 
+#ifdef NRC_WPA_SUPP
+	/* A list with no channel of the country leaves every scan empty. */
+	if ((os_strcmp(name, "scan_freq") == 0 || os_strcmp(name, "freq_list") == 0) &&
+	    !nrc_scan_freq_usable(value))
+		return -1;
+#endif /* NRC_WPA_SUPP */
 	ret = wpa_config_set(ssid, name, value, 0);
 	if (ret < 0) {
 		wpa_printf(MSG_DEBUG, "CTRL_IFACE: Failed to set network "
@@ -3714,6 +3783,10 @@ static int wpa_supplicant_ctrl_iface_update_network(
 	    os_strcmp(name, "bssid_hint") != 0 &&
 	    os_strcmp(name, "priority") != 0) {
 		wpa_sm_pmksa_cache_flush(wpa_s->wpa, ssid);
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+		if (wpa_s->sme.sae_reuse_ssid == ssid)
+			wpa_s->sme.sae_reuse_ssid = NULL;
+#endif
 
 		if (wpa_s->current_ssid == ssid ||
 		    wpa_s->current_ssid == NULL) {
@@ -3728,21 +3801,24 @@ static int wpa_supplicant_ctrl_iface_update_network(
 #ifdef CONFIG_SAE
 	if (os_strcmp(name, "sae_password") == 0 ) {
 		if (ssid->sae_password) {
+			/* Clear and free the copy of the previous password */
+			str_clear_free(ssid->passphrase);
 			ssid->passphrase = os_strdup(ssid->sae_password);
-			wpa_printf(MSG_DEBUG, "sae password:%s, passphrase:%s ",
-					ssid->sae_password, ssid->passphrase);
 		}
 	}
 #endif
 
+	/* NRC: the driver's SSID also when the passphrase came first (the psk
+	 * update below took the branch of "ssid" and the auth control lost its
+	 * network) */
+	if (os_strcmp(name, "ssid") == 0)
+		wpa_drv_set_ssid(wpa_s, (const char*)ssid->ssid, ssid->ssid_len);
 	if ((os_strcmp(name, "psk") == 0 &&
 	     value[0] == '"' && ssid->ssid_len) ||
 	    (os_strcmp(name, "ssid") == 0 && ssid->passphrase))
 		wpa_config_update_psk(ssid);
 	else if (os_strcmp(name, "priority") == 0)
 		wpa_config_update_prio_list(wpa_s->conf);
-	else if (os_strcmp(name, "ssid") == 0)
-		wpa_drv_set_ssid(wpa_s, (const char*)ssid->ssid, ssid->ssid_len);
 	else if (os_strcmp(name, "bssid") == 0)
 		wpa_drv_set_bssid(wpa_s, (const char*)ssid->bssid);
 	else if (os_strcmp(name, "frequency") == 0)
@@ -11631,7 +11707,7 @@ char * wpa_supplicant_ctrl_iface_process(struct wpa_supplicant *wpa_s,
 					 char *buf, size_t *resp_len)
 {
 	char *reply;
-	const int reply_size = 4096;
+	int reply_size = 4096;
 	int reply_len;
 
 	if (os_strncmp(buf, WPA_CTRL_RSP, os_strlen(WPA_CTRL_RSP)) == 0 ||
@@ -11659,6 +11735,16 @@ char * wpa_supplicant_ctrl_iface_process(struct wpa_supplicant *wpa_s,
 	}
 
 	reply = os_malloc(reply_size);
+#ifdef NRC_WPA_SUPP
+	/* NRC: a fragmented heap (a SoftAP of 200 stations joined by SAE has
+	 * ~16 KB free, no 4 KB in one piece) failed every request: a smaller
+	 * buffer still answers all but the long listings, which the handlers
+	 * cut to the size they are given */
+	while (reply == NULL && reply_size > 256) {
+		reply_size /= 4;
+		reply = os_malloc(reply_size);
+	}
+#endif /* NRC_WPA_SUPP */
 	if (reply == NULL) {
 		*resp_len = 1;
 		return NULL;
@@ -11773,6 +11859,14 @@ char * wpa_supplicant_ctrl_iface_process(struct wpa_supplicant *wpa_s,
 			reply_len = -1;
 	} else if (os_strncmp(buf, "BSS_FLUSH ", 10) == 0) {
 		wpa_supplicant_ctrl_iface_bss_flush(wpa_s, buf + 10);
+	} else if (os_strncmp(buf, "BSS ", 4) == 0) {
+		/* NRC: a scan result's IEs (nrc_wifi_scan_get_vendor_ie()) */
+		reply_len = wpa_supplicant_ctrl_iface_bss(wpa_s, buf + 4, reply,
+							  reply_size);
+		/* no such BSS: FAIL at once, not an empty reply the caller
+		 * would wait out (ctrl_iface_receive_response() sends none) */
+		if (!reply_len)
+			reply_len = -1;
 	} else if (os_strcmp(buf, "PMKSA") == 0) {
 		reply_len = wpas_ctrl_iface_pmksa(wpa_s, reply, reply_size);
 #ifdef CONFIG_DPP
@@ -12868,6 +12962,20 @@ char * wpa_supplicant_ctrl_iface_process(struct wpa_supplicant *wpa_s,
 		os_memcpy(reply, "FAIL\n", 5);
 		reply_len = 5;
 	}
+#ifdef NRC_WPA_SUPP
+	/* NRC: a smaller buffer (above) nearly full may hold a listing cut
+	 * short - the handlers stop at the first line that does not fit (a
+	 * line is well under 64 B): FAIL, not a partial answer taken for the
+	 * whole one */
+	if (reply_size < 4096 && reply_len > reply_size - 64) {
+		wpa_printf(MSG_ERROR, "ctrl_iface: %d B reply buffer full, FAIL", reply_size);
+		os_memcpy(reply, "FAIL\n", 5);
+		reply_len = 5;
+	}
+	/* room for the NUL ctrl_iface_receive_response() puts after it */
+	if (reply_len >= reply_size)
+		reply_len = reply_size - 1;
+#endif /* NRC_WPA_SUPP */
 
 	*resp_len = reply_len;
 	return reply;

@@ -204,11 +204,17 @@ sensor_shutdown_air_quality_hat(void)
 	return NRC_SUCCESS;
 }
 
-static void update_sensor_data()
+static void update_sensor_data(bool print)
 {
-	nrc_usr_print("{\"CO2\" : %.2f, \"Volatile Organic Compounds\" : %.2f}\n",
-				  td_get_air_quality_co2(),
-				  td_get_air_quality_voc());
+	/* One measure_iaq gives both CO2 and VOC. */
+	if (sgp30_get_sensor_data(&sensor.sgp30) != SGP30_OK) {
+		nrc_usr_print("[%s] read failed\n", __func__);
+		return;
+	}
+
+	if (print)
+		nrc_usr_print("{\"CO2\" : %u, \"Volatile Organic Compounds\" : %u}\n",
+					  sensor.sgp30.co2, sensor.sgp30.voc);
 }
 
 /******************************************************************************
@@ -227,8 +233,9 @@ void user_init(void)
 	}
 
 	nrc_usr_print("** Reading CO2 (ppm) and VOC (ppb) from SGP30 sensor... **\n");
-	while(1) {
-		update_sensor_data();
-		_delay_ms(10000);
+	/* The SGP30 needs measure_iaq every second; print every 10 s. */
+	for (uint32_t n = 0; ; n++) {
+		update_sensor_data(n % 10 == 0);
+		_delay_ms(1000 - SGP30_DELAY_MS);
 	}
 }

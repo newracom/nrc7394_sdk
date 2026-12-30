@@ -31,18 +31,23 @@ extern "C" {
 #endif
 
 #include "ping.h"
+#include <stdbool.h>
 
 void ping_mutex_init(void);
 void ping_mutex_lock(void);
 void ping_mutex_unlock(void);
 
-	sys_thread_t ping_init(void *arg);
+sys_thread_t ping_init(void *arg);
 void ping_deinit(void *arg);
 
 void ping_list_add(ping_parm_t* item);
 void ping_list_remove(ping_parm_t* item);
 ping_parm_t *ping_get_session(ip_addr_t* addr);
+bool ping_request_stop(ip_addr_t *addr);
+bool ping_request_stop_host(const char *hostname);
+bool ping_set_resolved_addr(ping_parm_t *item, const ip_addr_t *addr);
 void ping_list_display(void);
+u16_t ping_next_id(void);
 
 #ifdef __cplusplus
 }

@@ -1,5 +1,6 @@
 /* mz_strm_mem.c -- Stream for memory access
    part of the minizip-ng project
+   Modified by Newracom, Inc. for the NRC SDK embedded port (from minizip-ng 4.0.7)
 
    This interface is designed to access memory rather than files.
    We do use a region of memory to put data in to and take it out of.

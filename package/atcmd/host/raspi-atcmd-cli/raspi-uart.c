@@ -34,11 +34,12 @@
 
 /**********************************************************************************************/
 
-static bool raspi_model_4 (void)
+static int raspi_model (void)
 {
 	const char *str_file = "/proc/device-tree/model";
 	char model[64];
 	FILE *fp;
+	int ret;
 
 	fp = fopen(str_file, "rb");
 	if (!fp)
@@ -52,13 +53,21 @@ static bool raspi_model_4 (void)
 
 	raspi_uart_info("model: %s\n", model);
 
-	if (memcmp(model, "Raspberry Pi 4", 14) == 0)
-		return true;
-	else
-		return false;
+	if (strstr(model, "Raspberry Pi 3"))
+		ret = 3;
+	else if (strstr(model, "Raspberry Pi 4"))
+		ret = 4;
+	else if (strstr(model, "Raspberry Pi 5"))
+		ret = 5;
+	else 
+		ret = -1;
+		
+	fclose(fp);
+
+	return ret;
 }
 
-static int raspi_gpio_base (unsigned *addr)
+static int raspi_gpio_base (uint32_t *addr)
 {
 	const char *str_file = "/proc/device-tree/soc/ranges";
 	char buf[4];
@@ -71,15 +80,27 @@ static int raspi_gpio_base (unsigned *addr)
 		return -errno;
 	}
 
-	if (raspi_model_4())
-		fseek(fp, 8, SEEK_SET);
-	else
-		fseek(fp, 4, SEEK_SET);
+	switch (raspi_model())
+	{
+		case 3:
+			fseek(fp, 4, SEEK_SET);
+			break;
+
+		case 4:
+		case 5:
+			fseek(fp, 8, SEEK_SET);
+			break;
+
+		default:
+			raspi_uart_error("unknown model\n");
+			fclose(fp);
+			return -1;
+	}
 
 	memset(buf, 0, sizeof(buf));
 	fread(buf, 1, sizeof(buf), fp);
 
-	*addr = buf[0] << 24 | buf[1] << 16 | buf[2] << 8 | buf[3] << 0;
+	*addr = (buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | (buf[3] << 0);
 	*addr += 0x200000; /* gpio offset */
 
 	fclose(fp);
@@ -118,28 +139,86 @@ static int raspi_gpio_mmap (unsigned gpio_base, void **gpio_map)
 	return 0;
 }
 
+static int raspi_gpio_unmap (void *gpio_map)
+{
+	if (munmap(gpio_map, 4 * 1024) < 0)
+	{
+		raspi_uart_error("%s, munmap()\n", strerror(errno));
+		return -errno;
+	}
+
+	return 0;
+}
+
 static int raspi_uart_rts_cts_config (bool enable)
 {
-	const int gfpsel = 1;
-   	const int gpiomask = 0x00fc0000; /* GPIO 16 for CTS0 and 17 for RTS0 */
-	volatile unsigned *gpio;
-	unsigned gpio_base;
-	int err;
+	const int CTS0 = 16; /* GPIO16, UART0_CTS */
+	const int RTS0 = 17; /* GPIO17, UART0_RTS */
+	const int GPFSEL1 = (0x04 / 4); /* GPIO Function Select 1 */
+	volatile uint32_t *gpio_regs = NULL;
+	volatile uint32_t gpio_base;
+	int ret = 0;
 
-	err = raspi_gpio_base(&gpio_base);
-	if (err)
-		return err;
+	ret = raspi_gpio_base((uint32_t *)&gpio_base);
+	if (ret != 0)
+		goto exit; 
 
-	err = raspi_gpio_mmap(gpio_base, (void **)&gpio);
-	if (err)
-		return err;
-
-	if (enable)
-	   	gpio[gfpsel] |= gpiomask;
-   	else
-		gpio[gfpsel] &= ~gpiomask;
+	ret = raspi_gpio_mmap(gpio_base, (void **)&gpio_regs);
+	if (ret != 0)
+		goto exit;
 
 	raspi_uart_info("UART RTS/CTS: %s\n", enable ? "enable" : "disable");
+
+	if (enable)
+	{
+		/* set CTS0 and RTS0 to alt3 function */
+	   	gpio_regs[GPFSEL1] |= (7 << ((CTS0 % 10) * 3)) | (7 << ((RTS0 % 10) * 3));
+	}
+   	else
+	{
+		const int GPSET0 = 0x1C / 4; /* GPIO Pin Output Set 0 */
+
+		/* set CTS0 to input and RTS0 to output */
+		gpio_regs[GPFSEL1] &= ~(7 << ((CTS0 % 10) * 3));
+		gpio_regs[GPFSEL1] &= ~(7 << ((RTS0 % 10) * 3));
+		gpio_regs[GPFSEL1] |= (1 << ((RTS0 % 10) * 3));
+
+		/* set RTS0 to high */
+		gpio_regs[GPSET0] |= (1 << RTS0);
+
+		/* set CTS0 to pull-up */
+		switch (raspi_model())
+		{
+			case 3:
+			{
+				const int GPPUD = (0x94 / 4); /* GPIO Pin Pull-up/down Enable */
+				const int GPPUDCLK0 = (0x98 / 4); /* GPIO Pin Pull-up/down Enable Clock 0 */
+
+				gpio_regs[GPPUD] = 2; /* enable pull-up control */
+				usleep(150);
+				gpio_regs[GPPUDCLK0] = (1 << CTS0); /* assert clock on CTS0 pin */
+				usleep(150);
+				gpio_regs[GPPUD] = 0x00; /* disable pull-up/down */
+				gpio_regs[GPPUDCLK0] = 0x00; /* remove clock */
+				break;
+			}
+
+			case 4:
+			case 5:
+			{
+				const int GPIO_PUP_PDN_CNTRL_REG1 = (0xE8 / 4); /* GPIO Pull-up/down Control Register 0 */
+
+				gpio_regs[GPIO_PUP_PDN_CNTRL_REG1] &= ~(3 << ((CTS0 % 16) * 2)); /* clear pull-up/down control */
+				gpio_regs[GPIO_PUP_PDN_CNTRL_REG1] |= (1 << ((CTS0 % 16) * 2)); /* enable pull-up control */
+				break;
+			}
+		}
+	}
+
+exit:
+
+	if (gpio_regs)
+		raspi_gpio_unmap((void *)gpio_regs);
 
 	return 0;
 }

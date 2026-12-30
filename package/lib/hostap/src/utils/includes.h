@@ -16,6 +16,15 @@
 /* Include possible build time configuration before including anything else */
 #include "build_config.h"
 
+#if defined(_FREERTOS) && !defined(SUPPORT_LWIP)
+/*
+ * With lwIP in the build its headers brought FreeRTOS.h in before anything
+ * included "list.h", which the include path resolves to FreeRTOS's copy.
+ * Keep that order when lwIP is gone.
+ */
+#include "FreeRTOS.h"
+#endif
+
 #include <stdlib.h>
 #include <stddef.h>
 #include <stdbool.h>

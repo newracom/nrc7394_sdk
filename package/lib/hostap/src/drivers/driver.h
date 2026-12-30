@@ -180,6 +180,7 @@ struct hostapd_channel_data {
 	 */
 	unsigned int dfs_cac_ms;
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
 	/**
 	 * wmm_rules_valid - Indicates wmm_rules state
 	 */
@@ -189,6 +190,7 @@ struct hostapd_channel_data {
 	 * wmm_rules - WMM regulatory rules
 	 */
 	struct hostapd_wmm_rule wmm_rules[WMM_AC_NUM];
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 };
 
 #define HE_MAC_CAPAB_0		0
@@ -4752,7 +4754,7 @@ enum wpa_event_type
 	 * Information about authentication result is included in
 	 * union wpa_event_data::auth.
 	 */
-	EVENT_AUTH,
+	EVENT_AUTH,//10
 
 	/**
 	 * EVENT_DEAUTH - Authentication lost
@@ -4820,7 +4822,7 @@ enum wpa_event_type
 	 * requested channel anymore. Information about the
 	 * operation is included in union wpa_event_data::remain_on_channel.
 	 */
-	EVENT_CANCEL_REMAIN_ON_CHANNEL,
+	EVENT_CANCEL_REMAIN_ON_CHANNEL, //20
 
 	/**
 	 * EVENT_RX_PROBE_REQ - Indicate received Probe Request frame
@@ -4920,7 +4922,7 @@ enum wpa_event_type
 	 * union wpa_event_data::unprot_deauth is required to provide more
 	 * details of the frame.
 	 */
-	EVENT_UNPROT_DEAUTH,
+	EVENT_UNPROT_DEAUTH, //30
 
 	/**
 	 * EVENT_UNPROT_DISASSOC - Unprotected Disassociation frame received
@@ -4995,7 +4997,7 @@ enum wpa_event_type
 	 *
 	 * This event can be used to request a WNM operation to be performed.
 	 */
-	EVENT_WNM,
+	EVENT_WNM, //40
 
 	/**
 	 * EVENT_CONNECT_FAILED_REASON - Connection failure reason in AP mode
@@ -5079,7 +5081,7 @@ enum wpa_event_type
 	 * Indicates a pair of primary and secondary channels chosen by ACS
 	 * in device.
 	 */
-	EVENT_ACS_CHANNEL_SELECTED,
+	EVENT_ACS_CHANNEL_SELECTED, //50
 
 	/**
 	 * EVENT_DFS_CAC_STARTED - Notify that channel availability check has
@@ -5130,7 +5132,7 @@ enum wpa_event_type
 	 * handshake. This event should be preceded by an EVENT_ASSOC that
 	 * indicates the completion of IEEE 802.11 association.
 	 */
-	EVENT_PORT_AUTHORIZED,
+	EVENT_PORT_AUTHORIZED, //56
 
 	/**
 	 * EVENT_STATION_OPMODE_CHANGED - Notify STA's HT/VHT operation mode

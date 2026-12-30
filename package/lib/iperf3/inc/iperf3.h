@@ -192,6 +192,8 @@ struct iperf3_test
     /* boolean variables for Options */
     int       daemon;                           /* -D option */
     int       one_off;                          /* -1 option */
+    int       rcv_timeout_ms;                   /* --rcv-timeout, 0: default */
+    struct timeval last_rx;                   /* receiver: last data */
     int       no_delay;                         /* -N option */
     int       reverse;                          /* -R option */
     int	      verbose;                          /* -V option - verbose mode */

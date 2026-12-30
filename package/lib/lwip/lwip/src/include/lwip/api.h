@@ -299,8 +299,8 @@ struct netvector {
 
 #if defined(INCLUDE_LWIP_RECOVERY)
 #define IP_PCB_T			\
-	uint32_t local_ip;		\
-	uint32_t remote_ip;		\
+	ip_addr_t local_ip;		\
+	ip_addr_t remote_ip;		\
 	uint8_t netif_idx;		\
 	uint8_t so_options;		\
 	uint8_t tos;			\

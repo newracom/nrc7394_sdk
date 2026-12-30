@@ -144,6 +144,10 @@ NEED_BASE64=y
 ifdef CONFIG_DPP2
 CFLAGS += -DCONFIG_DPP2
 endif
+# Keep shared supplicant structures in sync with the SDK's FreeRTOS.mk.
+ifeq ($(CONFIG_DPP3), y)
+CFLAGS += -DCONFIG_DPP3
+endif
 endif
 
 ifdef CONFIG_OWE

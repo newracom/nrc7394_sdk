@@ -343,8 +343,18 @@ static const u8 * hostapd_wpa_auth_get_psk(void *ctx, const u8 *addr,
 
 #ifdef CONFIG_SAE
 	if (sta && sta->auth_alg == WLAN_AUTH_SAE) {
+#ifdef CONFIG_NRC_LEAN_AP
+		/* NRC: Accepted only. An authorized station's sae_data is
+		 * gone (CONFIG_NRC_LEAN_AP), so one present can be
+		 * an attempt under way - anyone's Commit in its name - with no
+		 * PMK yet, which a PTK rekey of the live link would take.
+		 * INITPSK falls back to the PMK the state machine kept. */
+		if (!sta->sae || sta->sae->state != SAE_ACCEPTED || prev_psk)
+			return NULL;
+#else
 		if (!sta->sae || prev_psk)
 			return NULL;
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 		return sta->sae->pmk;
 	}
 	if (sta && wpa_auth_uses_sae(sta->wpa_sm)) {
@@ -380,6 +390,7 @@ static const u8 * hostapd_wpa_auth_get_psk(void *ctx, const u8 *addr,
 	 * returned psk which should not be returned again.
 	 * logic list (all hostapd_get_psk; all sta->psk)
 	 */
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 	if (sta && sta->psk && !psk) {
 		struct hostapd_sta_wpa_psk_short *pos;
 
@@ -400,6 +411,7 @@ static const u8 * hostapd_wpa_auth_get_psk(void *ctx, const u8 *addr,
 			}
 		}
 	}
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
 	return psk;
 }
 

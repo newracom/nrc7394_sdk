@@ -1,16 +1,8 @@
-// Copyright 2015-2016 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2015-2024 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 #ifndef nvs_types_h
 #define nvs_types_h
 
@@ -99,22 +91,42 @@ public:
     {
     }
 
-    uint32_t calculateCrc32() const;
+    /* legacy: the CRC older firmware wrote, over the 8 data bytes only */
+    uint32_t calculateCrc32(bool legacy = false) const;
     uint32_t calculateCrc32WithoutValue() const;
-    static uint32_t calculateCrc32(const uint8_t* data, size_t size);
+    static uint32_t calculateCrc32(const uint8_t* data, size_t size, bool legacy = false);
+    static uint32_t crc32Le(uint32_t crc, const uint8_t* data, size_t size);
+
+    /* legacy pages: header and key check in bytes older firmware does not read */
+    void setHeaderCheck();
+    bool headerCheckOk() const;
 
     void getKey(char* dst, size_t dstSize)
     {
-        strncpy(dst, key, min(dstSize, sizeof(key)));
+        strncpy(dst, key, std::min(dstSize, sizeof(key)));
         dst[dstSize-1] = 0;
     }
 
     template<typename T>
-    void getValue(T& dst)
+    nvs_err_t getValue(T& dst)
     {
-        assert(itemTypeOf(dst) == datatype);
+        NVS_ASSERT_OR_RETURN(itemTypeOf(dst) == datatype, NVS_FAIL);
         dst = *reinterpret_cast<T*>(data);
+        return NVS_OK;
     }
+
+    // Returns true if item's header:
+    // crc32 matches the calculated crc32
+    // and datatype is one of the supported types
+    // and span is within the allowed range for the datatype and below the maximum calculated from the entryIndex
+    //
+    // Parameter entryIndex is used to calculate the maximum span for the given entry
+    bool checkHeaderConsistency(const uint8_t entryIndex, bool legacy = false) const;
+
+private:
+    bool headerCheckSpots(size_t keyLen, size_t& dataSpot, size_t& keyWidth) const;
+    uint32_t headerCrc(size_t keyLen) const;
+    bool headerCheckOkAny() const;
 };
 
 } // namespace nvs

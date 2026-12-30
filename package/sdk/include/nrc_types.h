@@ -62,7 +62,8 @@ typedef uint64_t u64;
 
 typedef enum {
 	NRC_SUCCESS = 0,
-	NRC_FAIL = -1
+	NRC_FAIL = -1,
+	NRC_ERR_TWT_NO_AGREEMENT = -2	/* TWT started, no agreement yet */
 } nrc_err_t;
 
 /** @brief Wi-Fi state */
@@ -95,9 +96,65 @@ typedef enum {
 	WIFI_EVT_ASSOC_REJECT,
 	WIFI_EVT_BEACON,
 	WIFI_EVT_CONNECT_ABORT,
+	WIFI_EVT_AUTH_REJECT,
+	WIFI_EVT_AUTH_REJECT_MAX_STA,
+	/* the management frame events (data types below): last, so v1.3's ids
+	 * above never move */
+	WIFI_EVT_VENDOR_ACTION,
+	WIFI_EVT_AP_AUTH_RX,
+	WIFI_EVT_CHANNEL_SWITCH,
 
 	WIFI_EVT_MAX,
 } tWIFI_EVENT_ID;
+
+/*
+ * WIFI_EVT_CHANNEL_SWITCH: an associated STA vif followed its AP's channel
+ * switch announcement - the radio, and a SoftAP on it, is on the new
+ * channel, still associated. Reported once after the move, with the STA
+ * vif's id, from the event manager's thread (a callback that has more to do
+ * than note it hands it to its own task). The fast connect records take the
+ * new channel by themselves (nrc_wifi_fast_connect_channel_switched()).
+ */
+typedef struct {
+	uint16_t freq;		/* the new channel, S1G, 100 kHz (as a scan list's) */
+	uint8_t bw;		/* MHz */
+} nrc_wifi_ch_switch_t;
+
+/*
+ * WIFI_EVT_VENDOR_ACTION: a broadcast or unicast Public Action frame
+ * (category 4) of action Vendor Specific (9) with the OUI and OUI type the
+ * application registered (nrc_wifi_set_vendor_action_rx(); none by default),
+ * heard on any vif. The driver keeps it from hostapd / wpa_supplicant.
+ * Reported with the id of the vif that heard it, rx_vif too (a relay hears
+ * a broadcast on both, once per vif). The data is valid during the callback
+ * only.
+ */
+#define WIFI_VENDOR_ACTION_BODY_MAX	64	/* longer ones are not reported */
+
+typedef struct {
+	uint8_t sa[6];
+	int8_t rssi;		/* dBm, of this frame */
+	uint8_t rx_vif;
+	uint16_t len;		/* body bytes */
+	uint16_t sn;		/* the frame's 802.11 sequence number (a group
+				 * Action from the driver carries 0: the LMAC keeps a
+				 * group frame's own, nrc_send_action_tx_status() none) */
+	uint8_t body[];		/* from the category byte on */
+} nrc_wifi_vendor_action_t;
+
+/*
+ * WIFI_EVT_AP_AUTH_RX: a SoftAP received an Authentication frame, reported
+ * before hostapd handles it (the events keep the frames' order). Reported
+ * with the SoftAP's vif id. Only while asked for
+ * (nrc_wifi_set_ap_auth_events()): none by default.
+ */
+typedef struct {
+	uint8_t vif;
+	uint8_t sa[6];
+	uint8_t sae_commit;	/* auth_alg SAE and transaction 1 */
+	uint16_t auth_alg;
+	uint16_t auth_transaction;
+} nrc_wifi_ap_auth_rx_t;
 
 /** @brief Network address status */
 typedef enum {
@@ -162,6 +219,9 @@ typedef enum {
 	WIFI_FAIL_SET_IP		= (WIFI_FAIL - 5),
 	WIFI_FAIL_SOFTAP		= (WIFI_FAIL - 6),
 	WIFI_FAIL_SOFTAP_NOSTA		= (WIFI_FAIL - 7),
+	WIFI_FAIL_ASSOC_REJECT		= (WIFI_FAIL - 8),
+	WIFI_FAIL_AUTH_REJECT		= (WIFI_FAIL - 9),
+	WIFI_FAIL_AUTH_REJECT_DENIED_NO_MORE_STAS	= (WIFI_FAIL - 10),
 }tWIFI_STATUS;
 
 /** @brief IP mode	*/
@@ -272,6 +332,63 @@ typedef struct {
 	.num_freq = 0 \
 }
 
+/*
+ * nrc_wifi_scan_ex2()'s: v1.3's SCAN_CONFIG (base, as nrc_wifi_scan_ex()
+ * takes it) and what the SDK's services add.
+ * Fill it from SCAN_CONFIG_EXT_INIT(): every field 0 / NULL = the scan as
+ * nrc_wifi_scan_ex() does it.
+ *
+ * bssid: "xx:xx:xx:xx:xx:xx": the probe request goes to that BSS (unicast,
+ * retried until ACKed) instead of broadcast, so only it answers. NULL:
+ * broadcast.
+ *
+ * Active-scan spread, all 0 = the scan as before. start_delay_ms: the scan
+ * starts this much later, once; a spread scan that opens a power-up /
+ * rejoin event waits the UMAC's jitter on top (nrc_wifi_scan_set_spread(),
+ * base.timeout_ms covers it).
+ * spread NRC_SCAN_SPREAD_ON, on an active scan: the channel order starts at
+ * a random index, each probe goes out at U(0, d/2) after the switch,
+ * d = active_dwell_ms (0: nrc_wifi_set_active_scan_dwell()'s table,
+ * 300/250/200 ms at 1/2/4 MHz), and a broadcast scan for one SSID (ssid
+ * set, bssid NULL) carries the tries IE (nrc_wifi_scan_get_tries()).
+ * pin_freq (S1G, 100 kHz like freq_list; 0: none): scanned first, the rest
+ * rotates - the position in freq_list says nothing, the supplicant sorts it
+ * in its own channel order. A passive scan ignores spread and keeps its
+ * dwell. While the start waits the MAC is not scanning.
+ * NRC_SCAN_SPREAD_NO_PROBE_OFFSET with it: the probe at once on each
+ * channel (below).
+ * cancel: polled while the call waits (also during start_delay_ms); once
+ * true the scan is aborted and the call returns WIFI_ABORTED.
+ */
+typedef struct {
+	SCAN_CONFIG base;
+	const char *bssid;
+	uint32_t start_delay_ms;
+	uint16_t active_dwell_ms;
+	uint16_t pin_freq;
+	uint8_t spread;
+	volatile const bool *cancel;
+} SCAN_CONFIG_EXT;
+
+#define SCAN_CONFIG_EXT_INIT(vif) (SCAN_CONFIG_EXT){ \
+	.base = SCAN_CONFIG_INIT(vif), \
+	.bssid = NULL, \
+	.start_delay_ms = 0, \
+	.active_dwell_ms = 0, \
+	.pin_freq = 0, \
+	.spread = 0, \
+	.cancel = NULL \
+}
+
+/* SCAN_CONFIG_EXT.spread */
+#define NRC_SCAN_SPREAD_ON		0x01
+/* with NRC_SCAN_SPREAD_ON: no probe offset - each channel's probe goes
+ * as the scan enters it (the event jitter, the rotation, the dwell and the
+ * tries IE as before). A short-dwell pass that looks for a known parent:
+ * the start of a crowd is spread by the jitter, an offset of up to half
+ * the dwell only leaves less of it for the answer. Default off. */
+#define NRC_SCAN_SPREAD_NO_PROBE_OFFSET	0x02
+
 /** @brief scan item */
 typedef union {
 	char *items[5];
@@ -295,7 +412,7 @@ typedef struct {
 /** @brief ap info for STA */
 typedef struct {
 	uint8_t bssid[6];
-	uint8_t ssid[32];
+	uint8_t ssid[32];	/* ssid_len bytes: NUL-terminated only when shorter than 32 (print with %.*s) */
 	uint8_t ssid_len;
 	uint8_t cc[2];
 	uint16_t ch;

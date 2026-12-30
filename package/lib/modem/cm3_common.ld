@@ -171,3 +171,8 @@ SECTIONS
 	PROVIDE(__MEASURE_CPU_START = __measure_cpu_start);
 	PROVIDE(__MEASURE_CPU_END = __measure_cpu_end);
 }
+
+/* Fast connect's do-not-restore mark (lib/nvs_flash/include/nvs_fc_norestore.h):
+ * firmware built with fast connect and NVS built without it lose the mark. */
+ASSERT(!DEFINED(nrc_fc_lib_has_fast_connect) || !DEFINED(nvs_open) || DEFINED(nrc_fc_nvs_has_fast_connect),
+       "NVS (lib/nvs_flash) is built without CONFIG_FAST_CONNECT but the library has fast connect: build NVS with the library's CONFIG_FAST_CONNECT")

@@ -143,11 +143,11 @@ icmp4_ip4_prerouting_nat(u16_t *icmp_chksum, struct pbuf *p,
 	if (forward) {
 		update_chksum(&iphdr->_chksum, &iphdr->dest, &pcb->ip.local_ip, 2);
 		update_chksum(icmp_chksum, &iphdr->dest, &pcb->ip.local_ip, 2);
-		ip4_addr_copy(iphdr->dest, pcb->ip.local_ip);
+		ip4_addr_copy(iphdr->dest, *ip_2_ip4(&pcb->ip.local_ip));
 	} else {
 		update_chksum(&iphdr->_chksum, &iphdr->src, &pcb->nat_local_ip, 2);
 		update_chksum(icmp_chksum, &iphdr->src, &pcb->nat_local_ip, 2);
-		ip4_addr_copy(iphdr->src, pcb->nat_local_ip);
+		ip4_addr_copy(iphdr->src, *ip_2_ip4(&pcb->nat_local_ip));
 	}
 	update_chksum(icmp_chksum, &orig_chksum, &iphdr->_chksum, 1);
 }
@@ -232,11 +232,11 @@ ip4_prerouting_nat(struct pbuf *p, struct nat_pcb *pcb, int forward)
 	if (forward) {
 		/* Update source address for packets from local NAT network */
 		update_chksum(&iphdr->_chksum, &iphdr->src, &pcb->ip.local_ip, 2);
-		ip4_addr_copy(iphdr->src, pcb->ip.local_ip);
+		ip4_addr_copy(iphdr->src, *ip_2_ip4(&pcb->ip.local_ip));
 	} else {
 		/* Update destination address for returning packets */
 		update_chksum(&iphdr->_chksum, &iphdr->dest, &pcb->nat_local_ip, 2);
-		ip4_addr_copy(iphdr->dest, pcb->nat_local_ip);
+		ip4_addr_copy(iphdr->dest, *ip_2_ip4(&pcb->nat_local_ip));
 	}
 }
 #endif

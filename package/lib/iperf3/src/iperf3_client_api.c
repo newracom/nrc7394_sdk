@@ -299,6 +299,7 @@ int iperf3_run_client(struct iperf3_test * test)
     fd_set read_set, write_set;
     struct timeval now;
     struct timeval* timeout = NULL;
+    struct timeval cap;
     struct iperf3_stream *sp;
 
     if (test->affinity != -1)
@@ -322,6 +323,7 @@ int iperf3_run_client(struct iperf3_test * test)
 
         iperf3_gettimeofday(&now);
         timeout = tmr_timeout(&now);
+        iperf3_rcv_timeout(test, &timeout, &cap);
         result = select(test->max_fd + 1, &read_set, &write_set, NULL, timeout);
         if (result < 0 && errno != EINTR) {
             i_errno = IESELECT;
@@ -330,6 +332,11 @@ int iperf3_run_client(struct iperf3_test * test)
 		if (result == 0 && timeout) {
 			iperf3_gettimeofday(&now);
 			tmr_run(&now);
+		}
+		if (iperf3_rcv_timeout(test, NULL, NULL)) {
+			close(test->ctrl_sck);
+			test->ctrl_sck = -1;
+			break;
 		}
         if (result > 0) {
             if (FD_ISSET(test->ctrl_sck, &read_set)) {

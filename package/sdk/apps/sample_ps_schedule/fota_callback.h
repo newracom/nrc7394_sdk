@@ -18,12 +18,15 @@
   {
   "version" : "1.0.1",
   "crc" : "9423a59f",
-  "force_update" : "0",
-  "fw_name" : "nrc7292_standalone_xip_sample_ps_schedule.bin"
+  "force" : "0",
+  "fw_name" : "nrc7394_standalone_xip_sample_ps_schedule.bin"
   }
 */
 
 #define CHECK_VER_URL SERVER_URL "fota-version.json"
+
+/* An image that fails the CRC check this many times is not downloaded again */
+#define FOTA_MAX_CRC_FAIL 3
 
 /* Download 2048 bytes at a time */
 #define CHUNK_SIZE 2048

@@ -26,7 +26,17 @@
 #if !defined(MAX_MQTT_RETENT_TOPICS)
 #define MAX_MQTT_RETENT_TOPICS 5
 #endif
+#if !defined(MAX_MQTT_RETENT_TOPIC_LEN)
+#define MAX_MQTT_RETENT_TOPIC_LEN 32
+#endif
+#define MQTT_RET_INFO_MAGIC       0x4D515452u /* "MQTR" */
+#define MQTT_RET_INFO_VERSION     1u
 struct mqtt_ret_info {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t struct_size;
+	uint16_t topic_count;
+	uint16_t topic_len;
 	uint8_t ping_outstanding:1;
 	uint8_t isconnected:1;
 	uint8_t cleansession:1;
@@ -36,14 +46,38 @@ struct mqtt_ret_info {
 	uint32_t keepAliveInterval;
 	struct rMessageHandlers
 	{
-		char topicFilter[32];                      // MQTT support 65535 but it's too large for retention
+		char topicFilter[MAX_MQTT_RETENT_TOPIC_LEN];
 		void *fp;
-	} messageHandlers[MAX_MQTT_RETENT_TOPICS];  // MQTT support 15 but it's too large for retention
+	} messageHandlers[MAX_MQTT_RETENT_TOPICS];
 } __attribute__ ((packed));
 ATTR_RETENTION_INFO struct mqtt_ret_info mqtt_ret_info;
 #endif
 
 #if defined(INCLUDE_MQTT_RECOVERY)
+static void MQTTInitializeRetention(void)
+{
+	if (mqtt_ret_info.magic == MQTT_RET_INFO_MAGIC &&
+	    mqtt_ret_info.version == MQTT_RET_INFO_VERSION &&
+	    mqtt_ret_info.struct_size == sizeof(mqtt_ret_info) &&
+	    mqtt_ret_info.topic_count == MAX_MQTT_RETENT_TOPICS &&
+	    mqtt_ret_info.topic_len == MAX_MQTT_RETENT_TOPIC_LEN) {
+		return;
+	}
+
+	memset(&mqtt_ret_info, 0, sizeof(mqtt_ret_info));
+	mqtt_ret_info.magic = MQTT_RET_INFO_MAGIC;
+	mqtt_ret_info.version = MQTT_RET_INFO_VERSION;
+	mqtt_ret_info.struct_size = sizeof(mqtt_ret_info);
+	mqtt_ret_info.topic_count = MAX_MQTT_RETENT_TOPICS;
+	mqtt_ret_info.topic_len = MAX_MQTT_RETENT_TOPIC_LEN;
+	mqtt_ret_info.next_packetid = 1;
+
+	nrc_usr_print("[MQTT] retention initialized version=%u topics=%u topic_len=%u\n",
+		(unsigned)mqtt_ret_info.version,
+		(unsigned)mqtt_ret_info.topic_count,
+		(unsigned)mqtt_ret_info.topic_len);
+}
+
 static int mqtt_topic_bounded_len(const char *topic, int max_len)
 {
 	int i;
@@ -97,6 +131,15 @@ static int MQTTUpdateSubscription(MQTTClient* c, const char* topicFilter, messag
         }
         rc = SUCCESS;
     } else {
+        if (!topicFilter ||
+            mqtt_topic_bounded_len(topicFilter,
+                (int)sizeof(mqtt_ret_info.messageHandlers[0].topicFilter)) >=
+                (int)sizeof(mqtt_ret_info.messageHandlers[0].topicFilter)) {
+            nrc_usr_print("Failed to retent MQTT SUBS. Topic too long (max=%u)\n",
+                (unsigned)(sizeof(mqtt_ret_info.messageHandlers[0].topicFilter) - 1));
+            return FAILURE;
+        }
+
         for (i = 0; i < MAX_MQTT_RETENT_TOPICS; ++i) {
             if (mqtt_ret_info.messageHandlers[i].fp &&
                 !mqtt_retained_topic_is_valid(
@@ -110,8 +153,11 @@ static int MQTTUpdateSubscription(MQTTClient* c, const char* topicFilter, messag
 
         for (i = 0; i < MAX_MQTT_RETENT_TOPICS; ++i) {
             if (strncmp(mqtt_ret_info.messageHandlers[i].topicFilter, topicFilter,
-                sizeof(mqtt_ret_info.messageHandlers[i].topicFilter)) == 0 &&
-                mqtt_ret_info.messageHandlers[i].fp == messageHandler) {
+                sizeof(mqtt_ret_info.messageHandlers[i].topicFilter)) == 0) {
+                /* A firmware update can move the callback while retaining the
+                 * topic list. Rebind the existing topic instead of consuming
+                 * another retention slot with a stale function pointer. */
+                mqtt_ret_info.messageHandlers[i].fp = (void *) messageHandler;
                 return SUCCESS;
             }
         }
@@ -141,7 +187,8 @@ static int MQTTIsSubscribed(MQTTClient* c, const char* topicFilter, messageHandl
 {
     for (int i = 0; i < MAX_MESSAGE_HANDLERS; ++i)
     {
-        if (strcmp(c->messageHandlers[i].topicFilter, topicFilter) == 0 &&
+        if (c->messageHandlers[i].topicFilter != NULL &&
+            strcmp(c->messageHandlers[i].topicFilter, topicFilter) == 0 &&
             c->messageHandlers[i].fp == messageHandler) {
             return 1;
         }
@@ -294,10 +341,25 @@ static int sendPacket(MQTTClient* c, int length, Timer* timer)
 }
 
 
+/* Reception and application callbacks can consume the polling deadline.
+ * Give protocol responses their own bounded send interval. */
+static int sendResponse(MQTTClient* c, int length)
+{
+    Timer timer;
+
+    TimerInit(&timer);
+    TimerCountdownMS(&timer, c->command_timeout_ms);
+    return sendPacket(c, length, &timer);
+}
+
+
 void MQTTClientInit(MQTTClient* c, Network* network, unsigned int command_timeout_ms,
 		unsigned char* sendbuf, size_t sendbuf_size, unsigned char* readbuf, size_t readbuf_size)
 {
     int i;
+#if defined(INCLUDE_MQTT_RECOVERY)
+    MQTTInitializeRetention();
+#endif
     c->ipstack = network;
 
     for (i = 0; i < MAX_MESSAGE_HANDLERS; ++i)
@@ -316,6 +378,9 @@ void MQTTClientInit(MQTTClient* c, Network* network, unsigned int command_timeou
     TimerInit(&c->last_received);
 #if defined(MQTT_TASK)
     MutexInit(&c->mutex);
+    c->thread.task = NULL;
+    c->thread.stop_requested = pdFALSE;
+    c->thread.stopped = pdTRUE;
 #endif
 }
 
@@ -535,11 +600,11 @@ int cycle(MQTTClient* c, Timer* timer)
                     len = MQTTSerialize_ack(c->buf, c->buf_size, PUBACK, 0, msg.id);
                 else if (msg.qos == QOS2)
                     len = MQTTSerialize_ack(c->buf, c->buf_size, PUBREC, 0, msg.id);
-                
+
                 if (len <= 0)
                     rc = FAILURE;
                 else
-                    rc = sendPacket(c, len, timer);
+                    rc = sendResponse(c, len);
                 if (rc == FAILURE)
                     goto exit; // there was a problem
             }
@@ -555,7 +620,7 @@ int cycle(MQTTClient* c, Timer* timer)
             else if ((len = MQTTSerialize_ack(c->buf, c->buf_size,
                 (packet_type == PUBREC) ? PUBREL : PUBCOMP, 0, mypacketid)) <= 0)
                 rc = FAILURE;
-            else if ((rc = sendPacket(c, len, timer)) != SUCCESS) // send the PUBREL packet
+            else if ((rc = sendResponse(c, len)) != SUCCESS) // send the PUBREL packet
                 rc = FAILURE; // there was a problem
             if (rc == FAILURE)
                 goto exit; // there was a problem
@@ -580,7 +645,7 @@ exit:
         rc = packet_type;
     else if (c->isconnected)
         MQTTCloseSession(c);
-    
+
     return rc;
 }
 
@@ -605,6 +670,82 @@ int MQTTYield(MQTTClient* c, int timeout_ms)
     return rc;
 }
 
+#if defined(NRC_MQTT_TLS_RECOVERY)
+static int mqtt_rebind_subscriptions(MQTTClient *client,
+        const char *const topics[], size_t required_count,
+        size_t topic_count, messageHandler handler)
+{
+    bool present[MAX_MESSAGE_HANDLERS] = { false };
+    size_t matched = 0;
+
+    if (!required_count || required_count > topic_count ||
+        topic_count > MAX_MESSAGE_HANDLERS || !handler)
+        return FAILURE;
+
+    /* Retained topic strings identify prior broker subscriptions. Rebuild
+     * local callbacks and topic pointers from the current session only. */
+    for (size_t i = 0; i < MAX_MQTT_RETENT_TOPICS; ++i) {
+        const char *topic = mqtt_ret_info.messageHandlers[i].topicFilter;
+        size_t j;
+
+        if (!*topic)
+            continue;
+        if (!mqtt_retained_topic_is_valid(topic, MAX_MQTT_RETENT_TOPIC_LEN))
+            return FAILURE;
+        for (j = 0; j < topic_count && strcmp(topic, topics[j]) != 0; ++j)
+            ;
+        if (j == topic_count || present[j])
+            return FAILURE;
+        present[j] = true;
+        ++matched;
+    }
+
+    /* The runtime set is mandatory. FOTA subscriptions are added as a group. */
+    if (matched != required_count && matched != topic_count)
+        return FAILURE;
+    for (size_t i = 0; i < required_count; ++i) {
+        if (!present[i])
+            return FAILURE;
+    }
+
+    for (size_t i = 0; i < topic_count; ++i) {
+        if (present[i] && MQTTSetMessageHandler(client, topics[i], handler) != SUCCESS)
+            return FAILURE;
+    }
+    return SUCCESS;
+}
+
+int MQTTResumeRetained(MQTTClient *client, int timeout_ms,
+                           const char *const topics[], size_t required_count,
+                           size_t topic_count, messageHandler handler)
+{
+    Timer timer;
+    if (MQTTRecoverConnection(client) != SUCCESS || !client->keepAliveInterval)
+        return FAILURE;
+    if (mqtt_rebind_subscriptions(client, topics, required_count,
+                                       topic_count, handler) != SUCCESS) {
+        nrc_usr_print("[MQTT-RETENTION] retained subscriptions do not match session\n");
+        return FAILURE;
+    }
+
+    TimerInit(&timer);
+    TimerCountdownMS(&timer, timeout_ms);
+    client->ping_outstanding = 0;
+    TimerCountdownMS(&client->last_sent, 0);
+    if (keepalive(client) != SUCCESS || !client->ping_outstanding)
+        return FAILURE;
+
+    while (!TimerIsExpired(&timer)) {
+        int type = cycle(client, &timer);
+        if (type == PINGRESP && client->isconnected)
+            return SUCCESS;
+        if (type < 0)
+            break;
+    }
+    return FAILURE;
+}
+#endif
+
 int MQTTIsConnected(MQTTClient* client)
 {
     return client->isconnected;
@@ -624,7 +765,7 @@ void MQTTRun(void* parm)
 
 	TimerInit(&timer);
 
-	while (1)
+	while (!c->thread.stop_requested)
 	{
 #if defined(MQTT_TASK)
 		MutexLock(&c->mutex);
@@ -639,30 +780,60 @@ void MQTTRun(void* parm)
 #endif
         vTaskDelay(pdMS_TO_TICKS(100));
 	}
+
+	c->thread.stopped = pdTRUE;
+	c->thread.task = NULL;
+	vTaskDelete(NULL);
 }
 
 
 #if defined(MQTT_TASK)
 int MQTTStartTask(MQTTClient* client)
 {
-	if (MQTTRecoverConnection(client) == SUCCESS) {
-		MQTTRecoverSubscription(client);
-	} else
-		nrc_usr_print("[%s] MQTTRecoverConnection fail\n", __func__);
+	if (!MQTTIsConnected(client)) {
+		if (MQTTRecoverConnection(client) == SUCCESS) {
+			MQTTRecoverSubscription(client);
+		} else {
+			nrc_usr_print("[%s] MQTTRecoverConnection fail\n", __func__);
+		}
+	}
 
 	return ThreadStart(&client->thread, &MQTTRun, client);
 }
 
 int MQTTStopTask(MQTTClient* client)
 {
+	uint32_t elapsed_ms = 0u;
+
 	if (client == NULL || client->thread.task == NULL)
 		return FAILURE;
 
-	vTaskDelete(client->thread.task);
-	client->thread.task = NULL;
-	return SUCCESS;
+	client->thread.stop_requested = pdTRUE;
+	while (!client->thread.stopped &&
+	       elapsed_ms < 1000u) {
+		vTaskDelay(pdMS_TO_TICKS(10u));
+		elapsed_ms += 10u;
+	}
+
+	return client->thread.stopped ? SUCCESS : FAILURE;
 }
 #endif
+
+int MQTTClientDeinit(MQTTClient* client)
+{
+	if (client == NULL) {
+		return FAILURE;
+	}
+
+#if defined(MQTT_TASK)
+	if (client->thread.task != NULL &&
+	    MQTTStopTask(client) != SUCCESS)
+		return FAILURE;
+	MutexDestroy(&client->mutex);
+#endif
+	client->ipstack = NULL;
+	return SUCCESS;
+}
 
 
 int waitfor(MQTTClient* c, int packet_type, Timer* timer)
@@ -682,7 +853,7 @@ int waitfor(MQTTClient* c, int packet_type, Timer* timer)
 
 int MQTTConnectWithResults(MQTTClient* c, MQTTPacket_connectData* options, MQTTConnackData* data)
 {
-    
+
 
     Timer connect_timer;
     int rc = FAILURE;
@@ -697,10 +868,10 @@ int MQTTConnectWithResults(MQTTClient* c, MQTTPacket_connectData* options, MQTTC
         goto exit;
     }
 
-    TimerInit(&connect_timer);    
+    TimerInit(&connect_timer);
 #if !defined(INCLUDE_MQTT_FAST_CONN)
     TimerCountdownMS(&connect_timer, c->command_timeout_ms);
-#endif /* !defined(INCLUDE_MQTT_FAST_CONN) */        
+#endif /* !defined(INCLUDE_MQTT_FAST_CONN) */
 
     if (options == 0)
         options = &default_options; /* set default options if none were supplied */
@@ -723,18 +894,18 @@ int MQTTConnectWithResults(MQTTClient* c, MQTTPacket_connectData* options, MQTTC
     // this will be a blocking call, wait for the connack
     if (waitfor(c, CONNACK, &connect_timer) == CONNACK)
     {
-#if !defined(INCLUDE_MEASURE_AIRTIME)        
+#if !defined(INCLUDE_MEASURE_AIRTIME)
         nrc_usr_print("[%s] CONNACK received\n", __func__);
-#endif /* !defined(INCLUDE_MEASURE_AIRTIME) */        
+#endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
         data->rc = 0;
-        data->sessionPresent = 0;                
+        data->sessionPresent = 0;
         if (MQTTDeserialize_connack(&data->sessionPresent, &data->rc, c->readbuf, c->readbuf_size) == 1)
             rc = data->rc;
         else
             rc = FAILURE;
     }
     else
-        rc = FAILURE;    
+        rc = FAILURE;
 
 exit:
 
@@ -852,14 +1023,16 @@ int MQTTSubscribeWithResults(MQTTClient* c, const char* topicFilter, int qos,
 #endif /* defined(INCLUDE_MQTT_FAST_CONN) */
     if (waitfor(c, SUBACK, &timer) == SUBACK)      // wait for suback
     {
-#if !defined(INCLUDE_MEASURE_AIRTIME)        
+#if !defined(INCLUDE_MEASURE_AIRTIME)
         nrc_usr_print("[%s] SUBACK received\n", __func__);
 #endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
         int count = 0;
         unsigned short mypacketid;
+        int grantedQoS = QOS0;  /* the deserializer writes an int; enum QoS is 1 byte (short enums) */
         data->grantedQoS = QOS0;
-        if (MQTTDeserialize_suback(&mypacketid, 1, &count, (int*)&data->grantedQoS, c->readbuf, c->readbuf_size) == 1)
+        if (MQTTDeserialize_suback(&mypacketid, 1, &count, &grantedQoS, c->readbuf, c->readbuf_size) == 1)
         {
+            data->grantedQoS = (enum QoS)grantedQoS;
             if (data->grantedQoS != 0x80)
                 rc = MQTTSetMessageHandler(c, topicFilter, messageHandler);
         }
@@ -891,6 +1064,112 @@ int MQTTSubscribe(MQTTClient* c, const char* topicFilter, enum QoS qos,
         MQTTUpdateSubscription(c, topicFilter, messageHandler);
     }
 
+    return rc;
+}
+
+int MQTTSubscribeMany(MQTTClient* c, int count, const char* topicFilters[],
+       enum QoS qos, messageHandler messageHandler)
+{
+    const char* pendingFilters[MAX_MESSAGE_HANDLERS];
+    MQTTString topics[MAX_MESSAGE_HANDLERS] = {0};
+    int requestedQoSs[MAX_MESSAGE_HANDLERS];
+    int grantedQoSs[MAX_MESSAGE_HANDLERS];
+    int pendingCount = 0;
+    int grantedCount = 0;
+    int handlersSet = 0;
+    int rc = 1;
+    int len;
+    Timer timer;
+    unsigned short packetid;
+
+    if (!c || !topicFilters || !messageHandler ||
+        count <= 0 || count > MAX_MESSAGE_HANDLERS)
+        return FAILURE;
+
+#if defined(MQTT_TASK)
+    MutexLock(&c->mutex);
+#endif
+
+    if (!c->isconnected)
+        goto exit;
+
+    for (int i = 0; i < count; ++i) {
+        if (!topicFilters[i] || topicFilters[i][0] == '\0')
+            goto exit;
+        if (MQTTIsSubscribed(c, topicFilters[i], messageHandler))
+            continue;
+
+        pendingFilters[pendingCount] = topicFilters[i];
+        topics[pendingCount].cstring = (char *)topicFilters[i];
+        requestedQoSs[pendingCount] = qos;
+        pendingCount++;
+    }
+
+    if (pendingCount == 0) {
+        rc = SUCCESS;
+        goto exit;
+    }
+
+    TimerInit(&timer);
+#if !defined(INCLUDE_MQTT_FAST_CONN)
+    TimerCountdownMS(&timer, c->command_timeout_ms);
+#endif
+
+    packetid = getNextPacketId(c);
+    len = MQTTSerialize_subscribe(c->buf, c->buf_size, 0, packetid,
+                                  pendingCount, topics, requestedQoSs);
+    if (len <= 0) {
+        rc = 2;
+        goto exit;
+    }
+
+    if (sendPacket(c, len, &timer) != SUCCESS) {
+        rc = 3;
+        goto exit;
+    }
+
+#if defined(INCLUDE_MQTT_FAST_CONN)
+    TimerCountdownMS(&timer, c->command_timeout_ms);
+#endif
+    if (waitfor(c, SUBACK, &timer) != SUBACK) {
+        rc = 4;
+        goto exit;
+    }
+
+#if !defined(INCLUDE_MEASURE_AIRTIME)
+    nrc_usr_print("[%s] SUBACK received for %d topics\n",
+                  __func__, pendingCount);
+#endif
+    if (MQTTDeserialize_suback(&packetid, pendingCount, &grantedCount,
+                               grantedQoSs, c->readbuf,
+                               c->readbuf_size) != 1 ||
+        grantedCount != pendingCount) {
+        rc = 5;
+        goto exit;
+    }
+
+    for (int i = 0; i < pendingCount; ++i) {
+        if (grantedQoSs[i] == SUBFAIL ||
+            MQTTSetMessageHandler(c, pendingFilters[i], messageHandler) != SUCCESS) {
+            rc = 6;
+            goto rollback_handlers;
+        }
+        handlersSet++;
+    }
+
+    for (int i = 0; i < pendingCount; ++i)
+        MQTTUpdateSubscription(c, pendingFilters[i], messageHandler);
+    rc = SUCCESS;
+    goto exit;
+
+rollback_handlers:
+    for (int i = 0; i < handlersSet; ++i)
+        MQTTSetMessageHandler(c, pendingFilters[i], NULL);
+
+exit:
+#if defined(MQTT_TASK)
+    MutexUnlock(&c->mutex);
+#endif
     return rc;
 }
 
@@ -981,7 +1260,7 @@ int MQTTPublish(MQTTClient* c, const char* topicName, MQTTMessage* message)
     {
         if (waitfor(c, PUBACK, &timer) == PUBACK)
         {
-#if !defined(INCLUDE_MEASURE_AIRTIME)					            
+#if !defined(INCLUDE_MEASURE_AIRTIME)
             nrc_usr_print("[%s] PUBACK received\n", __func__);
 #endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
             unsigned short mypacketid;
@@ -996,9 +1275,9 @@ int MQTTPublish(MQTTClient* c, const char* topicName, MQTTMessage* message)
     {
         if (waitfor(c, PUBCOMP, &timer) == PUBCOMP)
         {
-#if !defined(INCLUDE_MEASURE_AIRTIME)		            
+#if !defined(INCLUDE_MEASURE_AIRTIME)
             nrc_usr_print("[%s] PUBCOMP received\n", __func__);
-#endif /* !defined(INCLUDE_MEASURE_AIRTIME) */            
+#endif /* !defined(INCLUDE_MEASURE_AIRTIME) */
             unsigned short mypacketid;
             unsigned char dup, type;
             if (MQTTDeserialize_ack(&type, &dup, &mypacketid, c->readbuf, c->readbuf_size) != 1)
@@ -1032,7 +1311,7 @@ int MQTTDisconnect(MQTTClient* c)
 
     TimerInit(&timer);
     TimerCountdownMS(&timer, c->command_timeout_ms);
-    
+
     len = MQTTSerialize_disconnect(c->buf, c->buf_size);
     if (len > 0)
         rc = sendPacket(c, len, &timer);            // send the disconnect packet

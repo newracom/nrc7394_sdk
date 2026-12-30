@@ -1,4 +1,4 @@
-#ifndef __FOTA_CERTS_h__
+#ifndef __FOTA_CERTS_H__
 #define __FOTA_CERTS_H__
 
 static const char ssl_ca_crt[] =

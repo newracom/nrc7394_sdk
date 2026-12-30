@@ -1,0 +1,120 @@
+Unified Firmware Flash Tool - Version History
+=============================================
+
+[8.2.2] - 2026-10-23
+ - Fixed: the process handle count (Task Manager "Handles") grew by about 20
+   per second from launch until exit. jSerialComm's SerialPort.getCommPorts()
+   loads FTDI's D2XX library (ftd2xx.dll, installed with the FTDI drivers)
+   for every enumeration and unloads it again; the library allocates two
+   kernel handles in FT_CreateDeviceInfoList that survive the unload, so
+   every call leaks two handles on a PC with the FTDI drivers, FTDI device
+   attached or not (measured with jSerialComm 2.11.0 and 2.11.4: 2 handles
+   per call, none with the library kept loaded). The two MULTI tabs each
+   polled the ports five times a second through their own SerialMonitor.
+   The tool now pins ftd2xx.dll in the JVM at start-up (System.load, so the
+   enumeration reuses the handles) and runs ONE shared SerialMonitor for
+   both MULTI tabs (observer list, late observers receive the known ports,
+   daemon thread, working stop()).
+ - User manual v8.2.2 (revision entry only).
+
+[8.2.1] - 2026-10-13
+ - jSerialComm 2.11.0 -> 2.11.4. The 2.11.0 native-library loader tries the
+   bundled Windows DLLs in a fixed order (aarch64, armv7, x86_64, x86),
+   extracts each to the same read-only cache file and overwrites it after a
+   delete() whose result it ignores; on JDK 25, whose File.delete() no
+   longer removes read-only files (JDK-8355954), the x64 DLL is never
+   written and every run fails with "Can't load ARM 64-bit .dll on a AMD
+   64-bit platform" from the stale cache copy (jSerialComm issues #608 and
+   #621, fixed in 2.11.3/2.11.4). Deleting %TEMP%\jSerialComm\2.11.0 and
+   %USERPROFILE%\.jSerialComm\2.11.0 clears a cache left by the old version.
+ - User manual v8.2.1 (the document version is the tool version): content
+   trimmed, Auto-reset and XIP row descriptions corrected, tool version.
+
+[8.2.0] - 2026-10-02
+ - SECURE BOOT tab: the NRC7394 secure boot flashing of the Secure Boot
+   Toolkit's Firmware Flash Tool (v3.0.0, now retired) is a function tab of
+   this tool next to NORMAL (the existing SINGLE / MULTI modes). It writes
+   the signed XIP bootloader / XIP firmware (<image>_signed.bin = image ||
+   secure info, from the toolkit's Secure Boot Signing Tool) through the
+   signed 2nd bootloader: XIP bootloader image at 0x3000 with its secure
+   info block at 0x2000, XIP firmware as a whole at 0x10000 with the
+   size/CRC32 of the whole file as the firmware metainformation and its
+   block also at 0xD000, optional FOTA backup copy (written last, ready flag
+   cleared); map info at 0x1000, every flashed range CRC32 verified. Classic
+   BP frames of 4 KB, the size every 2nd bootloader build accepts, 460800
+   bps default, SINGLE / MULTI sub-tabs, [Write] rows unticked by default,
+   inputs checked by content.
+ - The SECURE BOOT tab uses the FlatLaf Dark theme and shows a padlock next
+   to the logo; the NORMAL tab keeps the light theme. The custom-painted
+   progress panel, the port table and the mode-pin picture take their
+   colours from the theme.
+ - File chooser dialogs follow the theme: a chooser is brought onto the
+   current look and feel each time it opens (it lives outside the window
+   tree, which the theme switch does not reach, so it used to open half
+   light under the SECURE BOOT tab).
+ - firmware\: two XIP bootloader types, built by update_tool_binaries.sh
+   (formerly update_ufft_binary.sh) together with the Secure Boot
+   Toolkit's images: nrc7394_boot_xip.bin and nrc7394_boot_xip_5s_wait.bin
+   (normal, linked at 0x0, NORMAL tab) and nrc7394_boot_xip_secure.bin
+   (secure, linked at 0x3000, to be signed for the SECURE BOOT tab; no
+   wait variant, it would not fit the 40 KB region). nrc7394_boot.bin is
+   the 2nd bootloader for both (no secure build variant exists) and the
+   hello_world sample is the firmware for both.
+ - NORMAL tab (NRC7394) safety net: the XIP bootloader's link address is
+   read from its vector table. The normal images (linked at 0x0) are
+   written at 0x0 exactly as before; a secure image (linked at 0x3000)
+   selected here by mistake is written in the secure layout (map info at
+   0x1000, image at 0x3000, boot vector copied to 0x0 right after the
+   bootloader write, as in the SECURE BOOT tab) instead of being misplaced
+   at 0x0. (Audit fix: the vector copy used to run only with a firmware
+   write, so a 0x3000-linked bootloader written alone kept the previous
+   vector at 0x0; the legacy layout keeps its copy after the firmware.)
+ - The NORMAL and SECURE BOOT tabs share one serial port selection in
+   SINGLE mode (one port list, one selected port; Refresh in either tab
+   refreshes both).
+ - User manual Unified_Firmware_Flash_Tool.docx v8.2.0 (the document
+   version is the tool version; with PDF): the tool as a product of
+   its own (overview, preparation, baud rates, firmware folder, SINGLE and
+   MULTI flashing, flash layouts, memory map profiles). The SECURE BOOT
+   tab's chapter only points to the Secure Boot Toolkit's manual
+   UG-7394-035 (keys, signing, eFuse, the signed-image flashing procedure
+   and layout, messages), so that nothing is documented twice.
+ - Auto-reset (both tabs) resets the module after the firmware write; the
+   firmware boots only with the mode pins in STANDALONE MODE, i.e. when the
+   module was re-flashed in XIP boot mode through the 5-second-wait XIP
+   bootloader, otherwise the module returns to download mode (so the option
+   has no effect in the SECURE BOOT tab, whose bootloader has no wait
+   variant). Documented accordingly in both manuals.
+ - SECURE BOOT: the NORMAL tab's Auto-reset, Clear NVS sector and Baud
+   Auto-Detect options (the negotiated rate is written back into the combo
+   box; 460800 bps stays preselected because every 2nd bootloader build
+   starts there, while Auto-Detect needs a signed build with mailbox and
+   negotiation support).
+ - SECURE BOOT: the image sizes and the FOTA backup prerequisites (stored
+   memory map, FOTA region size) are checked before the first flash write,
+   so a run that cannot complete writes nothing; the firmware
+   metainformation read back by the 2nd bootloader is compared with what
+   was sent; the "2nd bootloader did not respond" message tells whether
+   nothing answered (pins / port / power-on reset) or the mask-ROM refused
+   the image (signature), and that a retry needs no reset.
+
+[8.1.0] - 2026-09-15
+ - Added the "Include FOTA XIP firmware update" checkbox (2nd EXTRA OPTIONS row,
+   both tabs): in addition to the XIP F/W region, the XIP firmware is also
+   written to the FOTA region with its FOTA metainformation (sector erased
+   first, ready flag written cleared), so the FOTA copy is a backup and is
+   never armed for a bootloader copy. Replaces the old fota.txt magic file;
+   the setting persists in the saved configuration.
+ - FLASH ID panel: View button moved to a 2nd row (second '/' removed);
+   FLASH MEMORY MAP panels: More Info button moved to a 2nd row.
+
+[8.0.1] - 2026-08-28
+ - Fixed the progress level ending short of the total (e.g., 17/20) when
+   runtime-conditional tasks were skipped: conditional task blocks now count
+   as a single progress unit, and the level always equals the announced
+   total after completion.
+ - Ping timeout shortened from 5000 ms to 500 ms.
+ - Multi tab MAC addresses are displayed with colon separators.
+
+[8.0.0] - 2026-08-27
+ - Initial version.

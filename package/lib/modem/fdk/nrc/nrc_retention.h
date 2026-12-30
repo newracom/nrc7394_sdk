@@ -29,6 +29,8 @@ typedef struct {
     /*--------------------------------*/
     hal_modem_ret_info_t    hal_modem_ret_info;
     nrc_config_info_t       nrc_config_info;
+    nrc_config_rf_cal_cache_t nrc_config_rf_cal_cache;   /* RF calibration block copy (see nrc_config.h) */
+    nrc_config_rf_cal_state_t nrc_config_rf_cal_state;   /* RF calibration selection state */
     /*--------------------------------*/
     uint32_t                ret_start_address[0];
 } nrc_ret_info_t;

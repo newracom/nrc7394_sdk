@@ -2142,7 +2142,7 @@ static void wpa_s_setup_sae_pt(struct wpa_config *conf, struct wpa_ssid *ssid)
 {
 #ifdef CONFIG_SAE
 	int *groups = conf->sae_groups;
-	int default_groups[] = { 19, 20, 21, 0 };
+	int default_groups[] = DEFAULT_SAE_GROUPS;
 	const char *password;
 
 	if (!groups || groups[0] <= 0)
@@ -2171,7 +2171,7 @@ static void wpa_s_setup_sae_pt(struct wpa_config *conf, struct wpa_ssid *ssid)
 }
 
 
-static void wpa_s_clear_sae_rejected(struct wpa_supplicant *wpa_s)
+void wpa_s_clear_sae_rejected(struct wpa_supplicant *wpa_s)
 {
 #if defined(CONFIG_SAE) && defined(CONFIG_SME)
 	os_free(wpa_s->sme.sae_rejected_groups);
@@ -2265,7 +2265,16 @@ void wpa_supplicant_associate(struct wpa_supplicant *wpa_s,
 #endif /* CONFIG_SAE */
 	}
 #ifdef CONFIG_SAE
+#ifdef CONFIG_NRC_LEAN_AP
+	/* NRC: a SoftAP derives its own PT in hostapd (hostapd_setup_sae_pt(),
+	 * its sae_groups); the station-side one - every group of
+	 * wpa_s->conf->sae_groups, P-384/P-521 included - would only hold heap
+	 * and CPU for nothing */
+	if (ssid->mode != WPAS_MODE_AP)
+		wpa_s_setup_sae_pt(wpa_s->conf, ssid);
+#else /* CONFIG_NRC_LEAN_AP */
 	wpa_s_setup_sae_pt(wpa_s->conf, ssid);
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 #endif /* CONFIG_SAE */
 
 	if (rand_style > 0 && !wpa_s->reassoc_same_ess) {
@@ -4274,6 +4283,10 @@ int wpa_supplicant_remove_network(struct wpa_supplicant *wpa_s, int id)
 
 	if (wpa_s->last_ssid == ssid)
 		wpa_s->last_ssid = NULL;
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+	if (wpa_s->sme.sae_reuse_ssid == ssid)
+		wpa_s->sme.sae_reuse_ssid = NULL;
+#endif
 
 	if (ssid == wpa_s->current_ssid || !wpa_s->current_ssid) {
 #ifdef CONFIG_SME

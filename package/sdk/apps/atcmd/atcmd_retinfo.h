@@ -30,11 +30,13 @@
 typedef struct 
 {
 	atcmd_basic_retinfo_t basic;
+	atcmd_wifi_retinfo_t wifi;
 } __attribute__((aligned(4))) atcmd_retinfo_t;
 
 
 extern void atcmd_retinfo_init (void);
 extern void *atcmd_retinfo_basic_addr (void);
+extern void *atcmd_retinfo_wifi_addr (void);
 
 /**********************************************************************************************/
 #endif /* #ifndef __NRC_ATCMD_RETINFO_H__ */

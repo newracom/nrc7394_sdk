@@ -9,6 +9,8 @@ Created       : 04. May 2026 16:18
 Ozone Version : V3.40h
 */
 
+unsigned int XipBaseAddr;
+
 /*********************************************************************
 *
 *       OnProjectLoad
@@ -19,16 +21,19 @@ Ozone Version : V3.40h
 **********************************************************************
 */
 void OnProjectLoad (void) {
-  Exec.Command("JLinkDevicesXMLPath = $(ProjectDir)");
+  XipBaseAddr = 0x11000000;
+  Exec.Command("JLinkDevicesXMLPath = $(ProjectDir)/../jlink");
   Project.SetDevice ("NRCXXXX");
-  Project.SetHostIF ("USB", "601018167");
+  // Select local USB or a Remote Server in Tools > J-Link Settings > Host Interface.
   Project.SetTargetIF ("SWD");
   Project.SetTIFSpeed ("4 MHz");
   Project.AddSvdFile ("$(InstallDir)/Config/CPU/Cortex-M3.svd");
+  Edit.SysVar (VAR_BREAK_AT_THIS_SYMBOL, "user_init");
   //
-  // User settings
+  // Run nrc7394_ozone_select.py with the desired .bin to update these paths.
+  // Build the app with CONFIG_JTAG=y so the firmware enables the SWD pins.
   //
-  File.Open("\\wsl.localhost\Ubuntu-22.04\home\pi\work\working\NRC_MACSW\\out\nrc7394\standalone_xip\hello_world\nrc7394_standalone_xip_hello_world_4M.elf");
+  File.Open ("$(ProjectDir)/../../../out/nrc7394/standalone_xip/sample_scan/nrc7394_standalone_xip_sample_scan_4M.elf");
 }
 
 /*********************************************************************
@@ -169,8 +174,71 @@ void AfterTargetReset (void) {
 *
 **********************************************************************
 */
-//void TargetDownload (void) {
-//}
+void TargetDownload (void) {
+  unsigned int FwInfo;
+  unsigned int MapSignature;
+  unsigned int MapCrc;
+  unsigned int MapLength;
+  unsigned int MapFwInfo;
+  unsigned int MapData;
+  unsigned int Crc;
+  unsigned int ByteIndex;
+  unsigned int BitIndex;
+  unsigned int WordIndex;
+  unsigned int WordCount;
+
+  // A halted CPU cannot feed the application's watchdog during the flash write.
+  Target.WriteU32 (0x40003C00, 0x1ACCE551);  // WDT unlock
+  Target.WriteU32 (0x40003008, 0);           // WDT off
+  //
+  // Ozone scripts: declarations on top, no for, no ++/--.
+  // The flash-offset slot at 0xF000 is read through the XIP window.
+  //
+  MapSignature = Target.ReadU32(XipBaseAddr + 0xF000);
+  MapCrc = Target.ReadU32(XipBaseAddr + 0xF004);
+  MapLength = Target.ReadU32(XipBaseAddr + 0xF008);
+  FwInfo = 0x3FE000;
+  if (MapSignature == 0x7463726E && MapLength >= 56 && MapLength <= 4084 && (MapLength & 3) == 0) {
+    Crc = 0xFFFFFFFF;
+    WordCount = (MapLength + 4) / 4;
+    WordIndex = 0;
+    while (WordIndex < WordCount) {
+      MapData = Target.ReadU32(XipBaseAddr + 0xF008 + WordIndex * 4);
+      ByteIndex = 0;
+      while (ByteIndex < 4) {
+        Crc = Crc ^ (MapData & 0xFF);
+        MapData = MapData >> 8;
+        BitIndex = 0;
+        while (BitIndex < 8) {
+          if (Crc & 1) {
+            Crc = (Crc >> 1) ^ 0xEDB88320;
+          } else {
+            Crc = Crc >> 1;
+          }
+          BitIndex = BitIndex + 1;
+        }
+        ByteIndex = ByteIndex + 1;
+      }
+      WordIndex = WordIndex + 1;
+    }
+    if ((Crc ^ 0xFFFFFFFF) == MapCrc) {
+      MapFwInfo = Target.ReadU32(XipBaseAddr + 0xF014);
+      if (MapFwInfo == 0 || MapFwInfo == 0xFFFFFFFF || (MapFwInfo & 3) != 0) {
+        Util.Error("Project script error: valid memory map has an invalid FW_INFO address", 1);
+      }
+      FwInfo = MapFwInfo;
+    }
+  }
+  //
+  // The program: the .bin, whose size and CRC the build put in _fw_info.bin
+  // (the ELF's sections leave other bytes between them).
+  //
+  Target.LoadMemory ("$(ProjectDir)/../../../out/nrc7394/standalone_xip/sample_scan/nrc7394_standalone_xip_sample_scan_4M.bin", 0x10000);
+  //
+  // Write FW_INFO only after selecting its address from the validated map or flash-size default.
+  //
+  Target.LoadMemory ("$(ProjectDir)/../../../out/nrc7394/standalone_xip/sample_scan/nrc7394_standalone_xip_sample_scan_4M_fw_info.bin", FwInfo);
+}
 
 /*********************************************************************
 *
@@ -231,8 +299,11 @@ void AfterTargetDownload (void) {
 *
 **********************************************************************
 */
-//void AfterTargetHalt (void) {
-//}
+void AfterTargetHalt (void) {
+  // The application's watchdog keeps counting while the CPU is halted.
+  Target.WriteU32 (0x40003C00, 0x1ACCE551);  // WDT unlock
+  Target.WriteU32 (0x40003008, 0);           // WDT off
+}
 
 /*********************************************************************
 *

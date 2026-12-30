@@ -17,6 +17,17 @@
 #include "common/sae.h"
 #include "crypto/sha384.h"
 
+/*
+ * NRC: CONFIG_NRC_LEAN_AP (make/Makefile.feature CONFIG_AP_MANY_STA, the
+ * many-station SoftAP) drops the per-station HT/VHT/HE capability
+ * copies - such a SoftAP serves up to MAX_STA S1G stations, none of them HT.
+ * Every other build keeps them, as before. A build that needs them (OCV, 11AC, 11AX) cannot drop them.
+ */
+#if defined(CONFIG_NRC_LEAN_AP) && \
+    (defined(CONFIG_OCV) || defined(CONFIG_IEEE80211AC) || defined(CONFIG_IEEE80211AX))
+#error "CONFIG_OCV/IEEE80211AC/IEEE80211AX need the per-station HT copies (CONFIG_NRC_LEAN_AP)"
+#endif
+
 /* STA flags */
 #define WLAN_STA_AUTH BIT(0)
 #define WLAN_STA_ASSOC BIT(1)
@@ -48,7 +59,16 @@
 
 /* Maximum number of supported rates (from both Supported Rates and Extended
  * Supported Rates IEs). */
+#ifdef CONFIG_NRC_LEAN_AP
+/* NRC: check_assoc_ies() rejects an association whose Supported Rates plus
+ * Extended Supported Rates exceed this, so it must stay above what any
+ * peer we serve can send. S1G STAs carry no rates element at all and the
+ * legacy frame our own driver synthesises holds 8 + 4, so 16 keeps a
+ * margin while halving the per-STA cost of the array. */
+#define WLAN_SUPP_RATES_MAX 16
+#else /* CONFIG_NRC_LEAN_AP */
 #define WLAN_SUPP_RATES_MAX 32
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 
 struct hostapd_data;
 
@@ -107,10 +127,14 @@ struct sta_info {
 	struct sta_info *next; /* next entry in sta list */
 	struct sta_info *hnext; /* next entry in hash table list */
 	u8 addr[6];
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_PROXYARP) /* NRC: per-STA diet */
 	be32 ipaddr;
 	struct dl_list ip6addr; /* list head for struct ip6addr */
+#endif /* NRC: per-STA diet, CONFIG_PROXYARP */
 	u16 aid; /* STA's unique AID (1 .. 2007) or 0 if not yet assigned */
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 	u16 disconnect_reason_code; /* RADIUS server override */
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
 	u32 flags; /* Bitfield of WLAN_STA_* */
 	u16 capability;
 	u16 listen_interval; /* or beacon_int for APs */
@@ -179,6 +203,7 @@ struct sta_info {
 
 	struct pending_eapol_rx *pending_eapol_rx;
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	u64 acct_session_id;
 	struct os_reltime acct_session_start;
 	bool acct_session_started;
@@ -191,21 +216,31 @@ struct sta_info {
 	u32 last_rx_bytes_lo;
 	u32 last_tx_bytes_hi;
 	u32 last_tx_bytes_lo;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_WEP) /* NRC: per-STA diet */
 	u8 *challenge; /* IEEE 802.11 Shared Key Authentication Challenge */
+#endif /* NRC: per-STA diet, CONFIG_WEP */
 
 	struct wpa_state_machine *wpa_sm;
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_RSN_PREAUTH) /* NRC: per-STA diet */
 	struct rsn_preauth_interface *preauth_iface;
+#endif /* NRC: per-STA diet, CONFIG_RSN_PREAUTH */
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 	int vlan_id; /* 0: none, >0: VID */
 	struct vlan_description *vlan_desc;
 	int vlan_id_bound; /* updated by ap_sta_bind_vlan() */
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 	 /* PSKs from RADIUS authentication server */
 	struct hostapd_sta_wpa_psk_short *psk;
 
 	char *identity; /* User-Name from RADIUS */
 	char *radius_cui; /* Chargeable-User-Identity from RADIUS */
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	struct ieee80211_ht_capabilities *ht_capabilities;
 	struct ieee80211_vht_capabilities *vht_capabilities;
 	struct ieee80211_vht_operation *vht_operation;
@@ -213,6 +248,7 @@ struct sta_info {
 	struct ieee80211_he_capabilities *he_capab;
 	size_t he_capab_len;
 	struct ieee80211_he_6ghz_band_cap *he_6ghz_capab;
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 
 	int sa_query_count; /* number of pending SA Query requests;
 			     * 0 = no SA Query in progress */
@@ -234,8 +270,13 @@ struct sta_info {
 	u8 gas_dialog_next;
 #endif /* CONFIG_INTERWORKING || CONFIG_DPP */
 
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_WPS) /* NRC: per-STA diet */
 	struct wpabuf *wps_ie; /* WPS IE from (Re)Association Request */
+#endif /* NRC: per-STA diet, CONFIG_WPS */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_P2P) /* NRC: per-STA diet */
 	struct wpabuf *p2p_ie; /* P2P IE from (Re)Association Request */
+#endif /* NRC: per-STA diet, CONFIG_P2P */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_HS20) /* NRC: per-STA diet */
 	struct wpabuf *hs20_ie; /* HS 2.0 IE from (Re)Association Request */
 	/* Hotspot 2.0 Roaming Consortium from (Re)Association Request */
 	struct wpabuf *roaming_consortium;
@@ -245,6 +286,7 @@ struct sta_info {
 	struct wpabuf *hs20_deauth_req;
 	char *hs20_session_info_url;
 	int hs20_disassoc_timer;
+#endif /* NRC: per-STA diet, CONFIG_HS20 */
 #ifdef CONFIG_FST
 	struct wpabuf *mb_ies; /* MB IEs from (Re)Association Request */
 #endif /* CONFIG_FST */
@@ -311,6 +353,12 @@ struct sta_info {
 	size_t owe_pmk_len;
 	struct crypto_ecdh *owe_ecdh;
 	u16 owe_group;
+	/* Copy of the peer's DH Parameter element (group + public key) that
+	 * owe_ecdh/owe_pmk were derived from, so that a retransmitted
+	 * (Re)Association Request can be answered without redoing the
+	 * exchange. */
+	u8 *owe_peer_dh;
+	size_t owe_peer_dh_len;
 #endif /* CONFIG_OWE */
 
 	u8 *ext_capability;
@@ -336,7 +384,7 @@ struct sta_info {
 #ifdef CONFIG_PASN
 	struct pasn_data *pasn;
 #endif /* CONFIG_PASN */
-} __attribute__((packed));
+};
 
 
 /* Default value for maximum station inactivity. After AP_MAX_INACTIVITY has

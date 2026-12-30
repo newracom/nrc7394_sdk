@@ -203,16 +203,18 @@ bool nrc_dma_is_enabled(void);
  *
  * @brief This function returns the DMA channel that is available to be used
  *        on the system.
- *        If the argument highest set to non-zero, then the highest channel number will be
- *        returned from 8 channels available on the system. If highest is set to zero,
- *        then low channel number will be returned.
- *        i.e. If firmware is already using DMA channel 0 and 7,
- *             non-zero highest will result in returning channel number 6 and
- *             zero highest will return channel number 1.
+ *        If the argument highest is set to non-zero, the free channel with the lowest
+ *        number (highest priority) of the 8 channels is returned. If highest is set to
+ *        zero, the free channel with the highest number is returned.
+ *        A returned channel stays reserved and is not returned again.
+ *        i.e. If channels 0 and 7 were already returned by this function,
+ *             non-zero highest returns channel number 1 and
+ *             zero highest returns channel number 6.
  *
- * @param highest : whether to find the higher channel number or not. (0 or 1)
+ * @param highest : non-zero for the highest priority (lowest number) free channel,
+ *                  0 for the highest number free channel.
  *
- * @return Free DMA channel that can be used.
+ * @return Free DMA channel that can be used, -1 if there is none.
  ***********************************************/
 int nrc_dma_get_channel(int highest);
 
@@ -240,7 +242,7 @@ bool nrc_dma_valid_channel(int channel);
  * @param id : Identification number that will be used (see DMA_PERI_ID definition for available identifications).
  * @param addr : Address to be used for the DMA.
  * @param addr_inc : boolean value whether to automatically increase address.
- * @param flow_ctrl : boolean value whether the flow control should be used.
+ * @param flow_ctrl : boolean value whether the peripheral is the flow controller.
  *
  * @return 0 if successful, NRC_DMA_EINVAL if error occurs.
  ***********************************************/
@@ -470,11 +472,11 @@ int nrc_dma_desc_set_size (dma_desc_t *desc, uint16_t size);
 /**********************************************
  * @fn nrc_dma_desc_set_width (dma_desc_t *desc, uint8_t src_width, uint8_t dest_width)
  *
- * @brief Update data width in bits for given dma_desc_t.
+ * @brief Update data width for given dma_desc_t.
  *
  * @param desc : dma_desc_t to be updated.
- * @param src_width : source data width in bits.
- * @param dest_width : destination data width in bits.
+ * @param src_width : source data width (enum DMA_WIDTH: NRC_DMA_WIDTH_8/16/32).
+ * @param dest_width : destination data width (enum DMA_WIDTH: NRC_DMA_WIDTH_8/16/32).
  *
  * @return 0 if successful, NRC_DMA_EINVAL otherwise.
  ***********************************************/

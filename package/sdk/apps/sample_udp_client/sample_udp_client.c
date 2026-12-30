@@ -110,7 +110,8 @@ static int recv_from_timeout(int sockfd, long sec, long usec)
 static void udp_client_task(void *pvParameters)
 {
 	WIFI_CONFIG *param = pvParameters;
-	char rx_buffer[RECV_BUF_SIZE];
+	/* static: a 2KB local leaves too little of the 4KB task stack */
+	static char rx_buffer[RECV_BUF_SIZE];
 	int ret = 0;
 	int destlen;
 	int sockfd;

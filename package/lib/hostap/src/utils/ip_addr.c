@@ -18,7 +18,14 @@ const char * hostapd_ip_txt(const struct hostapd_ip_addr *addr, char *buf,
 		return NULL;
 
 	if (addr->af == AF_INET) {
+#if defined(SUPPORT_LWIP)
 		os_strlcpy(buf, inet_ntoa(addr->u.v4), buflen);
+#else
+		/* No IP stack to borrow inet_ntoa() from; the format is the same. */
+		const u8 *p = (const u8 *) &addr->u.v4;
+
+		os_snprintf(buf, buflen, "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
+#endif
 	} else {
 		buf[0] = '\0';
 	}
@@ -36,10 +43,25 @@ const char * hostapd_ip_txt(const struct hostapd_ip_addr *addr, char *buf,
 int hostapd_parse_ip_addr(const char *txt, struct hostapd_ip_addr *addr)
 {
 #ifndef CONFIG_NATIVE_WINDOWS
+#if defined(SUPPORT_LWIP)
 	if (inet_aton(txt, &addr->u.v4)) {
 		addr->af = AF_INET;
 		return 0;
 	}
+#else
+	{
+		unsigned int a, b, c, d;
+
+		if (sscanf(txt, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 &&
+		    a < 256 && b < 256 && c < 256 && d < 256) {
+			u8 *p = (u8 *) &addr->u.v4;
+
+			p[0] = a; p[1] = b; p[2] = c; p[3] = d;
+			addr->af = AF_INET;
+			return 0;
+		}
+	}
+#endif
 
 #ifdef CONFIG_IPV6
 	if (inet_pton(AF_INET6, txt, &addr->u.v6) > 0) {

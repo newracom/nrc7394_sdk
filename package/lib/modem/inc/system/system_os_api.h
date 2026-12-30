@@ -34,6 +34,7 @@ typedef enum {
 int system_event_init( void );
 uint32_t system_event_wait( uint32_t ulEventMask, uint32_t ulTimeoutMs );
 int system_event_notify( NOTIFY_EVENT ulEvent );
+void system_event_clear( uint32_t ulEventMask );
 
 #if !(defined(BOOT_LOADER) || defined(UCODE))
 typedef int (*system_cv_callback_t)(void *cookie );

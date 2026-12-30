@@ -68,7 +68,7 @@
 
 /* Maximum number of TCP NAT entries */
 #ifndef LWIP_NAT_TCP_MAX
-#define LWIP_NAT_TCP_MAX 1024
+#define LWIP_NAT_TCP_MAX 64
 #endif
 
 /*
@@ -93,7 +93,7 @@
 #endif
 
 #ifndef LWIP_NAT_UDP_MAX
-#define LWIP_NAT_UDP_MAX 		1024
+#define LWIP_NAT_UDP_MAX 		64
 #endif
 
 #ifndef LWIP_NAT_UDP_TICKS

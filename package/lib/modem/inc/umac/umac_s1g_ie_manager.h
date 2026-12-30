@@ -49,7 +49,7 @@ void freeList(void);
 
 #if defined (INCLUDE_STA_CSA_SUPPORT)
  struct external_csa_info {
-	uint32_t		ext_csa_cnt_tsf;	//TSF Limit of ECSA_CNT
+	uint32_t		ext_csa_limit_ms;	//Limit of ECSA_CNT, ext_csa_now_ms() (not the TSF: a roam re-syncs it)
 	uint8_t			ext_csa_ch_move;	//CH to move by ECSA
 	ie_ext_csa		ie_ext_csa_format;	//ECSA IE
 };
@@ -102,6 +102,7 @@ bool insert_ie_timeout_interval(struct byte_stream *bs, bool is_tx, int8_t vif_i
 bool insert_ie_bss_max_idle_period(struct byte_stream *bs, bool is_tx, int8_t vif_id, bool ap_sta);
 bool insert_ie_s1g_header_compression(struct byte_stream *bs, bool is_tx, int8_t vif_id, uint8_t* addr);
 bool insert_ie_edca_parameter_set(struct byte_stream *bs);
+bool insert_ie_s1g_rps(struct byte_stream *bs, bool is_tx, int8_t vif_id);
 #if defined(INCLUDE_TWT_SUPPORT)
 bool insert_ie_s1g_twt(struct byte_stream *bs, bool is_tx, int8_t vif_id, bool ap_sta, STAINFO *sta_info);
 #endif /* defined(INCLUDE_TWT_SUPPORT) */
@@ -174,6 +175,8 @@ bool parse_no_ie_s1g_twt(struct _SYS_BUF *buf, int8_t vif_id, ie_general *ie, bo
 #endif /* defined(INCLUDE_TWT_SUPPORT) */
 bool save_ie_s1g_twt_req (struct _SYS_BUF *buf, int8_t vif_id, ie_general *ie, bool is_tx, bool ap_sta);
 bool save_ie_s1g_twt_resp (struct _SYS_BUF *buf, int8_t vif_id, ie_general *ie, bool is_tx, bool ap_sta);
+bool parse_ie_s1g_rps(struct _SYS_BUF *buf, int8_t vif_id, ie_general *ie, bool is_tx, bool ap_sta);
+bool parse_no_ie_s1g_rps(struct _SYS_BUF *buf, int8_t vif_id, ie_general *ie, bool is_tx, bool ap_sta);
 #if defined(INCLUDE_H2E_SUPPORT)
 bool parse_ie_rsn_extension(struct _SYS_BUF *buf, int8_t vif_id, ie_general *ie, bool is_tx, bool ap_sta);
 #endif /* defined(INCLUDE_H2E_SUPPORT) */
@@ -210,6 +213,9 @@ void		umac_s1g_set_ie_ssid_len(int8_t vif_id, uint8_t ssid_len);
 void 		umac_s1g_set_ie_ssid(int8_t vif_id, uint8_t *ssid, uint8_t ssid_len);
 
 bool	 	umac_s1g_get_ie_vendor_specific_wmm_existence();
+#if defined(INCLUDE_TSF_SYNC_VENDOR_IE)
+ie_vendor_tsf_sync *umac_s1g_get_ie_vendor_tsf_sync();
+#endif
 uint16_t	umac_s1g_get_frame_beacon_interval();
 uint16_t	umac_s1g_get_frame_short_beacon_interval();
 
@@ -225,6 +231,18 @@ void update_s1gbuffer_diff(struct _SYS_BUF *new_buf, struct _SYS_BUF *ori_buf);
 #if defined (INCLUDE_STA_CSA_SUPPORT)
 struct external_csa_info* get_ext_csa_info(void);
 void init_ext_csa_info(void);
+uint32_t ext_csa_now_ms(void);
+#if defined(INCLUDE_STA_CSA_HINT)
+/* umac_s1g_csa_hint.c (flash). long_call: two callers run from RAM
+ * (parse_ie_ext_csa(), _lmac_check_ext_csa_cnt()) - a load + blx */
+bool umac_s1g_csa_hint_heard(int8_t vif_id, const ie_ext_csa *ext_csa)
+	__attribute__((long_call));
+bool umac_s1g_csa_limit_to_hint(int8_t vif_id) __attribute__((long_call));
+bool umac_s1g_csa_hint_get(uint8_t *ch_idx);
+void umac_s1g_csa_hint_clear(void);
+/* the two above take an announcement only while on (off by default) */
+void umac_s1g_csa_hint_enable(bool on);
+#endif
 #endif
 
 #else

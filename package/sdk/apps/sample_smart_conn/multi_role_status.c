@@ -93,7 +93,18 @@ static void status_check_task(void *pvParameters)
 
 			timer_cnt++;
 
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+			/* The AID-path Smart Connection (make CONFIG_SMART_CONN = 2)
+			 * keeps the uplink itself: detached rejoins, the orphan
+			 * grace and its last resort, the tree-lost rounds - with its
+			 * path rules. A reboot would undo them (the lost parent
+			 * R5 remembers, the children it drops) and hand an orphan
+			 * back to a boot-time join every 60 s while the root is away.
+			 * Only a node it does not run on reboots, as before. */
+			if (recovery_on && !multi_role_sc_running()) {
+#else
 			if (recovery_on) {
+#endif
 				if (timer_cnt > RECOVER_CONNECT_TIMEOUT) {
 					app_log(DEBUG_LEVEL_ALWAYS, NULL, "[STA] Connection Timeout (%u), Reboot ...\n",
 							RECOVER_CONNECT_TIMEOUT);

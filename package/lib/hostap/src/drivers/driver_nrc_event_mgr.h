@@ -64,6 +64,11 @@ void wpa_driver_unregister_all_event_cb(void);
 void wpa_driver_notify_event_to_app(int vif, int event_id, uint32_t data_len, void *data);
 void wpa_driver_notify_vevent_to_app(int vif, int subcmd, uint32_t data_len, uint8_t* data, void* v);
 
+/* Provided by api_wifi.c (weak default: false): a DISCONNECT for vif is a
+ * step of the connect attempt nrc_wifi_connect() is waiting on, so
+ * wpa_driver_notify_event_to_app() neither sets the state nor reports it. */
+bool nrc_wifi_connect_claim_disconnect(int vif_id);
+
 #ifdef __cplusplus
 }
 #endif

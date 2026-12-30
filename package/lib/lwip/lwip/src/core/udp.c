@@ -75,6 +75,9 @@
 
 /* last local UDP port */
 static u16_t udp_port = UDP_LOCAL_PORT_RANGE_START;
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+static u8_t udp_port_randomized;
+#endif
 
 /* The list of UDP PCBs */
 /* exported in udp.h (was static) */
@@ -86,7 +89,9 @@ struct udp_pcb *udp_pcbs;
 void
 udp_init(void)
 {
-#ifdef LWIP_RAND
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+  udp_port_randomized = 0;
+#elif defined(LWIP_RAND)
   udp_port = UDP_ENSURE_LOCAL_PORT_RANGE(LWIP_RAND());
 #endif /* LWIP_RAND */
 }
@@ -101,6 +106,14 @@ udp_new_port(void)
 {
   u16_t n = 0;
   struct udp_pcb *pcb;
+#if defined(CONFIG_NRC_PLATFORM_ENTROPY)
+  u32_t random;
+
+  if (!udp_port_randomized && LWIP_RAND_TRY(random)) {
+    udp_port = UDP_ENSURE_LOCAL_PORT_RANGE(random);
+    udp_port_randomized = 1;
+  }
+#endif
 
 again:
   if (udp_port++ == UDP_LOCAL_PORT_RANGE_END) {

@@ -123,7 +123,12 @@ void hostapd_config_defaults_bss(struct hostapd_bss_config *bss)
 
 	bss->radius_das_time_window = 300;
 
+#ifdef CONFIG_NRC_SAE_ANTI_CLOGGING_THRESHOLD
+	/* NRC: many-station SoftAP profile (softap_many_sta_profile.mk) */
+	bss->anti_clogging_threshold = CONFIG_NRC_SAE_ANTI_CLOGGING_THRESHOLD;
+#else /* CONFIG_NRC_SAE_ANTI_CLOGGING_THRESHOLD */
 	bss->anti_clogging_threshold = 100;
+#endif /* CONFIG_NRC_SAE_ANTI_CLOGGING_THRESHOLD */
 	bss->sae_sync = 5;
 
 	bss->gas_frag_limit = 1400;

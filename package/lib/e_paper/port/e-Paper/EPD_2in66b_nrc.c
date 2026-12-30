@@ -110,16 +110,38 @@ static int EPD_2IN66B_CHECK_MODULE(int waiting_time_ms)
 }
 #endif
 
+/* a BUSY still high after this: the panel is gone or stuck; the waits
+ * after it return at once until EPD_2IN66B_BusyTimedOut() clears it */
+#define EPD_2IN66B_BUSY_TIMEOUT_MS	30000
+static int s_busy_timeout;
+
+int EPD_2IN66B_BusyTimedOut(void)
+{
+    int t = s_busy_timeout;
+
+    s_busy_timeout = 0;
+    return t;
+}
+
 /******************************************************************************
 function :	Wait until the busy_pin goes LOW
 parameter:
 ******************************************************************************/
 static void EPD_2IN66B_ReadBusy(void)
 {
+    int left = EPD_2IN66B_BUSY_TIMEOUT_MS;
+
+    if (s_busy_timeout)
+        return;
     Debug("e-Paper busy\r\n");
     DEV_Delay_ms(50);
     while(DEV_Digital_Read(EPD_BUSY_PIN) == 1) {      //LOW: idle, HIGH: busy
         DEV_Delay_ms(10);
+        left -= 10;
+        if (left <= 0) {
+            s_busy_timeout = 1;
+            return;
+        }
     }
     DEV_Delay_ms(50);
     Debug("e-Paper busy release\r\n");

@@ -1,5 +1,12 @@
 /*
 SC16IS750/752 Driver for RaspberryPi
+
+Copyright (c) 2021 nopnop2002
+  https://github.com/nopnop2002/SC16IS752 (RaspberryPi, 69ab4a08)
+Modified by Newracom, Inc. for the NRC SDK I2C/SPI API
+
+SPDX-License-Identifier: MIT
+See the accompanying LICENSE file for the full text of the license.
 */
 
 
@@ -19,6 +26,32 @@ static uint32_t millis() {
 	return (uint32_t)time;
 }
 
+/* Busy-wait replacing _delay_ms(1).
+ * Avoids vTaskDelay dependency so this works pre-scheduler and post-scheduler.
+ * Count provides ~10-50 us on typical ARM Cortex-M cores.
+ * Increase SC16_I2C_DELAY_LOOP if bus errors are observed. */
+#define SC16_I2C_DELAY_LOOP  500
+static inline void _sc16_i2c_delay(void)
+{
+#if defined(CONFIG_SC16IS75X_CONSOLE)
+	volatile uint32_t i;
+	for (i = 0; i < SC16_I2C_DELAY_LOOP; i++) { }
+#else
+	_delay_ms(1);
+#endif
+}
+
+/* Longer delay used only after software reset.
+ * SC16IS752 registers are re-initialised by the chip after SW reset;
+ * any register write that arrives before the reset completes is discarded.
+ * 100 000 iterations ≈ 2-6 ms on typical Cortex-M3/M4 @ 48-160 MHz. */
+#define SC16_RESET_DELAY_LOOP  100000
+static inline void _sc16_reset_delay(void)
+{
+	volatile uint32_t i;
+	for (i = 0; i < SC16_RESET_DELAY_LOOP; i++) { }
+}
+
 static int I2CReadReg8(SC16IS750_t *dev, int reg)
 {
 	uint8_t output;
@@ -27,13 +60,13 @@ static int I2CReadReg8(SC16IS750_t *dev, int reg)
 	nrc_i2c_writebyte(dev->i2c, (dev->device_address_i2c << 1) | 0x00); // Write mode to set register
 	nrc_i2c_writebyte(dev->i2c, reg);
 	nrc_i2c_stop(dev->i2c);
-	_delay_ms(1);
+	_sc16_i2c_delay();
 
 	nrc_i2c_start(dev->i2c); // Repeated start
 	nrc_i2c_writebyte(dev->i2c, (dev->device_address_i2c << 1) | 0x01); // Read mode
 	nrc_i2c_readbyte(dev->i2c, &output, false); // false for NACK (last byte)
 	nrc_i2c_stop(dev->i2c);
-	_delay_ms(1);
+	_sc16_i2c_delay();
 
 	return output;
 }
@@ -45,7 +78,7 @@ static int I2CWriteReg8(SC16IS750_t *dev, int reg, int data)
 	nrc_i2c_writebyte(dev->i2c, reg);   // Register address
 	nrc_i2c_writebyte(dev->i2c, data);  // Data to write
 	nrc_i2c_stop(dev->i2c);
-	_delay_ms(1);
+	_sc16_i2c_delay();
 
 	return data;
 }

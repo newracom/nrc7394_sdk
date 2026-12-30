@@ -28,7 +28,7 @@ typedef struct {
 	uint16_t    nons1g_freq;
 	uint8_t     cca_level_type;
 	uint8_t     s1g_freq_index;
-	uint8_t     global_oper_class;
+	uint8_t     oper_class;					/* S1G operating class (Table E-5), not global (Table E-4) */
 	uint8_t     chan_spacing;
 	uint16_t    start_freq;
 	uint16_t    nons1g_freq_index;
@@ -71,7 +71,6 @@ uint16_t GetStartS1GFreqByChspacing(uint8_t spacing);
 uint16_t GetEndS1GFreqByChspacing(uint8_t spacing);
 uint16_t GetNonS1GDefaultFreq(void);
 int16_t GetStartIndexByBW(bw_t bw);
-uint8_t GetS1GChIDFromS1GFreq(const uint16_t s1g_freq);
 uint8_t GetNumOfChannelByBw(bw_t bw);
 
 bool SetChannelConf(const CHANNEL_MAPPING_TABLE *item);

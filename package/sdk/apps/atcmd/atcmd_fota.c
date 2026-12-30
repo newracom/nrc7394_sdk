@@ -23,6 +23,10 @@
  *
  */
 
+#include <stdint.h>
+#include <string.h>
+#include <strings.h>
+
 #include "cJSON.h"
 
 #include "atcmd.h"
@@ -31,6 +35,7 @@
 
 #define _atcmd_fota_debug(fmt, ...)		/* _atcmd_debug("FOTA: " fmt, ##__VA_ARGS__) */
 #define _atcmd_fota_log(fmt, ...)		_atcmd_info("FOTA: " fmt, ##__VA_ARGS__)
+#define ATCMD_FOTA_HTTP_CLOSE_HEADER		"Connection: close\r\n"
 
 /**********************************************************************************************/
 
@@ -151,8 +156,8 @@ typedef struct
 {
 	float Version;
 	int StatusCode;
-	int ContentLength;
-	int ContentLengthDone;
+	uint32_t ContentLength;
+	uint32_t ContentLengthDone;
 } httpc_resp_t;
 
 static void _atcmd_fota_event_callback (enum FOTA_EVENT type, ...)
@@ -253,43 +258,141 @@ static void _atcmd_fota_httpc_print_resp_info (httpc_resp_t *resp)
 	_atcmd_fota_log("[ HTTP RESP INFO ]");
 	_atcmd_fota_log(" - Version: %.1f", resp->Version);
 	_atcmd_fota_log(" - StatusCode: %d", resp->StatusCode);
-	_atcmd_fota_log(" - ContentLength: %d", resp->ContentLength);
+	_atcmd_fota_log(" - ContentLength: %u", resp->ContentLength);
 }
 
-static void _atcmd_fota_httpc_parse_resp_header (char *header, httpc_resp_t *resp)
+static char *_atcmd_fota_httpc_find_header_end (char *data, uint32_t data_len)
 {
-	char *saveptr;
-	char *token;
+	uint32_t i;
 
-	token = strtok_r(header, "\r\n", &saveptr);
+	if (!data || data_len < 4U)
+		return NULL;
 
-	while (token)
+	for (i = 0 ; i <= data_len - 4U ; i++)
 	{
-//		_atcmd_fota_debug("http_resp_hdr: %s", token);
-
-		if (strncmp(token, "HTTP/1.", 7) == 0)
-			sscanf(token, "HTTP/%f %d %*s", &resp->Version, &resp->StatusCode);
-		else if (strncmp(token, "Content-Length: ", 16) == 0)
-			sscanf(token, "Content-Length: %d", &resp->ContentLength);
-
-		token = strtok_r(NULL, "\r\n", &saveptr);
+		if (memcmp(data + i, "\r\n\r\n", 4) == 0)
+			return data + i;
 	}
+
+	return NULL;
+}
+
+static bool _atcmd_fota_httpc_parse_resp_header (const char *header,
+													uint32_t header_len,
+													httpc_resp_t *resp)
+{
+	static const char content_length_field[] = "Content-Length:";
+	const uint32_t content_length_field_len = sizeof(content_length_field) - 1U;
+	uint32_t line = 0;
+	bool status_found = false;
+	bool content_length_found = false;
+
+	if (!header || !resp)
+		return false;
+
+	memset(resp, 0, sizeof(*resp));
+
+	while (line < header_len)
+	{
+		uint32_t line_end = line;
+
+		while (line_end < header_len)
+		{
+			if (header_len - line_end >= 2U &&
+					header[line_end] == '\r' && header[line_end + 1U] == '\n')
+				break;
+			line_end++;
+		}
+
+		if (line_end == header_len)
+			return false;
+		if (line_end == line)
+			break;
+
+		if (!status_found)
+		{
+			if (line_end - line < 12U ||
+					memcmp(header + line, "HTTP/1.", 7) != 0 ||
+					header[line + 7U] < '0' || header[line + 7U] > '9' ||
+					header[line + 8U] != ' ' ||
+					header[line + 9U] < '0' || header[line + 9U] > '9' ||
+					header[line + 10U] < '0' || header[line + 10U] > '9' ||
+					header[line + 11U] < '0' || header[line + 11U] > '9' ||
+					(line_end - line > 12U &&
+					 header[line + 12U] != ' ' && header[line + 12U] != '\t'))
+				return false;
+
+			resp->Version = 1.0f +
+				(float)(header[line + 7U] - '0') / 10.0f;
+			resp->StatusCode =
+				(header[line + 9U] - '0') * 100 +
+				(header[line + 10U] - '0') * 10 +
+				(header[line + 11U] - '0');
+			status_found = true;
+		}
+		else if (line_end - line >= content_length_field_len &&
+				strncasecmp(header + line, content_length_field,
+					content_length_field_len) == 0)
+		{
+			uint32_t cursor;
+			uint32_t value = 0;
+			bool has_digit = false;
+
+			if (content_length_found)
+				return false;
+
+			cursor = line + content_length_field_len;
+			while (cursor < line_end &&
+					(header[cursor] == ' ' || header[cursor] == '\t'))
+				cursor++;
+
+			while (cursor < line_end &&
+					header[cursor] >= '0' && header[cursor] <= '9')
+			{
+				uint32_t digit = (uint32_t)(header[cursor] - '0');
+
+				if (value > (UINT32_MAX - digit) / 10U)
+					return false;
+
+				value = value * 10U + digit;
+				has_digit = true;
+				cursor++;
+			}
+
+			while (cursor < line_end &&
+					(header[cursor] == ' ' || header[cursor] == '\t'))
+				cursor++;
+
+			if (!has_digit || cursor != line_end || value == 0U)
+				return false;
+
+			resp->ContentLength = value;
+			content_length_found = true;
+		}
+
+		line = line_end + 2U;
+	}
+
+	return status_found && content_length_found;
 }
 
 static int _atcmd_fota_httpc_get (const char *server_url, const char *file_path,
 									char *buf, int buf_len,
-									int (*cb)(char *, int, int))
+									int (*cb)(char *, uint32_t, uint32_t))
 {
-	static char url[ATCMD_FOTA_SERVER_URL_LEN_MAX + ATCMD_FOTA_BIN_NAME_LEN_MAX];
+	static char url[ATCMD_FOTA_SERVER_URL_LEN_MAX +
+					ATCMD_FOTA_BIN_NAME_LEN_MAX + 2];
 	ssl_certs_t *certs = NULL;
-	con_handle_t handle;
-	httpc_data_t data;
-	httpc_resp_t resp;
+	con_handle_t handle = INVALID_HANDLE;
+	httpc_data_t data = { 0, };
+	httpc_resp_t resp = { 0, };
 	int url_len;
-	char *header;
 	char *header_end;
-	int header_len;
-	int ret;
+	uint32_t header_len;
+	uint32_t received_length;
+	uint32_t body_length;
+	httpc_ret_e http_ret;
+	int result = -1;
 
 	if (!server_url || !strlen(server_url))
 	{
@@ -303,28 +406,30 @@ static int _atcmd_fota_httpc_get (const char *server_url, const char *file_path,
 		return -1;
 	}
 
-	url_len = strlen(server_url) + strlen(file_path) + 2;
-	if (url_len > sizeof(url))
+	if (!buf || buf_len <= 0 || !cb)
 	{
-		_atcmd_fota_log("httpc_get: !!! URL length is greater than %d !!!", sizeof(url));
+		_atcmd_fota_log("httpc_get: !!! invalid receive buffer or callback !!!");
+		return -1;
+	}
+
+	if (server_url[strlen(server_url) - 1] == '/')
+		url_len = snprintf(url, sizeof(url), "%s%s", server_url, file_path);
+	else
+		url_len = snprintf(url, sizeof(url), "%s/%s", server_url, file_path);
+
+	if (url_len < 0 || (uint32_t)url_len >= sizeof(url))
+	{
+		_atcmd_fota_log("httpc_get: !!! URL length is greater than %u !!!",
+			(unsigned int)(sizeof(url) - 1U));
 		return -1;
 	}
 
 	_atcmd_fota_debug("httpc_get: url_len=%d buf_len=%d", url_len, buf_len);
 
-	memset(&handle, 0, sizeof(con_handle_t));
-	memset(&data, 0, sizeof(httpc_data_t));
-	memset(&resp, 0, sizeof(httpc_resp_t));
-
 	data.data_in = buf;
-	data.data_in_length = buf_len;
+	data.data_in_length = (uint32_t)buf_len;
 
-	if (server_url[strlen(server_url) - 1] == '/')
-		sprintf(url, "%s%s", server_url, file_path);
-	else
-		sprintf(url, "%s/%s", server_url, file_path);
-
-	if (memcmp(url, "https://", 8) == 0)
+	if (strncmp(url, "https://", 8) == 0)
 	{
 #if defined(CONFIG_ATCMD_FOTA_HTTPS)
 		certs = &g_https_ssl_certs;
@@ -336,112 +441,142 @@ static int _atcmd_fota_httpc_get (const char *server_url, const char *file_path,
 
 	_atcmd_fota_log("httpc_get: %s", url);
 
-	ret = nrc_httpc_get(&handle, url, NULL, &data, certs);
-	if (ret != HTTPC_RET_OK)
+	http_ret = nrc_httpc_get(&handle, url, ATCMD_FOTA_HTTP_CLOSE_HEADER,
+		&data, certs);
+	if (http_ret != HTTPC_RET_OK)
 	{
-		_atcmd_fota_log("httpc_get: %s (%d)", _atcmd_fota_httpc_strerror(ret), ret);
-		return -1;
+		_atcmd_fota_log("httpc_get: %s (%d)",
+			_atcmd_fota_httpc_strerror(http_ret), http_ret);
+		goto exit;
 	}
 
-	memset(&resp, 0, sizeof(resp));
-
-	for (ret = 1 ; ret > 0 ; )
+	if (data.recved_size <= 0 ||
+			(uint32_t)data.recved_size > data.data_in_length)
 	{
-		if (resp.Version == 0)
+		_atcmd_fota_log("httpc_get: !!! invalid received size (%d/%u) !!!",
+			data.recved_size, data.data_in_length);
+		goto exit;
+	}
+
+	received_length = (uint32_t)data.recved_size;
+	header_end = _atcmd_fota_httpc_find_header_end(buf, received_length);
+
+	while (!header_end)
+	{
+		if (received_length >= (uint32_t)buf_len)
 		{
-			header_end = strstr(buf, "\r\n\r\n");
-
-			if (header_end)
-			{
-				header = buf;
-				header_len = (header_end - header) + 4;
-
-				_atcmd_fota_debug("httpc_get: header=%d", header_len);
-
-				memset(header_end, 0, 4);
-
-				_atcmd_fota_httpc_parse_resp_header(header, &resp);
-				_atcmd_fota_httpc_print_resp_info(&resp);
-
-				if (resp.StatusCode == 200)
-				{
-					data.data_in += data.recved_size;
-					data.recved_size = data.data_in - (buf + header_len);
-					data.data_in = buf + header_len;
-					data.data_in_length = buf_len - header_len;
-				}
-				else
-				{
-					_atcmd_fota_log("httpc_get: !!! status_code != 200 (%d) !!!", resp.StatusCode);
-					ret = -1;
-				}
-
-				continue;
-			}
-			else
-			{
-				data.data_in += data.recved_size;
-				data.data_in_length -= data.recved_size;
-
-				if (data.data_in >= (buf + buf_len))
-				{
-					_atcmd_fota_log("httpc_get: !!! buffer overflow (%d/%d) !!!",
-										data.data_in - buf, buf_len);
-					ret = -1;
-					continue;
-				}
-			}
-		}
-		else if (resp.ContentLength > 0 && data.recved_size > 0)
-		{
-			if (cb && cb(data.data_in, data.recved_size, resp.ContentLength) < 0)
-			{
-				ret = -1;
-				continue;
-			}
-
-			resp.ContentLengthDone += data.recved_size;
-
-			_atcmd_fota_debug("httpc_get: body=%d (%d/%d)",
-						data.recved_size, resp.ContentLengthDone, resp.ContentLength);
-
-			if (resp.ContentLengthDone == resp.ContentLength)
-			{
-				_atcmd_fota_log("httpc_get: done");
-				ret = 0;
-				continue;
-			}
-
-			data.data_in = buf;
-			data.data_in_length = buf_len;
+			_atcmd_fota_log("httpc_get: !!! HTTP header exceeds buffer (%u/%d) !!!",
+				received_length, buf_len);
+			goto exit;
 		}
 
+		data.data_in = buf + received_length;
+		data.data_in_length = (uint32_t)buf_len - received_length;
 		data.recved_size = 0;
 
-		ret = nrc_httpc_recv_response(&handle, &data);
-		if (ret == HTTPC_RET_OK)
-			ret = 1;
-		else
+		http_ret = nrc_httpc_recv_response(&handle, &data);
+		if (http_ret != HTTPC_RET_OK)
 		{
-			_atcmd_fota_log("httpc_get: %s (%d)", _atcmd_fota_httpc_strerror(ret), ret);
-
-			if (ret == HTTPC_RET_CON_CLOSED && resp.ContentLengthDone == resp.ContentLength)
-				ret = 0;
-			else
-			{
-				_atcmd_fota_log("httpc_get: !!! content_length=%d/%d !!!",
-									resp.ContentLengthDone, resp.ContentLength);
-				ret = -1;
-			}
+			_atcmd_fota_log("httpc_get: %s (%d)",
+				_atcmd_fota_httpc_strerror(http_ret), http_ret);
+			goto exit;
 		}
+
+		if (data.recved_size <= 0 ||
+				(uint32_t)data.recved_size > data.data_in_length)
+		{
+			_atcmd_fota_log("httpc_get: !!! invalid header receive (%d/%u) !!!",
+				data.recved_size, data.data_in_length);
+			goto exit;
+		}
+
+		received_length += (uint32_t)data.recved_size;
+		header_end = _atcmd_fota_httpc_find_header_end(buf, received_length);
 	}
 
+	header_len = (uint32_t)(header_end - buf) + 4U;
+	_atcmd_fota_debug("httpc_get: header=%u", header_len);
+
+	if (!_atcmd_fota_httpc_parse_resp_header(buf, header_len, &resp))
+	{
+		_atcmd_fota_log("httpc_get: !!! invalid HTTP response header !!!");
+		goto exit;
+	}
+	_atcmd_fota_httpc_print_resp_info(&resp);
+
+	if (resp.StatusCode != 200)
+	{
+		_atcmd_fota_log("httpc_get: !!! status_code != 200 (%d) !!!",
+			resp.StatusCode);
+		goto exit;
+	}
+
+	body_length = received_length - header_len;
+	if (body_length > resp.ContentLength)
+	{
+		_atcmd_fota_log("httpc_get: !!! body exceeds Content-Length (%u/%u) !!!",
+			body_length, resp.ContentLength);
+		goto exit;
+	}
+
+	if (body_length > 0U)
+	{
+		if (cb(buf + header_len, body_length, resp.ContentLength) < 0)
+			goto exit;
+
+		resp.ContentLengthDone = body_length;
+		_atcmd_fota_debug("httpc_get: body=%u (%u/%u)",
+			body_length, resp.ContentLengthDone, resp.ContentLength);
+	}
+
+	while (resp.ContentLengthDone < resp.ContentLength)
+	{
+		uint32_t remaining = resp.ContentLength - resp.ContentLengthDone;
+
+		data.data_in = buf;
+		data.data_in_length = (uint32_t)buf_len;
+		if (data.data_in_length > remaining)
+			data.data_in_length = remaining;
+		data.recved_size = 0;
+
+		http_ret = nrc_httpc_recv_response(&handle, &data);
+		if (http_ret != HTTPC_RET_OK)
+		{
+			_atcmd_fota_log("httpc_get: %s (%d)",
+				_atcmd_fota_httpc_strerror(http_ret), http_ret);
+			_atcmd_fota_log("httpc_get: !!! content_length=%u/%u !!!",
+				resp.ContentLengthDone, resp.ContentLength);
+			goto exit;
+		}
+
+		if (data.recved_size <= 0 ||
+				(uint32_t)data.recved_size > data.data_in_length ||
+				(uint32_t)data.recved_size > remaining)
+		{
+			_atcmd_fota_log("httpc_get: !!! invalid body receive (%d/%u) !!!",
+				data.recved_size, remaining);
+			goto exit;
+		}
+
+		if (cb(data.data_in, (uint32_t)data.recved_size,
+				resp.ContentLength) < 0)
+			goto exit;
+
+		resp.ContentLengthDone += (uint32_t)data.recved_size;
+		_atcmd_fota_debug("httpc_get: body=%d (%u/%u)",
+			data.recved_size, resp.ContentLengthDone, resp.ContentLength);
+	}
+
+	_atcmd_fota_log("httpc_get: done");
+	result = 0;
+
+exit:
 	nrc_httpc_close(&handle);
 
-	if (ret < 0 && cb)
+	if (result < 0)
 		cb(NULL, 0, 0);
 
-	return ret;
+	return result;
 }
 
 static int _atcmd_fota_info_parse (char *fota_info, atcmd_fota_info_t *info)
@@ -459,6 +594,7 @@ static int _atcmd_fota_info_parse (char *fota_info, atcmd_fota_info_t *info)
 	};
 	char *val = NULL;
 	int i;
+	int ret = 0;
 
 	cjson = cJSON_Parse(fota_info);
 	if (!cjson)
@@ -528,8 +664,16 @@ static int _atcmd_fota_info_parse (char *fota_info, atcmd_fota_info_t *info)
 			case 6: /* AT_UART_HFC_BIN */
 			{
 				char *name = info->fw_bin[FW_BIN_HSPI + (i / 2) - 1].name;
+				size_t name_len = strlen(val);
 
-				sscanf(val, "%s", name);
+				if (name_len == 0U || name_len > ATCMD_FOTA_BIN_NAME_LEN_MAX)
+				{
+					_atcmd_fota_log("%s: invalid binary name length", keys[i]);
+					ret = -1;
+					goto exit;
+				}
+
+				memcpy(name, val, name_len + 1U);
 
 				_atcmd_fota_log("%s: %s", keys[i], name);
 				break;
@@ -549,12 +693,13 @@ static int _atcmd_fota_info_parse (char *fota_info, atcmd_fota_info_t *info)
 		}
 	}
 
+exit:
 	cJSON_Delete(cjson);
 
-	return 0;
+	return ret;
 }
 
-static int _atcmd_fota_fw_check_callback (char *data, int len, int total)
+static int _atcmd_fota_fw_check_callback (char *data, uint32_t len, uint32_t total)
 {
 	static char *fota_info = NULL;
 	static uint32_t cnt = 0;
@@ -572,9 +717,17 @@ static int _atcmd_fota_fw_check_callback (char *data, int len, int total)
 		return -1;
 	}
 
+	if (total > ATCMD_FOTA_RECV_BUF_SIZE ||
+			cnt >= total || len > total - cnt)
+	{
+		_atcmd_fota_log("info: !!! invalid body range (%u+%u/%u) !!!",
+			cnt, len, total);
+		return -1;
+	}
+
 	if (!fota_info)
 	{
-		fota_info = _atcmd_malloc(total+1);
+		fota_info = _atcmd_malloc(total + 1U);
 		if (!fota_info)
 		{
 			_atcmd_error("malloc()");
@@ -587,14 +740,18 @@ static int _atcmd_fota_fw_check_callback (char *data, int len, int total)
 
 	if (cnt == total)
 	{
+		int ret;
+
 		fota_info[total] = '\0';
 
-		_atcmd_fota_info_parse(fota_info, &g_atcmd_fota.info);
+		ret = _atcmd_fota_info_parse(fota_info, &g_atcmd_fota.info);
 
 		_atcmd_free(fota_info);
 
 		fota_info = NULL;
 		cnt = 0;
+
+		return ret;
 	}
 
 	return 0;
@@ -680,7 +837,7 @@ static int _atcmd_fota_fw_check (const char *server_url, bool compare_version, b
 	return 0;
 }
 
-static int _atcmd_fota_fw_update_callback (char *data, int len, int total)
+static int _atcmd_fota_fw_update_callback (char *data, uint32_t len, uint32_t total)
 {
 	static uint32_t cnt = 0;
 	static uint32_t event = 0;
@@ -693,11 +850,18 @@ static int _atcmd_fota_fw_update_callback (char *data, int len, int total)
 		return -1;
 	}
 
+	if (cnt >= total || len > total - cnt)
+	{
+		_atcmd_fota_log("update: !!! invalid body range (%u+%u/%u) !!!",
+			cnt, len, total);
+		return -1;
+	}
+
 	if (cnt == 0)
 	{
 		uint32_t max_fw_size = util_fota_get_max_fw_size();
 
-		if (total > max_fw_size)
+		if (!max_fw_size || total > max_fw_size)
 		{
 			_atcmd_fota_log("update: !!! binary size is greater than %u byte !!!", max_fw_size);
 
@@ -706,20 +870,31 @@ static int _atcmd_fota_fw_update_callback (char *data, int len, int total)
 
 		_atcmd_fota_log("update: erase");
 
-		util_fota_erase(0, max_fw_size);
+		if (util_fota_erase_image(total) != 0)
+		{
+			_atcmd_fota_log("update: !!! erase failed !!!");
+			return -1;
+		}
 
 		event = total / 10;
+		if (event == 0U)
+			event = total;
 	}
 
-	_atcmd_fota_debug("update: write (cnt=%u data=%p,%d)", cnt, data, len);
+	_atcmd_fota_debug("update: write (cnt=%u data=%p,%u)", cnt, data, len);
 
-	util_fota_write(cnt, (uint8_t *)data, len);
+	if (util_fota_write(cnt, (uint8_t *)data, len) != 0)
+	{
+		_atcmd_fota_log("update: !!! write failed (%u+%u/%u) !!!",
+			cnt, len, total);
+		return -1;
+	}
 
 	cnt += len;
 
 	if (cnt >= event)
 	{
-		_atcmd_fota_log("download: %d/%d", cnt, total);
+		_atcmd_fota_log("download: %u/%u", cnt, total);
 		_atcmd_fota_event_callback(FOTA_EVT_DOWNLOAD, total, cnt);
 
 		event += total / 10;
@@ -775,8 +950,17 @@ static int _atcmd_fota_fw_update (void)
 					_atcmd_fota_log("update: !!! crc error (0x%08X) !!!", crc);
 				else
 				{
-					util_fota_set_info(fw_bin->size, fw_bin->crc32);
-					util_fota_set_ready(true);
+					if (util_fota_set_info(fw_bin->size, fw_bin->crc32) != 0)
+					{
+						_atcmd_fota_log("update: !!! set info failed !!!");
+						return -1;
+					}
+
+					if (util_fota_set_ready(true) != 0)
+					{
+						_atcmd_fota_log("update: !!! set ready failed !!!");
+						return -1;
+					}
 
 					_atcmd_fota_event_callback(FOTA_EVT_UPDATE, fw_bin->name, fw_bin->size, fw_bin->crc32);
 
@@ -1133,4 +1317,3 @@ int atcmd_fota_update_firmware (void)
 
 	return _atcmd_fota_update();
 }
-

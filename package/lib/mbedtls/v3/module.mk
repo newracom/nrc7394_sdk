@@ -87,6 +87,7 @@ CRYPTO_SRCS	+= \
     psa_crypto_hash.c \
     psa_crypto_mac.c \
     psa_crypto_pake.c \
+    psa_crypto_random.c \
     psa_crypto_rsa.c \
     psa_crypto_se.c \
     psa_crypto_slot_management.c \
@@ -147,7 +148,13 @@ CRYPTO_SRCS += \
     sha512.c
 
 ifeq ($(CONFIG_USE_HW_SECURITY_ACC_BN),y)
-CRYPTO_SRCS += bignum_hw.c
+CRYPTO_SRCS += bignum_hw.c bignum_inv_prime.c
+# Use the NRC7394 multiplier for large Montgomery products by default.
+ifeq ($(SYSTEM),nrc7394)
+ifneq ($(CONFIG_USE_HW_SECURITY_ACC_SHA),y)
+CRYPTO_SRCS += bignum_mont_hw.c bignum_mont_nrc.c
+endif
+endif
 endif # CONFIG_USE_HW_SECURITY_ACC_BN
 
 CSRCS += $(CRYPTO_SRCS)

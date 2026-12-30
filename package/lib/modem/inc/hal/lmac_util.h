@@ -32,6 +32,8 @@ void lmac_rxgain_ctrl_deinit(void);
 uint32_t lmac_rxgain_ctrl_enable(bool enable);
 bool lmac_rxgain_ctrl_set_initial_cca_thresh(uint32_t cca_threshold);
 bool lmac_rxgain_ctrl_set_initial_rxgain(int init_rxgain);
+/* pdMS_TO_TICKS(time_sec * 1000) multiplies by configTICK_RATE_HZ in 32 bits */
+#define RXGAIN_CTRL_DEBUG_MAX_SEC	(0xFFFFFFFFu / 1000u / (uint32_t)configTICK_RATE_HZ)
 bool lmac_rxgain_ctrl_set_debug(uint32_t time_sec);
 int8_t lmac_rxgain_ctrl_operation(uint8_t vif_id, int8_t rssi, bool isr);
 bool lmac_rxgain_ctrl_show(char *buf, uint32_t len);
@@ -42,11 +44,15 @@ void _lmac_check_rxgain_ctrl_idle();
 uint32_t lmac_bytes_to_bufend(struct _SYS_BUF* sys_buf, uint8_t *ptr);
 void    lmac_init_null_frame();
 bool    lmac_send_callback(int vif_id, void *callback, const uint8_t *addr);
-bool    lmac_send_null_frame(bool pm, void(*callback)());
-bool    lmac_send_qos_null_frame(bool pm, void(*callback)(), QoSField *qc);
+bool    lmac_send_null_frame(bool pm, void(*callback)(SYS_BUF *));
+bool    lmac_send_qos_null_frame(bool pm, void(*callback)(SYS_BUF *), QoSField *qc);
+#if defined(INCLUDE_PS_POLL)
+bool    lmac_send_pspoll_frame(int8_t vif_id);
+#endif
 uint8_t* lmac_get_macaddr_magic_code(void);
 bool    lmac_check_sf_macaddr(uint8_t *mac, int vif_id);
 void    lmac_send_ndp(uint8_t vif_id, SigNdp1M *sig);
+void    lmac_send_ndp_cts_self(uint8_t vif_id, uint32_t dur_us);
 #if defined(INCLUDE_DYNAMIC_FRAG)
 void lmac_uplink_update_pn(uint8_t vif_id, GenericMacHeader *hdr, bool increase);
 bool lmac_uplink_fragment_frame(LMAC_TXBUF *ori_buf, uint8_t ac, uint16_t fragSize);
@@ -69,10 +75,11 @@ void lmac_sysbuf_queue_purge(struct sysbuf_queue *hque);
 #endif /* INCLUDE_DEFRAG */
 #if defined(CSPI)
 void lmac_send_ps_pretend(uint8_t vif_id, GenericMacHeader *mqh);
-void lmac_send_rxbuf_to_host (uint8_t vif_id, LMAC_RXBUF *lmac_buf);
 #endif
+void lmac_send_rxbuf_to_host (uint8_t vif_id, LMAC_RXBUF *lmac_buf);
 
 uint32_t util_tsf_diff(uint32_t start_tsf, uint32_t end_tsf);
+uint32_t util_tsf_abs_diff(uint32_t tsf1, uint32_t tsf2);
 uint8_t hex_to_int(char c);
 
 #if defined(INCLUDE_TWT_SUPPORT)
@@ -95,6 +102,20 @@ typedef struct _lmac_auth_ctrl_t{
 	uint8_t TI_MIN;
 	uint8_t TI_MAX;
 	uint8_t TI_CUR;
+	/* system_modem_api.c's, in the padding: b0 the next backoff
+	 * (set_auth_current_ti()) is skipped - the application ended the join
+	 * itself (_auth_control_no_backoff()); b1 + vif: that STA vif's
+	 * Authentication frames are not delayed (_auth_control_skip_delay()) */
+	uint8_t BO_SKIP;
+	/* what a SoftAP advertises (the Authentication Control IE): the
+	 * application's setting (system_modem_api_set_auth_control_param() /
+	 * _scale()). The fields above are what our STA heard from its AP -
+	 * on a relay its parent's, which used to overwrite the relay SoftAP's
+	 * own at every uplink join (system_modem_api_set_auth_control()). */
+	uint8_t AP_SLOT;
+	uint8_t AP_TI_MIN;
+	uint8_t AP_TI_MAX;
+	uint8_t AP_SCALE;
 	uint32_t ps_threshold_ms;
 	uint32_t precomputed_delay_ms;
 } lmac_auth_ctrl_t;
@@ -102,6 +123,11 @@ typedef struct _lmac_auth_ctrl_t{
 lmac_auth_ctrl_t* lmac_get_auth_control_param(void);
 uint32_t lmac_get_auth_delay(uint8_t vif_id);
 void lmac_add_task_delay(uint8_t vif_id, uint32_t delay_ms);
+void lmac_get_auth_control_last_delay(uint32_t *start_ms, uint32_t *delay_ms);
+/* its storage: written by system_modem_api_set_auth_control_last_delay() too */
+extern volatile uint32_t lmac_ac_delay_start_ms, lmac_ac_delay_ms;
+/* end the auth control delay in progress at its next 100 ms step */
+void lmac_auth_control_abort(void);
 bool lmac_reset_auth_current_ti(void);
 void lmac_set_auth_control_bi(uint16_t bi);
 uint16_t lmac_get_auth_control_bi();

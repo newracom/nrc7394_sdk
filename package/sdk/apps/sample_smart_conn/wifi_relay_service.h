@@ -16,6 +16,19 @@
 #define STA_INTERFACE 1
 
 nrc_err_t relay_start_softap(WIFI_CONFIG *param);
+/*
+ * relay_connect_to_ap(): the uplink's first join, then the bridge port and its
+ * IP. With the AID-path Smart Connection (make CONFIG_SMART_CONN = 2) Smart
+ * Connection made the join before the call (multi_role_config.c
+ * sc_uplink_start()): it goes on from the association, as from one fast
+ * connect restored. A macro here, not code in wifi_relay_service.c: v1.3's
+ * build (y) compiles that file as it was.
+ */
+#if defined(SMART_CONNECTION_ENABLE) && defined(INCLUDE_SMART_CONN)
+#define RELAY_UPLINK_JOINED()	(nrc_wifi_get_state(STA_INTERFACE) == WIFI_STATE_CONNECTED)
+#else
+#define RELAY_UPLINK_JOINED()	0
+#endif
 nrc_err_t relay_connect_to_ap(WIFI_CONFIG *param);
 uint8_t relay_get_scan_ap_count(void);
 

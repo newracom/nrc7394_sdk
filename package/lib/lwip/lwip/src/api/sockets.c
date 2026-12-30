@@ -578,16 +578,16 @@ lwip_show_sockets(void)
         remote_port = conn->pcb.udp->remote_port;
       }
       LWIP_DEBUGF(LWIP_DBG_ON, ("%3hu.%3hu.%3hu.%3hu:%5d\t",
-        ip4_addr1_16_val(conn->pcb.ip->local_ip),
-        ip4_addr2_16_val(conn->pcb.ip->local_ip),
-        ip4_addr3_16_val(conn->pcb.ip->local_ip),
-        ip4_addr4_16_val(conn->pcb.ip->local_ip),
+        ip4_addr1_16_val(*ip_2_ip4(&conn->pcb.ip->local_ip)),
+        ip4_addr2_16_val(*ip_2_ip4(&conn->pcb.ip->local_ip)),
+        ip4_addr3_16_val(*ip_2_ip4(&conn->pcb.ip->local_ip)),
+        ip4_addr4_16_val(*ip_2_ip4(&conn->pcb.ip->local_ip)),
         local_port));
       LWIP_DEBUGF(LWIP_DBG_ON, ("%3hu.%3hu.%3hu.%3hu:%5d\t",
-        ip4_addr1_16_val(conn->pcb.ip->remote_ip),
-        ip4_addr2_16_val(conn->pcb.ip->remote_ip),
-        ip4_addr3_16_val(conn->pcb.ip->remote_ip),
-        ip4_addr4_16_val(conn->pcb.ip->remote_ip),
+        ip4_addr1_16_val(*ip_2_ip4(&conn->pcb.ip->remote_ip)),
+        ip4_addr2_16_val(*ip_2_ip4(&conn->pcb.ip->remote_ip)),
+        ip4_addr3_16_val(*ip_2_ip4(&conn->pcb.ip->remote_ip)),
+        ip4_addr4_16_val(*ip_2_ip4(&conn->pcb.ip->remote_ip)),
         remote_port));
       if (listener >= 0) {
         LWIP_DEBUGF(LWIP_DBG_ON, ("%2d\t\t", listener));
@@ -840,7 +840,7 @@ lwip_retent_socket(void)
       continue;
     }
 
-    if (sock->conn->type == NETCONN_TCP) {
+    if (NETCONNTYPE_GROUP(sock->conn->type) == NETCONN_TCP) {
       if (sock->conn->state == NETCONN_LISTEN) {
         /* TCP Listen Sockets */
         if (tcp_listen_sockets >= MAX_TCP_LISTEN_RETENT_SESSIONS) {
@@ -888,7 +888,7 @@ lwip_retent_socket(void)
           return -1;
         }
       }
-    } else if (sock->conn->type == NETCONN_UDP) {
+    } else if (NETCONNTYPE_GROUP(sock->conn->type) == NETCONN_UDP) {
       /* UDP Sockets */
       if (udp_sockets >= MAX_UDP_RETENT_SESSIONS) {
         LWIP_DEBUGF(SOCKETS_DEBUG, ("%s: retention full(%d) for udp(%d)\n", __func__,
@@ -940,7 +940,9 @@ recover_socket(struct socket_container *sc)
     return -1;
   }
 
-#ifdef CONFIG_IPV6
+#if LWIP_IPV4 && LWIP_IPV6
+  domain = NETCONNTYPE_ISIPV6(sc->netconn.type) ? PF_INET6 : PF_INET;
+#elif LWIP_IPV6
   domain = PF_INET6;
 #else
   domain = PF_INET;
@@ -961,7 +963,7 @@ recover_socket(struct socket_container *sc)
 #endif
 
   /* create a netconn */
-  switch (sc->netconn.type) {
+  switch (NETCONNTYPE_GROUP(sc->netconn.type)) {
     case NETCONN_RAW:
     {
       struct udp_pcb_container *raw_pcb = (struct udp_pcb_container *)&sc->pcb;
@@ -1019,39 +1021,34 @@ recover_socket(struct socket_container *sc)
 
   /* extract local port and address */
   u16_t local_port = 0;
-  u32_t local_addr = 0;
-  if (conn->type == NETCONN_TCP) {
+  ip_addr_t local_addr;
+  ip_addr_set_any(domain == PF_INET6, &local_addr);
+  if (NETCONNTYPE_GROUP(conn->type) == NETCONN_TCP) {
     struct tcp_pcb_container *tcp_pcb = (struct tcp_pcb_container *)&sc->pcb;
     local_port = tcp_pcb->local_port;
-    local_addr = tcp_pcb->local_ip;
-  } else if (conn->type == NETCONN_UDP) {
+    ip_addr_copy(local_addr, tcp_pcb->local_ip);
+  } else if (NETCONNTYPE_GROUP(conn->type) == NETCONN_UDP) {
     struct udp_pcb_container *udp_pcb = (struct udp_pcb_container *)&sc->pcb;
     local_port = udp_pcb->local_port;
-    local_addr = udp_pcb->local_ip;
+    ip_addr_copy(local_addr, udp_pcb->local_ip);
   }
 
-#ifdef CONFIG_IPV6
-  struct sockaddr_in6 sockaddr;
-  sockaddr.sin6_len = sizeof(struct sockaddr_in6);
-  sockaddr.sin6_family = AF_INET6;
-  sockaddr.sin6_port = htons(local_port);
-  sockaddr.sin6_flowinfo = 0;
-  sockaddr.sin6_addr = in6addr_any;
-  sockaddr.sin6_scope_id = 1;
+  struct sockaddr_storage sockaddr;
+#if LWIP_IPV6
+  socklen_t sockaddr_len = domain == PF_INET6 ? sizeof(struct sockaddr_in6) :
+                                                sizeof(struct sockaddr_in);
 #else
-  struct sockaddr_in sockaddr;
-  sockaddr.sin_len = sizeof(struct sockaddr_in);
-  sockaddr.sin_family = AF_INET;
-  sockaddr.sin_port = htons(local_port);
-  sockaddr.sin_addr.s_addr = local_addr;
+  socklen_t sockaddr_len = sizeof(struct sockaddr_in);
 #endif
+  memset(&sockaddr, 0, sizeof(sockaddr));
+  IPADDR_PORT_TO_SOCKADDR(&sockaddr, &local_addr, local_port);
 
   /* bind socket to local port */
-  if (conn->type == NETCONN_TCP) {
+  if (NETCONNTYPE_GROUP(conn->type) == NETCONN_TCP) {
     if (sc->netconn.state == NETCONN_LISTEN) {
       /* TCP listen socket */
       struct tcp_pcb_listen_container *tcp_pcb_listen = (struct tcp_pcb_listen_container *)&sc->pcb;
-      if (lwip_bind(fd, (struct sockaddr *)&sockaddr, sizeof(sockaddr)) < 0) {
+      if (lwip_bind(fd, (struct sockaddr *)&sockaddr, sockaddr_len) < 0) {
         LWIP_DEBUGF(SOCKETS_DEBUG, ("%s: failed to bind TCP listen socket(%d)\n", __func__, fd));
         lwip_close(conn->socket);
         set_errno(EINVAL);
@@ -1076,9 +1073,9 @@ recover_socket(struct socket_container *sc)
       }
       TCP_REG_ACTIVE(conn->pcb.tcp);
     }
-  } else if (conn->type == NETCONN_UDP) {
+  } else if (NETCONNTYPE_GROUP(conn->type) == NETCONN_UDP) {
     /* UDP socket */
-    if (lwip_bind(fd, (struct sockaddr *)&sockaddr, sizeof(sockaddr)) < 0) {
+    if (lwip_bind(fd, (struct sockaddr *)&sockaddr, sockaddr_len) < 0) {
       LWIP_DEBUGF(SOCKETS_DEBUG, ("%s: failed to bind UDP socket(%d)\n", __func__, fd));
       lwip_close(conn->socket);
       set_errno(EINVAL);

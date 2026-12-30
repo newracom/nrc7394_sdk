@@ -18,7 +18,9 @@
 #define FC_PV0_TYPE_DATA        2
 #define FC_PV0_TYPE_EXT         3
 
+#define FC_PV0_TYPE_CTRL_BLOCK_ACK          9
 #define FC_PV0_TYPE_CTRL_PS_POLL            10
+#define FC_PV0_TYPE_CTRL_NORMAL_ACK         13
 #define FC_PV0_TYPE_CTRL_CF_END             14
 
 #define FC_PV0_TYPE_MGMT_ASSOC_REQ          0
@@ -96,6 +98,15 @@
 #define IEEE80211_QOSCTL_ACK_POLICY_BA 			3
 
 #define OUI_IEEE_REGISTRATION_AUTHORITY 0xFCFFAA
+/*
+ * Newracom's IEEE Company ID (CID) 9A-13-B1. Newracom vendor elements move
+ * to it from the IEEE Registration Authority's FC-FF-AA: a receiver takes
+ * both, before any sender changes. A CID identifies a protocol only; it
+ * must not be used to build a MAC address.
+ */
+#define OUI_NEWRACOM 0x9A13B1
+#define IS_NRC_VENDOR_OUI(oui) \
+	((oui) == OUI_NEWRACOM || (oui) == OUI_IEEE_REGISTRATION_AUTHORITY)
 
 typedef struct _QoSField {
 	uint16_t    qos_tid                 : 4;
@@ -498,6 +509,7 @@ bool ieee80211_is_non_qos_data(GenericMacHeader *gmh);
 bool ieee80211_is_null_data(GenericMacHeader *gmh);
 bool ieee80211_is_qos_data(GenericMacHeader *gmh);
 bool ieee80211_is_qos_null(GenericMacHeader *gmh);
+bool ieee80211_is_null_data_pm_0(GenericMacHeader *gmh);
 bool ieee80211_is_preq(GenericMacHeader *gmh);
 bool ieee80211_is_pv1_presp(GenericMacHeader *gmh);
 bool ieee80211_is_presp(GenericMacHeader *gmh);
@@ -516,6 +528,8 @@ bool ieee80211_is_action(GenericMacHeader* gmh);
 bool ieee80211_is_action_noack(GenericMacHeader* gmh);
 bool ieee80211_is_protected(GenericMacHeader* gmh);
 bool ieee80211_is_s1g_beacon(GenericMacHeader *gmh);
+bool ieee80211_is_block_ack(GenericMacHeader *gmh);
+bool ieee80211_is_normal_ack(GenericMacHeader *gmh);
 bool ieee80211_is_frag(GenericMacHeader* gmh);
 bool ieee80211_is_last_frag(GenericMacHeader* gmh);
 bool ieee80211_has_morefrags(GenericMacHeader* gmh);

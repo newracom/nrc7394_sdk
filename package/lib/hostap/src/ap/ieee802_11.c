@@ -48,6 +48,7 @@
 #include "wnm_ap.h"
 #include "hw_features.h"
 #include "ieee802_11.h"
+#include "nrc_ap_tune.h"
 #include "dfs.h"
 #include "mbo_ap.h"
 #include "rrm.h"
@@ -64,6 +65,9 @@
 #include "gas_server.h"
 #endif /* CONFIG_GAS_SERVER */
 #endif /* NRC_WPA_SUPP */
+#if defined(CONFIG_NRC_LEAN_AP) || defined(CONFIG_NRC_SAE_FIX) /* NRC: E() */
+#include "system_common.h"
+#endif /* NRC: CONFIG_NRC_LEAN_AP, CONFIG_NRC_SAE_FIX */
 
 
 #ifdef CONFIG_FILS
@@ -550,6 +554,9 @@ static struct wpabuf * auth_build_sae_commit(struct hostapd_data *hapd,
 	int use_pt = 0;
 	struct sae_pt *pt = NULL;
 	const struct sae_pk *pk = NULL;
+#ifdef CONFIG_NRC_SAE_FIX /* NRC: SAE fix, the commit buffer's size */
+	size_t commit_len = SAE_COMMIT_MAX_LEN;
+#endif /* NRC: CONFIG_NRC_SAE_FIX */
 
 	if (sta->sae->tmp) {
 		rx_id = sta->sae->tmp->pw_id;
@@ -596,8 +603,30 @@ static struct wpabuf * auth_build_sae_commit(struct hostapd_data *hapd,
 		sta->sae->tmp->vlan_id = pw->vlan_id;
 	}
 
+#ifdef CONFIG_NRC_SAE_FIX
+	/*
+	 * NRC: SAE_COMMIT_MAX_LEN is sized for a 4096-bit FFC prime (1,793
+	 * bytes) while a group 19 commit is ~100 bytes. Late in a 200-station
+	 * join the root heap had 22 KB free but no block over 1,664 bytes, so
+	 * every further commit failed here. Size the buffer to the group's
+	 * prime, keeping the same 255-byte headroom, plus the token and
+	 * rejected groups sae_write_commit() may add.
+	 */
+	if (sta->sae->tmp) {
+		commit_len = 2 + 3 * sta->sae->tmp->prime_len + 255;
+		if (sta->sae->tmp->anti_clogging_token)
+			commit_len += 3 +
+				wpabuf_len(sta->sae->tmp->anti_clogging_token);
+		if (sta->sae->tmp->own_rejected_groups)
+			commit_len += 3 +
+				wpabuf_len(sta->sae->tmp->own_rejected_groups);
+	}
+	buf = wpabuf_alloc(commit_len +
+			   (rx_id ? 3 + os_strlen(rx_id) : 0));
+#else /* NRC: CONFIG_NRC_SAE_FIX */
 	buf = wpabuf_alloc(SAE_COMMIT_MAX_LEN +
 			   (rx_id ? 3 + os_strlen(rx_id) : 0));
+#endif /* NRC: CONFIG_NRC_SAE_FIX */
 	if (buf &&
 	    sae_write_commit(sta->sae, buf, sta->sae->tmp ?
 			     sta->sae->tmp->anti_clogging_token : NULL,
@@ -700,6 +729,55 @@ static int auth_sae_send_confirm(struct hostapd_data *hapd,
 
 
 #if defined(CONFIG_SAE) || defined(CONFIG_PASN)
+
+#if defined(CONFIG_NRC_SAE_PENDING_MAX) && defined(CONFIG_SAE)
+/*
+ * NRC: open SAE sessions (Committed or Confirmed: an EC context each, ~1 KB
+ * of heap) at the cap (softap_many_sta_profile.mk SOFTAP_SAE_PENDING_MAX)?
+ * The commit of a new one is then dropped unanswered - no token request,
+ * whose round trip costs the station a disconnect in this port - and the
+ * station retries after its timeout. A join storm otherwise opens a session
+ * for every station that gets a commit through, as fast as they come.
+ */
+static unsigned int sae_open_cap_drops;
+/* the run-time value (nrc_ap_tune.h; 0: no cap) */
+static unsigned int nrc_sae_pending_max = CONFIG_NRC_SAE_PENDING_MAX;
+
+unsigned int hostapd_sae_open_cap_drops(void)
+{
+	return sae_open_cap_drops;
+}
+
+unsigned int hostapd_nrc_sae_pending_max(void)
+{
+	return nrc_sae_pending_max;
+}
+
+void hostapd_nrc_set_sae_pending_max(unsigned int n)
+{
+	nrc_sae_pending_max = n;
+}
+
+static int auth_sae_open_full(struct hostapd_data *hapd)
+{
+	struct sta_info *sta;
+	unsigned int open = 0;
+
+	if (!nrc_sae_pending_max)
+		return 0;
+	for (sta = hapd->sta_list; sta; sta = sta->next) {
+		if (sta->sae &&
+		    (sta->sae->state == SAE_COMMITTED ||
+		     sta->sae->state == SAE_CONFIRMED) &&
+		    ++open >= nrc_sae_pending_max) {
+			sae_open_cap_drops++;
+			return 1;
+		}
+	}
+	return 0;
+}
+#endif /* CONFIG_NRC_SAE_PENDING_MAX && CONFIG_SAE */
+
 
 static int use_anti_clogging(struct hostapd_data *hapd)
 {
@@ -870,14 +948,42 @@ static int sae_check_big_sync(struct hostapd_data *hapd, struct sta_info *sta)
 }
 
 
+#ifdef CONFIG_NRC_LEAN_AP
+/*
+ * NRC: an authorized station has no sae_data (ap_sta_set_authorized()), so
+ * a Commit in its name - its own, or anyone's - allocates one, the group's
+ * EC/bignum context with it, before the anti-clogging decision. An attempt
+ * that is not in Committed or later (refused, token requested, past the
+ * sync limit) keeps nothing: while the station stays authorized nothing
+ * else would free it, one per station for good.
+ */
+static unsigned int sae_stale_resets;	/* handle_auth_sae() */
+
+static void sae_free_unfinished(struct hostapd_data *hapd, struct sta_info *sta)
+{
+	if (!sta->sae || !(sta->flags & WLAN_STA_AUTHORIZED) ||
+	    sta->sae->state >= SAE_COMMITTED)
+		return;
+	sae_clear_retransmit_timer(hapd, sta);
+	sae_clear_data(sta->sae);
+	os_free(sta->sae);
+	sta->sae = NULL;
+}
+#endif /* CONFIG_NRC_LEAN_AP */
+
+
 static void auth_sae_retransmit_timer(void *eloop_ctx, void *eloop_data)
 {
 	struct hostapd_data *hapd = eloop_ctx;
 	struct sta_info *sta = eloop_data;
 	int ret;
 
-	if (sae_check_big_sync(hapd, sta))
+	if (sae_check_big_sync(hapd, sta)) {
+#ifdef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
+		sae_free_unfinished(hapd, sta);
+#endif /* CONFIG_NRC_LEAN_AP */
 		return;
+	} /* NRC: the braces of the CONFIG_NRC_LEAN_AP call */
 	sta->sae->sync++;
 	wpa_printf(MSG_DEBUG, "SAE: Auth SAE retransmit timer for " MACSTR
 		   " (sync=%d state=%s)",
@@ -980,6 +1086,12 @@ void sae_accept_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	crypto_bignum_deinit(sta->sae->peer_commit_scalar_accepted, 0);
 	sta->sae->peer_commit_scalar_accepted = sta->sae->peer_commit_scalar;
 	sta->sae->peer_commit_scalar = NULL;
+#ifdef CONFIG_NRC_SAE_FIX
+	/* NRC: the confirms sent again in Accepted count from here, not on
+	 * top of the exchange's commits sent again (sae_check_big_sync() past
+	 * dot11RSNASAESync would drop an accepted station to Nothing) */
+	sta->sae->sync = 0;
+#endif /* CONFIG_NRC_SAE_FIX */
 	wpa_auth_pmksa_add_sae(hapd->wpa_auth, sta->addr,
 			       sta->sae->pmk, sta->sae->pmkid);
 	sae_sme_send_external_auth_status(hapd, sta, WLAN_STATUS_SUCCESS);
@@ -1161,6 +1273,14 @@ static int sae_sm_step(struct hostapd_data *hapd, struct sta_info *sta,
 			sta->sae->sync++;
 
 			ret = auth_sae_send_confirm(hapd, sta, bssid);
+#ifdef CONFIG_NRC_SAE_FIX
+			/* NRC: a peer whose confirm answers got lost sends its
+			 * confirm again more than once (send-confirm higher each
+			 * time, sme.c CONFIG_NRC_SAE_RETRANS): each is answered.
+			 * The scratch data goes at association (CONFIG_NRC_LEAN_AP)
+			 * or with the station. */
+			if (hapd->conf->mesh & MESH_ENABLED)
+#endif /* CONFIG_NRC_SAE_FIX */
 			sae_clear_temp_data(sta->sae);
 			if (ret)
 				return ret;
@@ -1333,6 +1453,13 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 	}
 #endif /* CONFIG_TESTING_OPTIONS */
 	if (!sta->sae) {
+#ifdef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
+		/* the SAE data went at authorization (ap_sta_set_authorized()):
+		 * a Confirm now is a late retransmission, which SAE_ACCEPTED
+		 * would have ignored silently as well */
+		if (auth_transaction == 2 && (sta->flags & WLAN_STA_AUTHORIZED))
+			return;
+#endif /* CONFIG_NRC_LEAN_AP */
 		if (auth_transaction != 1 ||
 		    !sae_status_success(hapd, status_code)) {
 			wpa_printf(MSG_DEBUG, "SAE: Unexpected Status Code %u",
@@ -1430,6 +1557,36 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 		if (!sae_status_success(hapd, status_code))
 			goto remove_sta;
 
+#ifdef CONFIG_NRC_LEAN_AP
+		/* NRC: the assoc-response TX callback freed this sae_data's
+		 * temporary data (SAE_ACCEPTED, the group kept) and the station
+		 * never got authorized, which alone frees the rest: every new
+		 * Commit would fail in sae_group_allowed() (same group, no
+		 * tmp: status 1) until the entry expires. Start over as a
+		 * fresh one - before the open-session cap, which counts it. */
+		if (!(hapd->conf->mesh & MESH_ENABLED) && !sta->sae->tmp &&
+		    sta->sae->state != SAE_NOTHING) {
+			E(TT_WPAS, "wpa: SAE: tmp missing for " MACSTR
+			  " (state %d group %d), resetting (%u)\n",
+			  MAC2STR(sta->addr), sta->sae->state, sta->sae->group,
+			  ++sae_stale_resets);
+			sae_clear_retransmit_timer(hapd, sta);
+			sae_clear_data(sta->sae);
+		}
+#endif /* CONFIG_NRC_LEAN_AP */
+
+#ifdef CONFIG_NRC_SAE_PENDING_MAX
+		/* NRC: a new session over the open ones' cap goes unanswered,
+		 * before its EC context (auth_sae_open_full()) */
+		if (sta->sae->state == SAE_NOTHING && auth_sae_open_full(hapd)) {
+			sae_clear_data(sta->sae);
+			os_free(sta->sae);
+			sta->sae = NULL;
+			resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+			goto remove_sta;
+		}
+#endif /* CONFIG_NRC_SAE_PENDING_MAX */
+
 		if (!(hapd->conf->mesh & MESH_ENABLED) &&
 		    sta->sae->state == SAE_COMMITTED) {
 			/* This is needed in the infrastructure BSS case to
@@ -1441,6 +1598,21 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 			 * previously set parameters. */
 			pos = mgmt->u.auth.variable;
 			end = ((const u8 *) mgmt) + len;
+#ifdef CONFIG_NRC_SAE_FIX
+			/* NRC: a new commit while Committed: the peer
+			 * restarted (a failed confirm, its own timeout).
+			 * Reusing our previous commit kept the confirm failing
+			 * (status 1) until AP_MAX_INACTIVITY dropped the entry,
+			 * ~5 min of a relay locked out after a root reset; a
+			 * fresh start costs one commit (H2E: no PWE loop). */
+			(void)pos;
+			(void)end;
+			VR(TT_WPAS, "wpa: SAE: " MACSTR " new commit while committed: restart\n",
+			  MAC2STR(sta->addr));
+			sae_set_state(sta, SAE_NOTHING,
+				      "Clear existing state to allow restart");
+			sae_clear_data(sta->sae);
+#else /* NRC: CONFIG_NRC_SAE_FIX */
 			if (end - pos >= (int) sizeof(le16) &&
 			    sae_group_allowed(sta->sae, groups,
 					      WPA_GET_LE16(pos)) ==
@@ -1455,6 +1627,7 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 					      "Clear existing state to allow restart");
 				sae_clear_data(sta->sae);
 			}
+#endif /* NRC: CONFIG_NRC_SAE_FIX */
 		}
 
 		resp = sae_parse_commit(sta->sae, mgmt->u.auth.variable,
@@ -1553,9 +1726,39 @@ static void handle_auth_sae(struct hostapd_data *hapd, struct sta_info *sta,
 					   peer_send_confirm, sta->sae->rc);
 				return;
 			}
+#ifdef CONFIG_NRC_SAE_FIX
+			/* NRC: Accepted with its scratch data freed (at
+			 * association, CONFIG_NRC_LEAN_AP): a confirm sent again
+			 * has nothing to be checked or answered with - ignored as
+			 * an old one, not refused (status 1 would fail the peer) */
+			if (sta->sae->state == SAE_ACCEPTED && !sta->sae->tmp)
+				return;
+#endif /* CONFIG_NRC_SAE_FIX */
 
 			if (sae_check_confirm(sta->sae, var, var_len) < 0) {
 				resp = WLAN_STATUS_UNSPECIFIED_FAILURE;
+#ifdef CONFIG_NRC_SAE_FIX
+				/* NRC: the peer's next try is a new commit:
+				 * nothing of this exchange may carry over to
+				 * it - left Committed, a peer that resends the
+				 * same commit (INCLUDE_SAE_COMMIT_REUSE) only
+				 * gets our old answer again. Accepted stays
+				 * as upstream: a forged confirm must not wipe
+				 * an associated station's SAE data */
+				if (!(hapd->conf->mesh & MESH_ENABLED) &&
+				    sta->sae->state == SAE_COMMITTED) {
+					VR(TT_WPAS, "wpa: SAE: " MACSTR " confirm failed: restart\n",
+					  MAC2STR(sta->addr));
+					sae_set_state(sta, SAE_NOTHING, "Confirm failed");
+					sae_clear_data(sta->sae);
+				}
+				/* NRC: Accepted - silently discarded (IEEE
+				 * 802.11-2020 12.4.8.6.6): one forged confirm
+				 * answered with status 1 would fail the peer's
+				 * own confirm sent again */
+				if (sta->sae->state == SAE_ACCEPTED)
+					return;
+#endif /* NRC: CONFIG_NRC_SAE_FIX */
 				goto reply;
 			}
 			sta->sae->rc = peer_send_confirm;
@@ -1601,6 +1804,10 @@ remove_sta:
 		hostapd_drv_sta_remove(hapd, sta->addr);
 		sta->added_unassoc = 0;
 	}
+#ifdef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
+	if (!sta_removed)
+		sae_free_unfinished(hapd, sta);
+#endif /* CONFIG_NRC_LEAN_AP */
 	wpabuf_free(data);
 }
 
@@ -1662,6 +1869,60 @@ void auth_sae_process_commit(void *eloop_ctx, void *user_ctx)
 }
 
 
+#if defined(CONFIG_NRC_SAE_QUEUE_MAX)
+/* NRC: the run-time value (nrc_ap_tune.h) */
+static unsigned int nrc_sae_queue_max = CONFIG_NRC_SAE_QUEUE_MAX;
+
+unsigned int hostapd_nrc_sae_queue_max(void)
+{
+	return nrc_sae_queue_max;
+}
+
+void hostapd_nrc_set_sae_queue_max(unsigned int n)
+{
+	nrc_sae_queue_max = n;
+}
+#endif /* CONFIG_NRC_SAE_QUEUE_MAX */
+
+static unsigned int auth_sae_queue_max(struct hostapd_data *hapd)
+{
+	unsigned int n;
+
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+	/* One pending commit per STA the AP can accept, at most MAX_STA. */
+	n = hapd->conf->max_num_sta < MAX_STA ?
+		hapd->conf->max_num_sta : MAX_STA;
+#if !defined(CONFIG_NRC_SAE_QUEUE_MAX)
+	if (n < 16)
+		n = 16;
+#endif
+#elif defined(INCLUDE_WLAN_STABLE_CONN)
+	n = 16;
+#else
+	n = 15;
+#endif
+#if defined(CONFIG_NRC_SAE_QUEUE_MAX)
+	/* NRC: a commit deeper than this waits past its station's SAE timeout
+	 * (softap_many_sta_profile.mk SOFTAP_SAE_QUEUE_MAX; 0 at run time:
+	 * hostapd's own size) */
+	if (nrc_sae_queue_max && n > nrc_sae_queue_max)
+		n = nrc_sae_queue_max;
+#endif
+	return n;
+}
+
+
+#if defined(CONFIG_NRC_SAE_ADMISSION)
+/* NRC: frames dropped for a full queue (driver_nrc_softap.c counts them in a
+ * SoftAP's unanswered SAE commits) */
+static unsigned int sae_queue_full_drops;
+
+unsigned int hostapd_sae_queue_full_drops(void)
+{
+	return sae_queue_full_drops;
+}
+#endif /* CONFIG_NRC_SAE_ADMISSION */
+
 static void auth_sae_queue(struct hostapd_data *hapd,
 			   const struct ieee80211_mgmt *mgmt, size_t len,
 			   int rssi)
@@ -1671,13 +1932,10 @@ static void auth_sae_queue(struct hostapd_data *hapd,
 	const struct ieee80211_mgmt *mgmt2;
 
 	queue_len = dl_list_len(&hapd->sae_commit_queue);
-#if !defined(INCLUDE_WLAN_STABLE_CONN)
-	if (queue_len >= 15)
-#else
-	if (queue_len >= 16)
-	//if (queue_len >= 1)
+	if (queue_len >= auth_sae_queue_max(hapd)) {
+#if defined(CONFIG_NRC_SAE_ADMISSION)
+		sae_queue_full_drops++; /* NRC */
 #endif
-	{
 		wpa_printf(MSG_DEBUG,
 			   "SAE: No more room in message queue - drop the new frame from "
 			   MACSTR, MAC2STR(mgmt->sa));
@@ -1724,6 +1982,64 @@ queued:
 	eloop_register_timeout(0, queue_len * 10000, auth_sae_process_commit,
 			       hapd, NULL);
 }
+
+
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+static int auth_sae_same_commit(struct sta_info *sta, const u8 *pos,
+				const u8 *end)
+{
+	struct sae_temporary_data *tmp = sta->sae->tmp;
+	u8 buf[2 * SAE_MAX_ECC_PRIME_LEN];
+	int plen;
+
+	if (!tmp || !tmp->ec || !sta->sae->peer_commit_scalar ||
+	    !tmp->peer_commit_element_ecc)
+		return 0;
+	plen = tmp->prime_len;
+	if (end - pos < 2 + 3 * plen || WPA_GET_LE16(pos) != sta->sae->group)
+		return 0;
+	pos += 2;
+	if (crypto_bignum_to_bin(sta->sae->peer_commit_scalar, buf, sizeof(buf),
+				 plen) != plen || os_memcmp(buf, pos, plen) != 0)
+		return 0;
+	return crypto_ec_point_to_bin(tmp->ec, tmp->peer_commit_element_ecc,
+				      buf, buf + plen) == 0 &&
+		os_memcmp(buf, pos + plen, 2 * plen) == 0;
+}
+
+/* the same commit's answers past dot11RSNASAESync (auth_sae_resend_same_commit()) */
+#define NRC_SAE_SAME_COMMIT_EXTRA	10
+
+/* STA resent the commit we already answered: resend our frames, no ECC. */
+static int auth_sae_resend_same_commit(struct hostapd_data *hapd,
+				       const struct ieee80211_mgmt *mgmt,
+				       size_t len)
+{
+	struct sta_info *sta = ap_get_sta(hapd, mgmt->sa);
+
+	if (!sta || !sta->sae || (sta->sae->state != SAE_COMMITTED &&
+				  sta->sae->state != SAE_CONFIRMED) ||
+	    !auth_sae_same_commit(sta, mgmt->u.auth.variable,
+				  (const u8 *) mgmt + len))
+		return 0;
+	/* NRC: not sae_check_big_sync() - the same commit sent again (sme.c
+	 * CONFIG_NRC_SAE_RETRANS, 2 and 4 s) costs no ECC, and that check
+	 * took the exchange back to Nothing within a few tries. A replay past
+	 * a cap well above a STA's own (2 an attempt) is only not answered,
+	 * the state left as it is. */
+	if (sta->sae->sync > hapd->conf->sae_sync + NRC_SAE_SAME_COMMIT_EXTRA)
+		return 1;
+	sta->sae->sync++;
+	wpa_printf(MSG_DEBUG, "SAE: resend answer to same commit from " MACSTR,
+		   MAC2STR(mgmt->sa));
+	auth_sae_send_commit(hapd, sta, mgmt->bssid, 0,
+			     sta->sae->h2e ? WLAN_STATUS_SAE_HASH_TO_ELEMENT :
+			     WLAN_STATUS_SUCCESS);
+	if (sta->sae->state == SAE_CONFIRMED)
+		auth_sae_send_confirm(hapd, sta, mgmt->bssid);
+	return 1;
+}
+#endif /* INCLUDE_SAE_COMMIT_REUSE */
 
 
 static int auth_sae_queued_addr(struct hostapd_data *hapd, const u8 *addr)
@@ -2352,10 +2668,13 @@ ieee802_11_set_radius_info(struct hostapd_data *hapd, struct sta_info *sta,
 	}
 	if (ap_sta_set_vlan(hapd, sta, vlan_id) < 0)
 		return -1;
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 	if (sta->vlan_id)
 		hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_RADIUS,
 			       HOSTAPD_LEVEL_INFO, "VLAN ID %d", sta->vlan_id);
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_RADIUS) /* NRC: per-STA diet */
 	hostapd_free_psk_list(sta->psk);
 	if (hapd->conf->wpa_psk_radius != PSK_RADIUS_IGNORED)
 		hostapd_copy_psk_list(&sta->psk, psk);
@@ -2373,9 +2692,12 @@ ieee802_11_set_radius_info(struct hostapd_data *hapd, struct sta_info *sta,
 		sta->radius_cui = os_strdup(radius_cui);
 	else
 		sta->radius_cui = NULL;
+#endif /* NRC: per-STA diet, CONFIG_NO_RADIUS */
 
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	if (hapd->conf->acct_interim_interval == 0 && acct_interim_interval)
 		sta->acct_interim_interval = acct_interim_interval;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	if (res == HOSTAPD_ACL_ACCEPT_TIMEOUT) {
 		sta->session_timeout_set = 1;
 		os_get_reltime(&sta->session_timeout);
@@ -3746,6 +4068,11 @@ static void handle_auth(struct hostapd_data *hapd,
 		return;
 
 #ifdef CONFIG_SAE
+#if defined(INCLUDE_SAE_COMMIT_REUSE)
+	if (auth_alg == WLAN_AUTH_SAE && !from_queue && auth_transaction == 1 &&
+	    auth_sae_resend_same_commit(hapd, mgmt, len))
+		return;
+#endif
 	if (auth_alg == WLAN_AUTH_SAE && !from_queue &&
 	    (auth_transaction == 1 ||
 	     (auth_transaction == 2 && auth_sae_queued_addr(hapd, mgmt->sa)))) {
@@ -4151,6 +4478,9 @@ static u16 check_ext_capab(struct hostapd_data *hapd, struct sta_info *sta,
 
 	if (ext_capab_ie_len > 0) {
 		sta->ecsa_supported = !!(ext_capab_ie[0] & BIT(2));
+#ifndef CONFIG_NRC_LEAN_AP
+		/* NRC: without it, no copy: it only feeds the ctrl_iface STA
+		 * dump (CONFIG_NRC_LEAN_AP, see make/Makefile.feature) */
 		os_free(sta->ext_capability);
 		sta->ext_capability = os_malloc(1 + ext_capab_ie_len);
 		if (sta->ext_capability) {
@@ -4158,6 +4488,7 @@ static u16 check_ext_capab(struct hostapd_data *hapd, struct sta_info *sta,
 			os_memcpy(sta->ext_capability + 1, ext_capab_ie,
 				  ext_capab_ie_len);
 		}
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 	}
 
 	return WLAN_STATUS_SUCCESS;
@@ -4209,6 +4540,23 @@ static u16 owe_process_assoc_req(struct hostapd_data *hapd,
 		wpa_printf(MSG_DEBUG, "OWE: Unsupported DH group %u", group);
 		return WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED;
 	}
+
+	/*
+	 * A retransmitted (Re)Association Request carries the same DH
+	 * Parameter element. Redoing the exchange would hand the peer a
+	 * different AP public key in the new Association Response while it
+	 * has already derived its PMK from the previous one, so the 4-way
+	 * handshake would then fail on the MIC of msg 2/4. Answer with the
+	 * exchange we already have.
+	 */
+	if (sta->owe_pmk && sta->owe_ecdh && sta->owe_group == group &&
+	    sta->owe_peer_dh && sta->owe_peer_dh_len == owe_dh_len &&
+	    os_memcmp(sta->owe_peer_dh, owe_dh, owe_dh_len) == 0) {
+		wpa_printf(MSG_DEBUG,
+			   "OWE: Reusing the DH exchange already completed for "
+			   MACSTR, MAC2STR(sta->addr));
+		return WLAN_STATUS_SUCCESS;
+	}
 	if (group == 19)
 		prime_len = 32;
 	else if (group == 20)
@@ -4217,6 +4565,13 @@ static u16 owe_process_assoc_req(struct hostapd_data *hapd,
 		prime_len = 66;
 	else
 		return WLAN_STATUS_FINITE_CYCLIC_GROUP_NOT_SUPPORTED;
+
+	/* Drop the previous exchange before deriving a new one so that a
+	 * failure partway through cannot leave owe_peer_dh matching a PMK
+	 * that no longer exists. */
+	os_free(sta->owe_peer_dh);
+	sta->owe_peer_dh = NULL;
+	sta->owe_peer_dh_len = 0;
 
 	crypto_ecdh_deinit(sta->owe_ecdh);
 	sta->owe_ecdh = crypto_ecdh_init(group);
@@ -4319,6 +4674,11 @@ static u16 owe_process_assoc_req(struct hostapd_data *hapd,
 		return WLAN_STATUS_UNSPECIFIED_FAILURE;
 	}
 	sta->owe_pmk_len = hash_len;
+
+	/* Remember what this was derived from so that a retransmitted
+	 * (Re)Association Request is answered with the same key. */
+	sta->owe_peer_dh = os_memdup(owe_dh, owe_dh_len);
+	sta->owe_peer_dh_len = sta->owe_peer_dh ? owe_dh_len : 0;
 
 	wpa_hexdump_key(MSG_DEBUG, "OWE: PMK", sta->owe_pmk, sta->owe_pmk_len);
 	wpa_hexdump(MSG_DEBUG, "OWE: PMKID", pmkid, PMKID_LEN);
@@ -4983,8 +5343,10 @@ static int add_associated_sta(struct hostapd_data *hapd,
 		sta->ft_over_ds = 0;
 	}
 
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 	if (sta->flags & WLAN_STA_HT)
 		hostapd_get_ht_capab(hapd, sta->ht_capabilities, &ht_cap);
+#endif /* NRC: CONFIG_NRC_LEAN_AP */
 #ifdef CONFIG_IEEE80211AC
 	if (sta->flags & WLAN_STA_VHT)
 		hostapd_get_vht_capab(hapd, sta->vht_capabilities, &vht_cap);
@@ -5007,10 +5369,23 @@ static int add_associated_sta(struct hostapd_data *hapd,
 			    sta->flags & WLAN_STA_HT ? &ht_cap : NULL,
 			    sta->flags & WLAN_STA_VHT ? &vht_cap : NULL,
 			    sta->flags & WLAN_STA_HE ? &he_cap : NULL,
+#ifndef CONFIG_NRC_LEAN_AP /* NRC: no per-STA HT */
 			    sta->flags & WLAN_STA_HE ? sta->he_capab_len : 0,
 			    sta->he_6ghz_capab,
+#else /* NRC: CONFIG_NRC_LEAN_AP */
+			    0, NULL,
+#endif /* CONFIG_NRC_LEAN_AP */
 			    sta->flags | WLAN_STA_ASSOC, sta->qosinfo,
-			    sta->vht_opmode, sta->p2p_ie ? 1 : 0,
+#ifndef CONFIG_NRC_LEAN_AP
+			    sta->vht_opmode,
+#else /* CONFIG_NRC_LEAN_AP */
+			    0,
+#endif /* CONFIG_NRC_LEAN_AP */
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_P2P) /* NRC: per-STA diet */
+			    sta->p2p_ie ? 1 : 0,
+#else /* NRC: per-STA diet, CONFIG_P2P */
+			    0,
+#endif /* NRC: per-STA diet, CONFIG_P2P */
 			    set)) {
 		hostapd_logger(hapd, sta->addr,
 			       HOSTAPD_MODULE_IEEE80211, HOSTAPD_LEVEL_NOTICE,
@@ -5882,14 +6257,18 @@ static void handle_disassoc(struct hostapd_data *hapd,
 	wpa_auth_sm_event(sta->wpa_sm, WPA_DISASSOC);
 	hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
 		       HOSTAPD_LEVEL_INFO, "disassociated");
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	sta->acct_terminate_cause = RADIUS_ACCT_TERMINATE_CAUSE_USER_REQUEST;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	ieee802_1x_notify_port_enabled(sta->eapol_sm, 0);
 	/* Stop Accounting and IEEE 802.1X sessions, but leave the STA
 	 * authenticated. */
 	accounting_sta_stop(hapd, sta);
 	ieee802_1x_free_station(hapd, sta);
+#if !defined(CONFIG_NRC_STA_DIET) || defined(CONFIG_PROXYARP) /* NRC: per-STA diet */
 	if (sta->ipaddr)
 		hostapd_drv_br_delete_ip_neigh(hapd, 4, (u8 *) &sta->ipaddr);
+#endif /* NRC: per-STA diet, CONFIG_PROXYARP */
 	ap_sta_ip6addr_del(hapd, sta);
 	hostapd_drv_sta_remove(hapd, sta->addr);
 	sta->added_unassoc = 0;
@@ -5954,7 +6333,9 @@ static void handle_deauth(struct hostapd_data *hapd,
 		       HOSTAPD_LEVEL_DEBUG, "deauthenticated");
 	mlme_deauthenticate_indication(
 		hapd, sta, le_to_host16(mgmt->u.deauth.reason_code));
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_ACCOUNTING) /* NRC: per-STA diet */
 	sta->acct_terminate_cause = RADIUS_ACCT_TERMINATE_CAUSE_USER_REQUEST;
+#endif /* NRC: per-STA diet, CONFIG_NO_ACCOUNTING */
 	ieee802_1x_notify_port_enabled(sta->eapol_sm, 0);
 	ap_free_sta(hapd, sta);
 }
@@ -6508,6 +6889,31 @@ static void handle_assoc_cb(struct hostapd_data *hapd,
 		new_assoc = 0;
 	sta->flags |= WLAN_STA_ASSOC;
 	sta->flags &= ~WLAN_STA_WNM_SLEEP_MODE;
+
+#ifdef CONFIG_NRC_LEAN_AP
+	/*
+	 * NRC: SAE temporary data is the scratch space of the handshake: the EC
+	 * group, PWE, scalars, elements and the rejected-groups buffers. It is
+	 * needed until the peer can no longer make us resend our Confirm, and
+	 * that ends here - we are in the assoc-response TX callback, so the
+	 * station is associated and a Confirm arriving now is either ignored
+	 * (SAE_ACCEPTED, send-confirm not newer) or starts a reauthentication
+	 * that allocates fresh temporary data of its own.
+	 *
+	 * Upstream keeps it for the whole association, which on an AP serving
+	 * a large fleet is roughly 776 B of struct plus the crypto objects it
+	 * owns, per station, held for as long as the station stays. Freeing it
+	 * here is what makes a 200-station SAE SoftAP affordable.
+	 *
+	 * Costs, both inert in this build: a post-association reauthentication
+	 * loses the peer's SAE Password Identifier (no identifiers are
+	 * configured) and any SAE-supplied VLAN ID (CONFIG_NO_VLAN).
+	 * sae_clear_temp_data() is NULL-safe and clears sae->tmp, so this is
+	 * idempotent and the later ap_free_sta() path is unaffected.
+	 */
+	if (sta->sae)
+		sae_clear_temp_data(sta->sae);
+#endif /* CONFIG_NRC_LEAN_AP */
 	if ((!hapd->conf->ieee802_1x && !hapd->conf->wpa &&
 	     !hapd->conf->osen) ||
 	    sta->auth_alg == WLAN_AUTH_FILS_SK ||
@@ -6536,10 +6942,12 @@ static void handle_assoc_cb(struct hostapd_data *hapd,
 		 */
 		if (ap_sta_bind_vlan(hapd, sta) < 0)
 			return;
+#if !defined(CONFIG_NRC_STA_DIET) || !defined(CONFIG_NO_VLAN) /* NRC: per-STA diet */
 	} else if (sta->vlan_id) {
 		/* VLAN ID already set (e.g., by PMKSA caching), so bind STA */
 		if (ap_sta_bind_vlan(hapd, sta) < 0)
 			return;
+#endif /* NRC: per-STA diet, CONFIG_NO_VLAN */
 	}
 
 	hostapd_set_sta_flags(hapd, sta);

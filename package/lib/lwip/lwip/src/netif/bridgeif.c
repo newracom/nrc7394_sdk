@@ -279,21 +279,25 @@ bridgeif_send_to_port(bridgeif_private_t *br, struct pbuf *p, u8_t dstport_idx)
 static err_t
 bridgeif_send_to_ports(bridgeif_private_t *br, struct pbuf *p, bridgeif_portmask_t dstports)
 {
-  err_t err, ret_err = ERR_OK;
-  u8_t i;
+  err_t err, last_err = ERR_OK;
+  u8_t i, tried = 0, sent = 0;
   bridgeif_portmask_t mask = 1;
   BRIDGEIF_DECL_PROTECT(lev);
   BRIDGEIF_READ_PROTECT(lev);
   for (i = 0; i < BRIDGEIF_MAX_PORTS; i++, mask = (bridgeif_portmask_t)(mask << 1)) {
     if (dstports & mask) {
+      tried++;
       err = bridgeif_send_to_port(br, p, i);
-      if (err != ERR_OK) {
-        ret_err = err;
+      if (err == ERR_OK) {
+        sent++;
+      } else {
+        last_err = err;
       }
     }
   }
   BRIDGEIF_READ_UNPROTECT(lev);
-  return ret_err;
+  /* Fail only when every interface failed. */
+  return (tried && sent) ? ERR_OK : last_err;
 }
 
 /** Output function of the application port of the bridge (the one with an ip address).
@@ -352,8 +356,9 @@ bridgeif_input(struct pbuf *p, struct netif *netif)
   dst = (struct eth_addr *)p->payload;
   src = (struct eth_addr *)(((u8_t *)p->payload) + sizeof(struct eth_addr));
 
-  if ((src->addr[0] & 1) == 0) {
-    /* update src for all non-group addresses */
+  if ((src->addr[0] & 1) == 0 && !bridgeif_is_local_mac(br, src)) {
+    /* update src for all non-group addresses; never learn our own mac
+     * (the bridge shares WLAN1's) from a frame echoed back to a port */
     bridgeif_fdb_update_src(br->fdbd, src, port->port_num);
   }
 
@@ -532,17 +537,30 @@ bridgeif_add_port(struct netif *bridgeif, struct netif *portif)
 {
   bridgeif_private_t *br;
   bridgeif_port_t *port;
+  u8_t i;
 
   LWIP_ASSERT("bridgeif != NULL", bridgeif != NULL);
   LWIP_ASSERT("bridgeif->state != NULL", bridgeif->state != NULL);
   LWIP_ASSERT("portif != NULL", portif != NULL);
 
+  br = (bridgeif_private_t *)bridgeif->state;
+
+  /* Skip re-adding an existing port (e.g. Wi-Fi reconnect refires this) so it
+   * doesn't consume another slot. Must run before the flag check below, since
+   * a successful add clears portif's NETIF_FLAG_ETHARP as a side effect. */
+  for (i = 0; i < br->num_ports; i++) {
+    if (br->ports[i].port_netif == portif) {
+      LWIP_DEBUGF(BRIDGEIF_DEBUG | LWIP_DBG_ON,
+                  ("bridgeif_add_port: portif=%p already a member (port %d); skipping duplicate add\n",
+                   (void *)portif, i));
+      return ERR_OK;
+    }
+  }
+
   if (!(portif->flags & NETIF_FLAG_ETHARP) || !(portif->flags & NETIF_FLAG_ETHERNET)) {
     /* can only add ETHERNET/ETHARP interfaces */
     return ERR_VAL;
   }
-
-  br = (bridgeif_private_t *)bridgeif->state;
 
   if (br->num_ports >= br->max_ports) {
     return ERR_VAL;

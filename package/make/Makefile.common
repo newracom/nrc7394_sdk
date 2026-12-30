@@ -29,6 +29,31 @@ print_CFLAGS := $(CFLAGS)
 
 all: firmware
 
+#
+# make tracks timestamps, not flags. Change MAX_STA on the command line and
+# nothing recompiles - but MAX_STA sizes nrc_wpa_if::ap_sta[] in driver_nrc.h,
+# so half the objects would end up disagreeing with the other half about the
+# layout of a shared struct, and the failure lands at run time. Record the
+# defines this image was built with, and throw the objects away when they
+# change.
+#
+# Checked while the makefile is read, not as a prerequisite: with -j a
+# prerequisite would be free to delete the object directory while its siblings
+# are already compiling into it. The new record is written at once, so a build
+# that stops half way (an error, ^C) leaves objects and record in agreement; an
+# object directory without a record (from before this check) is rebuilt once.
+KNOBS_FILE := $(OBJ_PATH)/.knobs
+KNOBS_NOW  := $(shell printf '%s' '$(DEFINE)' | md5sum | cut -d' ' -f1)
+KNOBS_OLD  := $(shell cat $(KNOBS_FILE) 2>/dev/null)
+
+ifneq ($(KNOBS_OLD),$(KNOBS_NOW))
+ifneq ($(wildcard $(OBJ_PATH)),)
+$(info build flags changed, rebuilding $(OBJ_PATH))
+$(shell rm -rf $(OBJ_PATH))
+endif
+$(shell mkdir -p $(OBJ_PATH) && printf '%s' '$(KNOBS_NOW)' > $(KNOBS_FILE))
+endif
+
 firmware: $(OUT_PATH) $(OBJ_PATH) $(OBJS)
 	@echo "Link Script : $(LD_FILE)"
 	@echo "Linking $(OUT_PATH)/$(OUTPUT).elf"
@@ -38,8 +63,22 @@ ifneq ($(findstring lib, $(LINKOPT)), )
 else
 	@$(CC) $(LFLAGS) -o $(OUT_PATH)/$(OUTPUT).elf $(OBJS)
 endif
+	@if [ -f $(dir $(LD_CM_FILE))check_placement.py ]; then \
+		python3 $(dir $(LD_CM_FILE))check_placement.py $(LD_CM_FILE) $(OUT_PATH)/$(OUTPUT).map; \
+	fi
 	@echo "generating $(OUT_PATH)/$(OUTPUT).bin"
 	@$(CP) $(CPFLAGS) $(OUT_PATH)/$(OUTPUT).elf -R.xip -R.rom $(OUT_PATH)/$(OUTPUT).bin
+ifneq ($(FW_IMAGE_MAX),)
+	@sz=$$(wc -c < $(OUT_PATH)/$(OUTPUT).bin); if [ $$sz -gt $(FW_IMAGE_MAX) ]; then \
+		echo "ERROR: $(OUTPUT).bin is $$sz bytes, over the image limit of $(FW_IMAGE_MAX) (FW_IMAGE_MAX: the slot less its storage backup tail and the app's extra firmware areas)"; \
+		rm -f $(OUT_PATH)/$(OUTPUT).bin; exit 1; fi
+endif
+ifeq ($(JLINK_FW_INFO),y)
+	@echo "generating $(OUT_PATH)/$(OUTPUT)_fw_info.bin"
+	@python3 -c "import struct,sys,zlib; d=open(sys.argv[1],'rb').read(); open(sys.argv[2],'wb').write(struct.pack('<II',len(d),zlib.crc32(d)&0xFFFFFFFF))" $(OUT_PATH)/$(OUTPUT).bin $(OUT_PATH)/$(OUTPUT)_fw_info.bin
+else
+	@rm -f $(OUT_PATH)/$(OUTPUT)_fw_info.bin
+endif
 	@$(CP) $(CPFLAGS) $(OUT_PATH)/$(OUTPUT).elf -j .rom $(OUT_PATH)/$(OUTPUT)-rom.bin
 	@echo "generating $(OUT_PATH)/xip.bin"
 	@$(CP) $(CPFLAGS) $(OUT_PATH)/$(OUTPUT).elf -j .xip $(OUT_PATH)/xip.bin

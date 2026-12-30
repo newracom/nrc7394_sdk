@@ -32,6 +32,7 @@
 #include "pmksa_cache_auth.h"
 #include "wpa_auth_i.h"
 #include "wpa_auth_ie.h"
+#include "nrc_ap_tune.h"
 #if defined(NRC_WPA_SUPP)
 #include "system_recovery.h"
 #endif
@@ -70,6 +71,21 @@ static void wpa_group_put(struct wpa_authenticator *wpa_auth,
 			  struct wpa_group *group);
 static int ieee80211w_kde_len(struct wpa_state_machine *sm);
 static u8 * ieee80211w_kde_add(struct wpa_state_machine *sm, u8 *pos);
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+/* NRC: GTK rekey pacing, its run-time value (nrc_ap_tune.h) */
+static void wpa_group_pace_timeout(void *eloop_ctx, void *timeout_ctx);
+static unsigned int nrc_gtk_rekey_pace_ms = CONFIG_NRC_GTK_REKEY_PACE_MS;
+
+unsigned int wpa_auth_nrc_gtk_rekey_pace_ms(void)
+{
+	return nrc_gtk_rekey_pace_ms;
+}
+
+void wpa_auth_nrc_set_gtk_rekey_pace_ms(unsigned int ms)
+{
+	nrc_gtk_rekey_pace_ms = ms;
+}
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 
 static const u32 eapol_key_timeout_first = 100; /* ms */
 static const u32 eapol_key_timeout_subseq = 2000; /* ms */
@@ -217,6 +233,44 @@ int wpa_auth_for_each_sta(struct wpa_authenticator *wpa_auth,
 }
 
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+/*
+ * NRC diag. The root's usage fault came out of wpa_gtk_update()
+ * with a garbage group, called for a state machine whose station was gone.
+ * An eloop timeout for a state machine must find it on a live station;
+ * otherwise it is reported and dropped instead of stepping freed memory.
+ */
+#include "system_common.h"
+
+/* NRC7394 RAM (linker MEMORY RAM): every wpa_group lives in the heap there */
+#define APDIAG_RAM_START	0x10400000UL
+#define APDIAG_RAM_END	0x104CE000UL
+#define APDIAG_IN_RAM(p)	((unsigned long) (p) >= APDIAG_RAM_START && \
+			 (unsigned long) (p) < APDIAG_RAM_END)
+
+static struct wpa_authenticator *apdiag_wpa_auth;
+
+static int apdiag_sm_match(struct wpa_state_machine *sm, void *ctx)
+{
+	return sm == ctx;
+}
+
+static bool apdiag_sm_alive(struct wpa_state_machine *sm, const char *who)
+{
+	static unsigned int stale;
+
+	if (!apdiag_wpa_auth ||
+	    wpa_auth_for_each_sta(apdiag_wpa_auth, apdiag_sm_match, sm))
+		return true;
+	stale++;
+	if (stale <= 16 || !(stale & 63))
+		system_printf("[APDIAG] %s: sm %p is on no station, skipped (total %u)\n",
+			      who, sm, stale);
+	return false;
+}
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
+
+
 int wpa_auth_for_each_auth(struct wpa_authenticator *wpa_auth,
 			   int (*cb)(struct wpa_authenticator *a, void *ctx),
 			   void *cb_ctx)
@@ -362,6 +416,10 @@ static void wpa_rekey_ptk(void *eloop_ctx, void *timeout_ctx)
 	struct wpa_authenticator *wpa_auth = eloop_ctx;
 	struct wpa_state_machine *sm = timeout_ctx;
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (!apdiag_sm_alive(sm, "rekey_ptk"))
+		return;
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	wpa_auth_logger(wpa_auth, sm->addr, LOGGER_DEBUG, "rekeying PTK");
 	wpa_request_new_ptk(sm);
 	wpa_sm_step(sm);
@@ -395,6 +453,23 @@ static void wpa_auth_pmksa_free_cb(struct rsn_pmksa_cache_entry *entry,
 	struct wpa_authenticator *wpa_auth = ctx;
 	wpa_auth_for_each_sta(wpa_auth, wpa_auth_pmksa_clear_cb, entry);
 }
+
+
+#ifdef CONFIG_NRC_LEAN_AP
+static int wpa_auth_sta_addr_cb(struct wpa_state_machine *sm, void *ctx)
+{
+	return os_memcmp(sm->addr, ctx, ETH_ALEN) == 0;
+}
+
+
+/* NRC: a full PMKSA cache drops a departed station's entry first */
+static int wpa_auth_pmksa_in_use_cb(const u8 *spa, void *ctx)
+{
+	struct wpa_authenticator *wpa_auth = ctx;
+
+	return wpa_auth_for_each_sta(wpa_auth, wpa_auth_sta_addr_cb, (void *) spa);
+}
+#endif /* CONFIG_NRC_LEAN_AP */
 
 
 static int wpa_group_init_gmk_and_counter(struct wpa_authenticator *wpa_auth,
@@ -523,6 +598,9 @@ struct wpa_authenticator * wpa_init(const u8 *addr,
 		os_free(wpa_auth);
 		return NULL;
 	}
+#ifdef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
+	pmksa_cache_auth_set_in_use_cb(wpa_auth->pmksa, wpa_auth_pmksa_in_use_cb);
+#endif /* CONFIG_NRC_LEAN_AP */
 
 #ifdef CONFIG_IEEE80211R_AP
 	wpa_auth->ft_pmk_cache = wpa_ft_pmk_cache_init();
@@ -557,6 +635,9 @@ struct wpa_authenticator * wpa_init(const u8 *addr,
 	}
 #endif /* CONFIG_P2P */
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	apdiag_wpa_auth = wpa_auth;
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	return wpa_auth;
 }
 
@@ -584,8 +665,16 @@ void wpa_deinit(struct wpa_authenticator *wpa_auth)
 {
 	struct wpa_group *group, *prev;
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (apdiag_wpa_auth == wpa_auth)
+		apdiag_wpa_auth = NULL;
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	eloop_cancel_timeout(wpa_rekey_gmk, wpa_auth, NULL);
 	eloop_cancel_timeout(wpa_rekey_gtk, wpa_auth, NULL);
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	/* NRC: GTK rekey pacing */
+	eloop_cancel_timeout(wpa_group_pace_timeout, wpa_auth, NULL);
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 
 	pmksa_cache_auth_deinit(wpa_auth->pmksa);
 
@@ -1484,6 +1573,10 @@ static void wpa_send_eapol_timeout(void *eloop_ctx, void *timeout_ctx)
 	struct wpa_authenticator *wpa_auth = eloop_ctx;
 	struct wpa_state_machine *sm = timeout_ctx;
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (!apdiag_sm_alive(sm, "eapol_timeout"))
+		return;
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	sm->pending_1_of_4_timeout = 0;
 	wpa_auth_logger(wpa_auth, sm->addr, LOGGER_DEBUG, "EAPOL-Key timeout");
 	sm->TimeoutEvt = true;
@@ -2000,6 +2093,14 @@ SM_STATE(WPA_PTK, AUTHENTICATION)
 static void wpa_group_ensure_init(struct wpa_authenticator *wpa_auth,
 				  struct wpa_group *group)
 {
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	/* the GMK/Counter writes below come before wpa_gtk_update()'s check */
+	if (!APDIAG_IN_RAM(wpa_auth) || !APDIAG_IN_RAM(group)) {
+		system_printf("[APDIAG] group_ensure_init bad: auth %p group %p - skipped\n",
+			      wpa_auth, group);
+		return;
+	}
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	if (group->first_sta_seen)
 		return;
 	/*
@@ -2147,6 +2248,31 @@ SM_STATE(WPA_PTK, INITPMK)
 	 * be good workaround for this issue. */
 	wpa_auth_set_eapol(sm->wpa_auth, sm->addr, WPA_EAPOL_keyRun, false);
 }
+
+
+#if defined(CONFIG_SAE) && defined(CONFIG_NRC_LEAN_AP)
+/*
+ * NRC: an SAE station's sae_data goes when it is authorized
+ * (ap_sta_set_authorized()), so get_psk() has no SAE PMK for a reassociation
+ * without a new authentication and without a cached PMKID. Upstream takes
+ * sae->pmk there; sm->PMK is that same PMK - INITPSK copied it for the 4-way
+ * that authorized the station, and a new SAE replaces it the same way before
+ * its own 4-way. All-zero is a fast connect restored station whose PMK was not
+ * saved: no PMK.
+ */
+static int wpa_auth_sae_pmk_kept(struct wpa_state_machine *sm)
+{
+	unsigned int i;
+	u8 any = 0;
+
+	if (!wpa_auth_uses_sae(sm) || sm->auth_alg != WLAN_AUTH_SAE ||
+	    sm->pmk_len == 0 || sm->pmk_len > sizeof(sm->PMK))
+		return 0;
+	for (i = 0; i < sm->pmk_len; i++)
+		any |= sm->PMK[i];
+	return any != 0;
+}
+#endif /* CONFIG_SAE && CONFIG_NRC_LEAN_AP */
 
 
 SM_STATE(WPA_PTK, INITPSK)
@@ -3703,6 +3829,15 @@ SM_STATE(WPA_PTK, PTKINITDONE)
 #ifdef CONFIG_IEEE80211R_AP
 	wpa_ft_push_pmk_r1(sm->wpa_auth, sm->addr);
 #endif /* CONFIG_IEEE80211R_AP */
+
+#ifdef CONFIG_NRC_LEAN_AP
+	/* NRC: the EAPOL-Key copy kept for MIC verification is not read again
+	 * once the handshake is done (the next received EAPOL-Key replaces it).
+	 * Free it now instead of holding ~100 B per STA for the association. */
+	os_free(sm->last_rx_eapol_key);
+	sm->last_rx_eapol_key = NULL;
+	sm->last_rx_eapol_key_len = 0;
+#endif /* CONFIG_NRC_LEAN_AP */
 }
 
 
@@ -3776,6 +3911,10 @@ SM_STEP(WPA_PTK)
 #ifdef CONFIG_SAE
 		} else if (wpa_auth_uses_sae(sm) && sm->pmksa) {
 			SM_ENTER(WPA_PTK, PTKSTART);
+#ifdef CONFIG_NRC_LEAN_AP /* NRC: lean AP */
+		} else if (wpa_auth_sae_pmk_kept(sm)) {
+			SM_ENTER(WPA_PTK, PTKSTART);
+#endif /* CONFIG_NRC_LEAN_AP */
 #endif /* CONFIG_SAE */
 		} else {
 			wpa_auth_logger(wpa_auth, sm->addr, LOGGER_INFO,
@@ -4013,6 +4152,15 @@ SM_STATE(WPA_PTK_GROUP, REKEYESTABLISHED)
 			MAC2STR(sm->addr));
 	}
 #endif
+
+#ifdef CONFIG_NRC_LEAN_AP
+	/* NRC: the EAPOL-Key copy kept for MIC verification is not read again
+	 * once the handshake is done (the next received EAPOL-Key replaces it).
+	 * Free it now instead of holding ~100 B per STA for the association. */
+	os_free(sm->last_rx_eapol_key);
+	sm->last_rx_eapol_key = NULL;
+	sm->last_rx_eapol_key_len = 0;
+#endif /* CONFIG_NRC_LEAN_AP */
 }
 
 
@@ -4064,12 +4212,34 @@ SM_STEP(WPA_PTK_GROUP)
 }
 
 
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+static int __attribute__((noinline))
+wpa_gtk_update(struct wpa_authenticator *wpa_auth, struct wpa_group *group)
+#else
 static int wpa_gtk_update(struct wpa_authenticator *wpa_auth,
 			  struct wpa_group *group)
+#endif
 {
 	struct wpa_auth_config *conf = &wpa_auth->conf;
 	int ret = 0;
 	size_t len;
+
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (!APDIAG_IN_RAM(wpa_auth) || !APDIAG_IN_RAM(group) ||
+	    group->GTK_len > WPA_GTK_MAX_LEN ||
+	    group->GN < 1 || group->GN > 2 ||
+	    (conf->ieee80211w != NO_MGMT_FRAME_PROTECTION &&
+	     (group->GN_igtk < 4 || group->GN_igtk > 5))) {
+		system_printf("[APDIAG] gtk_update bad: from %p auth %p group %p",
+			      __builtin_return_address(0), wpa_auth, group);
+		if (APDIAG_IN_RAM(group))
+			system_printf(" len %u GN %d GN_igtk %d",
+				      (unsigned int) group->GTK_len,
+				      group->GN, group->GN_igtk);
+		system_printf(" - skipped\n");
+		return -1;
+	}
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 
 	os_memcpy(group->GNonce, group->Counter, WPA_NONCE_LEN);
 	inc_byte_array(group->Counter, WPA_NONCE_LEN);
@@ -4159,9 +4329,150 @@ static int wpa_group_update_sta(struct wpa_state_machine *sm, void *ctx)
 	sm->group->GKeyDoneStations++;
 	sm->GUpdateStationKeys = true;
 
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	/* NRC: a rekey round (wpa_group_setkeys) leaves the step, and so the
+	 * Group M1, to wpa_group_pace_timeout(); a single station (WNM-Sleep
+	 * exit, ctx NULL) is stepped at once as before. */
+	if (ctx) {
+		sm->GUpdatePaced = true;
+		return 0;
+	}
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 	wpa_sm_step(sm);
 	return 0;
 }
+
+
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+/*
+ * NRC: GTK rekey pacing. A rekey round used to send every station's Group M1
+ * from the one loop of wpa_group_setkeys(): with ~150 stations the frames,
+ * their TX buffers and the EAPOL events of the answers all come at once and
+ * exhaust the heap. One eloop timeout per authenticator steps one marked
+ * station every CONFIG_NRC_GTK_REKEY_PACE_MS instead. Nothing is held per
+ * station but the mark: a station that leaves takes its mark with it, and
+ * GKeyDoneStations counts the marked stations exactly as before, so the
+ * group completes (SETKEYSDONE) when the last of them answers or fails.
+ * A new round while one is paced marks every station again and the same
+ * timeout goes on: the M1 a station gets carries the GTK of the moment.
+ */
+static int wpa_group_pace_next(struct wpa_state_machine *sm, void *ctx)
+{
+	struct wpa_state_machine **next = ctx;
+
+	if (!sm->GUpdatePaced)
+		return 0;
+	sm->GUpdatePaced = false;
+	/* its update was cancelled, or its M1 went out already (an EAPOL
+	 * event stepped it): nothing to send, no time slot taken */
+	if (!sm->GUpdateStationKeys ||
+	    sm->wpa_ptk_group_state != WPA_PTK_GROUP_IDLE)
+		return 0;
+	*next = sm;
+	return 1;
+}
+
+
+/*
+ * The timeout registered: true. Not (no heap for it): the round stalls, not
+ * floods - the caller steps the one station it has, and the next step of
+ * any state machine (an EAPOL-Key in, a retransmit) tries again
+ * (wpa_group_pace_retry()). One console line a stall.
+ */
+static bool wpa_group_pace_arm(struct wpa_authenticator *wpa_auth,
+			       unsigned int ms)
+{
+	if (eloop_register_timeout(ms / 1000, (ms % 1000) * 1000,
+				   wpa_group_pace_timeout, wpa_auth, NULL) == 0) {
+		wpa_auth->pace_stalled = false;
+		return true;
+	}
+#if defined(NRC_WPA_SUPP)
+	if (!wpa_auth->pace_stalled)
+		system_printf("[WPA] GTK rekey: pacing timeout not registered, "
+			      "retried at the next EAPOL-Key\n");
+#endif
+	wpa_auth->pace_stalled = true;
+	return false;
+}
+
+
+/* one marked station stepped now: true if there was one */
+static bool wpa_group_pace_step_one(struct wpa_authenticator *wpa_auth)
+{
+	struct wpa_state_machine *sm = NULL;
+
+	wpa_auth_for_each_sta(wpa_auth, wpa_group_pace_next, &sm);
+	if (!sm)
+		return false;
+	wpa_sm_step(sm);
+	return true;
+}
+
+
+static void wpa_group_pace_timeout(void *eloop_ctx, void *timeout_ctx)
+{
+	struct wpa_authenticator *wpa_auth = eloop_ctx;
+	struct wpa_state_machine *sm = NULL;
+
+	wpa_auth_for_each_sta(wpa_auth, wpa_group_pace_next, &sm);
+	if (!sm)
+		return;
+	wpa_group_pace_arm(wpa_auth, nrc_gtk_rekey_pace_ms);
+	wpa_sm_step(sm);
+}
+
+
+/* wpa_sm_step(), a stalled round: its timeout again (a lock it could not
+ * take counts as registered - never two chains) */
+static void wpa_group_pace_retry(struct wpa_authenticator *wpa_auth)
+{
+	if (eloop_is_timeout_registered(wpa_group_pace_timeout, wpa_auth, NULL) != 0) {
+		wpa_auth->pace_stalled = false;
+		return;
+	}
+	wpa_group_pace_arm(wpa_auth, nrc_gtk_rekey_pace_ms);
+}
+
+
+static void wpa_group_pace_start(struct wpa_authenticator *wpa_auth,
+				 struct wpa_group *group)
+{
+	if (!group->GKeyDoneStations)
+		return;
+	/* on the console (wpa_printf() is compiled out): one line a round */
+#if defined(NRC_WPA_SUPP)
+	system_printf("[WPA] GTK rekey: Group M1 to %d station(s), one every %d ms\n",
+		      group->GKeyDoneStations, (int)nrc_gtk_rekey_pace_ms);
+#endif
+	/* a round again before the last one was done: its start stays */
+	if (!wpa_auth->pace_n)
+		os_get_reltime(&wpa_auth->pace_t0);
+	wpa_auth->pace_n = group->GKeyDoneStations;
+	/* a round in progress keeps its pace; a lock not taken (-1) counts as
+	 * registered */
+	if (eloop_is_timeout_registered(wpa_group_pace_timeout, wpa_auth, NULL) == 0 &&
+	    !wpa_group_pace_arm(wpa_auth, 0))
+		wpa_group_pace_step_one(wpa_auth);
+}
+
+
+/* SETKEYSDONE: the round's end on the console */
+static void wpa_group_pace_done(struct wpa_authenticator *wpa_auth)
+{
+	struct os_reltime now, d;
+
+	if (!wpa_auth->pace_n)
+		return;
+	os_get_reltime(&now);
+	os_reltime_sub(&now, &wpa_auth->pace_t0, &d);
+#if defined(NRC_WPA_SUPP)
+	system_printf("[WPA] GTK rekey done: %u station(s), %lu ms\n", wpa_auth->pace_n,
+		      (unsigned long)(d.sec * 1000 + d.usec / 1000));
+#endif
+	wpa_auth->pace_n = 0;
+}
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 
 
 #ifdef CONFIG_WNM_AP
@@ -4335,6 +4646,9 @@ static void wpa_group_setkeys(struct wpa_authenticator *wpa_auth,
 	wpa_auth_for_each_sta(wpa_auth, wpa_group_update_sta, group);
 	wpa_printf(MSG_DEBUG, "wpa_group_setkeys: GKeyDoneStations=%d",
 		   group->GKeyDoneStations);
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	wpa_group_pace_start(wpa_auth, group); /* NRC: GTK rekey pacing */
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 }
 
 
@@ -4409,6 +4723,9 @@ static int wpa_group_setkeysdone(struct wpa_authenticator *wpa_auth,
 		   group->vlan_id);
 	group->changed = true;
 	group->wpa_group_state = WPA_GROUP_SETKEYSDONE;
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	wpa_group_pace_done(wpa_auth); /* NRC: GTK rekey pacing */
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 
 	if (wpa_group_config_group_keys(wpa_auth, group) < 0) {
 		wpa_group_fatal_failure(wpa_auth, group);
@@ -4479,6 +4796,11 @@ static int wpa_sm_step(struct wpa_state_machine *sm)
 		wpa_free_sta_sm(sm);
 		return 1;
 	}
+#ifdef CONFIG_NRC_GTK_REKEY_PACE_MS
+	/* NRC: GTK rekey pacing - a stalled round's timeout again */
+	if (sm->wpa_auth->pace_stalled)
+		wpa_group_pace_retry(sm->wpa_auth);
+#endif /* CONFIG_NRC_GTK_REKEY_PACE_MS */
 	return 0;
 }
 
@@ -4486,6 +4808,11 @@ static int wpa_sm_step(struct wpa_state_machine *sm)
 static void wpa_sm_call_step(void *eloop_ctx, void *timeout_ctx)
 {
 	struct wpa_state_machine *sm = eloop_ctx;
+
+#if defined(INCLUDE_AP_MANY_STA_DIAG)
+	if (!apdiag_sm_alive(sm, "sm_call_step"))
+		return;
+#endif /* INCLUDE_AP_MANY_STA_DIAG */
 	wpa_sm_step(sm);
 }
 
@@ -5412,6 +5739,23 @@ int wpa_auth_rekey_gtk(struct wpa_authenticator *wpa_auth)
 		return -1;
 	eloop_cancel_timeout(wpa_rekey_gtk, wpa_auth, NULL);
 	return eloop_register_timeout(0, 0, wpa_rekey_gtk, wpa_auth, NULL);
+}
+
+/* NRC: the running authenticator's GTK rekey period: the first round sec
+ * from now, then every sec (wpa_rekey_gtk() takes it again). The start-up
+ * floor (ap.c, CCMP) is not applied here. */
+int wpa_auth_set_group_rekey(struct wpa_authenticator *wpa_auth, int sec)
+{
+	if (!wpa_auth || sec <= 0)
+		return -1;
+	wpa_auth->conf.wpa_group_rekey = sec;
+	eloop_cancel_timeout(wpa_rekey_gtk, wpa_auth, NULL);
+	return eloop_register_timeout(sec, 0, wpa_rekey_gtk, wpa_auth, NULL);
+}
+
+int wpa_auth_get_group_rekey(struct wpa_authenticator *wpa_auth)
+{
+	return wpa_auth ? wpa_auth->conf.wpa_group_rekey : -1;
 }
 #endif
 

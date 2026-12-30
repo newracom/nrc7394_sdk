@@ -1,0 +1,116 @@
+sample_tpc - TX Power Control (TPC) test application for NRC7394 standalone
+
+1. Roles
+   One sample, three roles. Every image contains all three roles.
+   The role is TPC_ROLE in wifi_user_config.h, overridden by the NVS key "tpc_role" (see 2a).
+
+   TPC_ROLE  Role    TPC side                        Traffic
+   0         STA     power control (own TX power)    sends UDP to NRC_REMOTE_ADDRESS:NRC_REMOTE_PORT
+   1         SoftAP  SNR feedback to its STAs         receives UDP on NRC_REMOTE_PORT, counts packets
+   2         Relay   both: STA vif (upstream, power  forwards leaf STA traffic (bridge)
+                     control) + AP vif (feedback)
+
+   On a relay TPC is not per vif: enabling it enables both the AP and the STA vif.
+
+   Typical pairs
+   - STA  <-> any HaLow AP (HM AP or a sample_tpc SoftAP)
+   - STA  <-> sample_tpc SoftAP: defaults already match (SoftAP IP 192.168.200.1 = STA destination)
+   - leaf STA (sample_tpc STA, STR_SSID = TPC_RELAY_SSID) <-> sample_tpc Relay <-> upstream AP
+
+2. Build
+   make select target=nrc7394.standalone APP_NAME=sample_tpc
+   make
+   Output: out/nrc7394/standalone_xip/sample_tpc/nrc7394_standalone_xip_sample_tpc_4M.bin
+
+   The firmware must be built with CONFIG_TPC=y (default in make/Makefile.nrc7394.standalone).
+   Defaults are compile-time (wifi_user_config.h); the NVS keys in 2a override some of them.
+
+2a. Select the role with NVS (UART console, no rebuild)
+   nvs show                     list all NVS keys and values
+   nvs get_u8 tpc_role          show the role key
+   nvs set_u8 tpc_role <0-2>    0 STA, 1 SoftAP, 2 Relay; reset the board to apply
+   nvs delete tpc_role          go back to TPC_ROLE from the build
+   nvs set_u8 tpc_4addr <0|1>   SoftAP 4-address off/on; reset to apply ("show 4addr" to check)
+   nvs set_u8 tpc_on <0|1>      TPC off/on instead of TX_POWER_CONTROL; reset to apply
+   nvs delete tpc_on            go back to TX_POWER_CONTROL from the build
+   nvs set_u32 tpc_report_ms <ms>  report (set tpc show/stats) period, 0 = off; reset to apply
+   nvs delete tpc_report_ms     go back to TPC_REPORT_INTERVAL_MS from the build
+   nvs delete tpc_4addr         go back to TPC_SOFTAP_4ADDR from the build
+   The first boot line shows the source: role=SoftAP (nvs tpc_role) or role=STA (build).
+   NVS keys used by wifi_common (ssid, wifi_security, wifi_password, wifi_channel, ...) also
+   override wifi_user_config.h on cold boot. Check "nvs show" on boards that ran other samples.
+   TPC_RELAY_*, TPC_SOFTAP_IP and the other TPC_* options have no NVS key.
+   "nvs erase" removes every key in the namespace; "nvs reset" erases the partition and reboots.
+
+3. TPC enable
+   TX_POWER_CONTROL 1 (ON) / 0 (OFF). Build one image per setting for an ON/OFF comparison.
+   nrc_wifi_set_tpc() is called before connect (STA) or before SoftAP start (SoftAP / Relay AP).
+   TPC becomes active only if the peer also supports TPC.
+
+4. Options (defaults in sample_tpc.h, override with #define in wifi_user_config.h)
+   TPC_ROLE                0 STA / 1 SoftAP / 2 Relay (NVS "tpc_role" overrides)
+   TPC_SOFTAP_IP           SoftAP: own IP (default 192.168.200.1)
+   TPC_SOFTAP_4ADDR        SoftAP: 4-address on/off (default 1; a relay needs it). NVS "tpc_4addr" overrides
+   TPC_SOFTAP_CHANNEL      SoftAP: channel in 0.1 MHz units (9085 = 908.5 MHz), 0 = ACS. Used when
+                           NVS wifi_channel is not set; never applied to a STA, so the same image
+                           works for any role picked with NVS tpc_role.
+   TPC_TEST_MODE           STA only. 0: active, periodic UDP TX
+                           1: NON-TIM deep sleep, burst per wake (sleep = NRC_WIFI_PS_SLEEP_TIME_DEFAULT)
+                           2: TIM deep sleep, burst per wake (idle = NRC_WIFI_PS_IDLE_TIMEOUT_DEFAULT)
+   TPC_PAYLOAD_SIZE        STA: UDP payload in bytes (default 100)
+   TPC_SEND_INTERVAL_MS    STA: gap between UDP packets (default 100)
+   TPC_SEND_COUNT          STA mode 0: short check, one line per packet, then "iperf test ready" and idle
+                           (default 10, 0 = send forever); mode 1/2: packets per wake (default 1)
+   TPC_IPERF_BANDWIDTH     iperf -b printed in the ready message (default "4M")
+   TPC_IPERF_TIME          iperf -t printed in the ready message (default 120)
+   TPC_REPORT_INTERVAL_MS  TPC state report period (default 5000, 0 = off), also while the STA idles
+                           after "iperf test ready". NVS "tpc_report_ms" overrides. Not used in STA mode 1/2
+   TPC_REPORT_CLI          1: the report also runs "set tpc show" (+ "set tpc stats" with a STA vif)
+   TPC_DEBUG_LEVEL         cold boot runs "set tpc debug on <level>" if > 0
+   TPC_SET_AFTER_CONNECT   STA only. 1: call nrc_wifi_set_tpc() after connect (API order check)
+   TPC_RELAY_SSID          Relay: SSID of the downstream AP (default "halow_tpc_relay")
+   TPC_RELAY_SECURE        Relay: security of the downstream AP (default NRC_WIFI_SECURE)
+   TPC_RELAY_PASSWORD      Relay: password of the downstream AP (default NRC_WIFI_PASSWORD)
+
+   Relay uses two settings: STR_SSID / NRC_WIFI_SECURE / NRC_WIFI_PASSWORD for the relay STA
+   (upstream AP) and TPC_RELAY_* for the relay AP. Channel and bandwidth follow the upstream AP.
+   The relay does not recover from a lost upstream link; reset it.
+
+   Invalid combinations (power save or TPC_SET_AFTER_CONNECT on a non-STA role) stop the build.
+   If the role comes from NVS, these options are ignored with a warning at boot.
+
+5. Report lines
+   [TPC] STA(vif<n>) <tag>: tpc=<0|1> cfg_txpwr=<dBm> tx_mcs=<n> rx_mcs=<n> rssi=<dBm> snr=<dB>
+   [TPC] AP(vif<n>) <tag>: tpc=<0|1> cfg_txpwr=<dBm> sta=<count>
+   [TPC]   aid=<n> <mac> rssi=<dBm> snr=<dB> tx_mcs=<n> rx_mcs=<n>      (one line per associated STA)
+
+   tpc   : nrc_wifi_get_tpc(). STA vif: 1 when TPC is active with the associated AP
+   cfg_txpwr : nrc_wifi_get_tx_power(), the configured TX power. TPC does not change it:
+               use "set tpc show" / "set tpc stats" (txp last/avg) for the applied power.
+   SoftAP tag : rx=<total> (+<since last report>) bytes=<total>
+
+5a. Current measurement with iperf
+   Example setup: US, 908.5 MHz (TPC_SOFTAP_CHANNEL 9085), 1 MHz BW, WPA3-SAE,
+   uplink UDP for 120 s.
+   The built-in iperf is iperf2 style (iperf3 needs CONFIG_IPERF3=y); use iperf 2.x on a Linux AP.
+   1. STA boots, sends 10 UDP packets, prints "===== iperf test ready =====" and idles
+   2. server (SoftAP or AP): iperf -s -u
+   3. STA: iperf -c 192.168.200.1 -u -b 4M -t 120   (current meter on the STA)
+   4. TPC off/on: nvs set_u8 tpc_on 0|1, reset, repeat
+   The STA prints the TPC report every tpc_report_ms while idle. For a quiet measurement window use
+   nvs set_u32 tpc_report_ms 0 (or a long period) and read set tpc stats by hand.
+   Mode 0 has no power save: the STA stays awake (no deep sleep, no modem sleep calls).
+
+6. Notes for current measurement
+   - Set TPC_REPORT_CLI 0 and TPC_DEBUG_LEVEL 0. UART output keeps the device awake longer.
+   - "set tpc debug off" clears the TPC stats counters. Read "set tpc stats" first.
+   - Deep sleep modes restore the connection on wake without calling wifi_init(), so
+     nrc_wifi_set_tpc() runs only on cold boot and the TPC state is restored from retention.
+   - The GPIO sleep setup in tpc_sta.c is for the NRC7394 EVK. Adjust it for the target board.
+
+7. Files
+   sample_tpc.h     options, role definitions, prototypes
+   sample_tpc.c     user_init, role dispatch, report and CLI helpers
+   tpc_sta.c        STA role (UDP TX, power save)
+   tpc_softap.c     SoftAP role (UDP receiver)
+   tpc_relay.c      Relay role (bridge, same AP start sequence as sample_wifi_relay)

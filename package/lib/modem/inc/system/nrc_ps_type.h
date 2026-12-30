@@ -72,6 +72,11 @@ typedef enum {
 } POWER_SAVE_TIM_MODE;
 
 #define ATTR_RETENTION_INFO		__attribute__((section(".retention_info")))
+/* Bytes of the RETENTION_INFO region of the nrc7394 standalone linker scripts
+ * (system/nrc7394/cm3_standalone_xip*.ld: LENGTH = 17K - UCODE_HDR_SIZE 16).
+ * nrc_ps_api.c asserts struct retention_info fits; tool/nullapp_check.py
+ * fails when a map's RETENTION_INFO length differs from this. */
+#define RETENTION_INFO_LEN		(17 * 1024 - 16)
 
 /* function prototype for scheduled callbacks */
 typedef void (*scheduled_callback)();
@@ -106,8 +111,11 @@ struct ret_schedule_info {
 	uint8_t scheduled:3;
 	/* Whether the wake up after GPIO interrupt requires network support */
 	uint8_t gpio_net_init:1;
+	uint16_t magic;				/* valid when PS_SCHEDULE_MAGIC */
 } __attribute__ ((packed));
 #define RET_SCHEDULE_INFO_SIZE sizeof(struct ret_schedule_info)
+/* Bump this when the struct above changes, so an older FW's bytes are rejected. */
+#define PS_SCHEDULE_MAGIC 0x7394
 #endif /* INCLUDE_PS_SCHEDULE */
 
 #endif /*__NRC_PS_TYPE_H__*/

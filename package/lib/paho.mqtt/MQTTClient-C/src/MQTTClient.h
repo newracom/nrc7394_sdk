@@ -144,6 +144,15 @@ typedef struct MQTTClient
  */
 DLLExport void MQTTClientInit(MQTTClient* client, Network* network, unsigned int command_timeout_ms,
 		unsigned char* sendbuf, size_t sendbuf_size, unsigned char* readbuf, size_t readbuf_size);
+DLLExport int MQTTClientDeinit(MQTTClient* client);
+
+#if defined(NRC_MQTT_TLS_RECOVERY)
+/* Rebind the retained broker subscriptions before reading from the restored
+ * session. The required topics come first in the supplied array. */
+int MQTTResumeRetained(MQTTClient *client, int timeout_ms,
+                      const char *const topics[], size_t required_count,
+                      size_t topic_count, messageHandler handler);
+#endif
 
 /** MQTT Connect - send an MQTT connect packet down the network and wait for a Connack
  *  The nework object must be connected to the network endpoint before calling this
@@ -183,6 +192,10 @@ DLLExport int MQTTSetMessageHandler(MQTTClient* c, const char* topicFilter, mess
  *  @return success code
  */
 DLLExport int MQTTSubscribe(MQTTClient* client, const char* topicFilter, enum QoS, messageHandler);
+
+/** MQTT Subscribe - subscribe to multiple topic filters in one request. */
+DLLExport int MQTTSubscribeMany(MQTTClient* client, int count,
+        const char* topicFilters[], enum QoS qos, messageHandler);
 
 /** MQTT Subscribe - send an MQTT subscribe packet and wait for suback before returning.
  *  @param client - the client object to use

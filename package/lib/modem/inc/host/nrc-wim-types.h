@@ -486,7 +486,7 @@ struct s1g_channel_table {
 	uint8_t s1g_freq_index;			// s1g channel index
 	uint8_t chan_spacing; 		// bandwidth
 	uint8_t cca_level_type;
-	uint8_t global_oper_class;
+	uint8_t oper_class;
 	int8_t offset;				// for 1MHz bandwidth alignment
 	int8_t primary_loc;			// for 1MHz bandwidth alignment
 };
@@ -756,7 +756,8 @@ struct wim_drv_info_param {
 	uint32_t supported_ch_width	:2;
 	uint32_t ps_pretend_flag	:1;
 	uint32_t sub_xtal_bypass	:1;
-	uint32_t reserved			:10;
+	uint32_t raw				:1;
+	uint32_t reserved			:9;
 	uint32_t vendor_oui;
 	uint32_t deepsleep_gpio_dir;
 	uint32_t deepsleep_gpio_out;
@@ -771,6 +772,7 @@ struct wim_drv_info_param {
 	uint8_t auth_control_ti_min;
 	uint8_t auth_control_ti_max;
 	int8_t loc_1m_prim_ch;
+	bool twt_sp_only;
 } __packed;
 WIM_DECLARE(wim_drv_info);
 

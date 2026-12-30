@@ -126,6 +126,10 @@ bool		umac_s1g_config_get_twtrequester_support();
 void		umac_s1g_config_set_twtgrouping_support(bool group);
 bool		umac_s1g_config_get_twtgrouping_support();
 
+// RAW
+void		umac_s1g_config_set_raw_support(bool raw);
+bool		umac_s1g_config_get_raw_support();
+
 // AMPDU Support
 void		umac_s1g_config_set_ampdu_support(bool ampdu);
 bool		umac_s1g_config_get_ampdu_support();
@@ -220,6 +224,11 @@ void		umac_s1g_config_set_centralized_auth_control(bool enable);
 void		umac_s1g_config_set_distributed_auth_control(bool enable);
 bool		umac_s1g_config_get_centralized_auth_control();
 bool		umac_s1g_config_get_distributed_auth_control();
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+void		umac_s1g_config_set_tx_power_control(bool enable);
+bool		umac_s1g_config_get_tx_power_control();
+#endif
+
 #else /* defined(INCLUDE_S1G_CONFIG) */
 static inline void umac_s1g_config_init() {}
 static inline void umac_s1g_config_load(int8_t vif_id, MAC_STA_TYPE type){}
@@ -249,6 +258,8 @@ static inline void umac_s1g_config_set_twtresponder_support(bool twt){}
 static inline bool umac_s1g_config_get_twtresponder_support(){return false;}
 static inline void umac_s1g_config_set_twtrequester_support(bool twt){}
 static inline bool umac_s1g_config_get_twtrequester_support(){return false;}
+static inline void umac_s1g_config_set_raw_support(bool raw){}
+static inline bool umac_s1g_config_get_raw_support(){return false;}
 static inline void umac_s1g_config_set_ampdu_support(bool ampdu){}
 static inline bool umac_s1g_config_get_ampdu_support(){return false;}
 static inline void umac_s1g_config_set_color(uint8_t color){}
@@ -298,5 +309,10 @@ static inline void umac_s1g_config_set_centralized_auth_control(bool enable) {};
 static inline void umac_s1g_config_set_distributed_auth_control(bool enable) {};
 static inline bool umac_s1g_config_get_centralized_auth_control() {return false;}
 static inline bool umac_s1g_config_get_distributed_auth_control() {return false;}
+#if defined(INCLUDE_TPC_BY_NORMAL_ACK)
+static inline void umac_s1g_config_set_tx_power_control( bool enable) {}
+static inline bool umac_s1g_config_get_tx_power_control() {return false;}
+#endif
+
 #endif /* defined(INCLUDE_S1G_CONFIG) */
 #endif /* UMAC_S1G_CONFIG_H */

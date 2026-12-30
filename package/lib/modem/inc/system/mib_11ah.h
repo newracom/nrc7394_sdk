@@ -30,6 +30,14 @@
 #endif /* defined(INCLUDE_TWT_SUPPORT) */
 #endif /* dot11TWTGroupingSupport */
 
+#if !defined(dot11RAWOperationActivated)
+#if defined(INCLUDE_RAW_SUPPORT)
+#define dot11RAWOperationActivated				1
+#else
+#define dot11RAWOperationActivated				0
+#endif /* defined(INCLUDE_RAW_SUPPORT) */
+#endif /* dot11RAWOperationActivated) */
+
 #if !defined(dot11AMPDUImplemented)
 #define dot11AMPDUImplemented 					1
 #endif /* dot11AMPDUImplemented */
