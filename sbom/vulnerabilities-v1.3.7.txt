@@ -1,0 +1,23 @@
+NAME     INSTALLED  FIXED IN         TYPE            VULNERABILITY   SEVERITY  EPSS         RISK   
+mbedtls  2.16.6     3.6.4            UnknownPackage  CVE-2025-47917  Critical  2.8% (87th)  2.5    
+iperf    3.0.11     3.14             UnknownPackage  CVE-2023-38403  High      2.0% (81st)  1.5    
+mbedtls  2.16.6                      UnknownPackage  CVE-2021-43666  High      2.1% (82nd)  1.5    
+mbedtls  2.16.6     2.28.7           UnknownPackage  CVE-2024-23775  High      1.1% (67th)  0.8    
+mbedtls  2.16.6     2.16.7           UnknownPackage  CVE-2020-36423  High      1.2% (69th)  0.8    
+mbedtls  2.16.6     2.16.7           UnknownPackage  CVE-2020-36421  Medium    1.5% (76th)  0.8    
+mbedtls  2.16.6     2.26.0           UnknownPackage  CVE-2021-24119  Medium    1.5% (76th)  0.7    
+mbedtls  2.16.6     2.28.5           UnknownPackage  CVE-2023-43615  High      0.9% (62nd)  0.7    
+mbedtls  2.16.6     2.16.7           UnknownPackage  CVE-2020-36422  Medium    1.3% (71st)  0.6    
+mbedtls  2.16.6     2.28.2           UnknownPackage  CVE-2022-46392  Medium    1.1% (67th)  0.6    
+iperf    3.0.11     3.15             UnknownPackage  CVE-2023-7250   Medium    0.9% (62nd)  0.5    
+mbedtls  2.16.6     2.24.0           UnknownPackage  CVE-2020-36477  Medium    0.9% (60th)  0.4    
+mbedtls  2.16.6     3.6.4            UnknownPackage  CVE-2025-48965  High      0.6% (49th)  0.4    
+mbedtls  2.16.6     3.5.2            UnknownPackage  CVE-2023-52353  High      0.5% (41st)  0.3    
+hostapd  2.10                        UnknownPackage  CVE-2022-37660  Medium    0.4% (34th)  0.2    
+mbedtls  2.16.6     3.6.4            UnknownPackage  CVE-2025-52497  Medium    0.3% (29th)  0.2    
+mbedtls  2.16.6     2.28.7           UnknownPackage  CVE-2024-23170  Medium    0.3% (25th)  0.2    
+mbedtls  2.16.6     *2.28.10, 3.6.3  UnknownPackage  CVE-2025-27810  Medium    0.3% (23rd)  0.1    
+mbedtls  2.16.6     3.6.5            UnknownPackage  CVE-2025-59438  Medium    0.3% (18th)  0.1    
+mbedtls  2.16.6     3.6.5            UnknownPackage  CVE-2025-54764  Medium    0.2% (12th)  0.1    
+mbedtls  2.16.6     *2.28.10, 3.6.3  UnknownPackage  CVE-2025-27809  Medium    0.2% (9th)   0.1    
+mbedtls  2.16.6     2.16.11          UnknownPackage  CVE-2021-36647  Medium    0.2% (6th)   < 0.1

@@ -1,0 +1,51 @@
+SBOM provenance for nrc7394_sdk v1.3.7
+================================================================
+generated_at        : 2026-12-30T23:50:54Z
+generated_by        : generate_sbom.py 1.0.0
+sbom_author         : Newracom SW Quality Verification (Newracom, Inc.)
+
+-- tools ---------------------------------------------------------
+syft                : 1.23.1
+grype               : 0.116.0
+grype_db_built      : 2026-12-30T06:20:26Z
+cyclonedx-cli       : 0.29.0+df96070c950bcdc85977eba56283f2a5d60fe7c4
+cosign              : v2.5.3
+python              : 3.12.3
+
+-- source --------------------------------------------------------
+scan_root           : .
+git_commit          : 3f2096fcb68589cf836149f4fa5115242aa7b7db
+git_describe        : v1.3.6-7-g3f2096f
+git_worktree_clean  : yes
+
+-- scope ---------------------------------------------------------
+excluded paths (not shipped to the customer):
+  - **/.git/**   # Version control metadata; not distributed as part of the product.
+  - **/.github/**   # Upstream CI workflow definitions. These are GitHub Actions references, not software that is built into or executed by the product.
+  - **/.gitlab-ci.yml   # Upstream CI configuration; not shipped.
+  - **/docs/**   # Upstream documentation build toolchains (Sphinx/Doxygen Python requirements, e.g. Mbed TLS docs/requirements.txt). Not cross-compiled, not linked into the firmware, not executed on the device.
+  - **/doc/requirements*.txt   # Documentation build dependencies only.
+  - **/tools/release/**   # Upstream maintainer release scripts (AWS IoT Device SDK tools/release/requirements.txt); not used to build the firmware.
+  - **/ci/**   # Continuous integration helpers; not shipped.
+  - **/test/**   # Upstream unit test sources and fixtures (FreeRTOS-core, lwIP); shipped as part of the upstream source tree but not built into any firmware image.
+  - **/tests/**   # Upstream unit test sources and fixtures (Mbed TLS); shipped as part of the upstream source tree but not built into any firmware image.
+  - ./sbom/**   # This tool's own output.
+  - **/scripts/ci.requirements.txt   # Mbed TLS maintainer CI requirements (pylint, mypy); not part of any build.
+  - **/sample_arducam/host/*.jar   # Runnable jar of the ArduCAM sample host viewer. It is shipped and is listed in the curated component list (nrc7394-host-tools, with the bundled Eclipse jar-in-jar loader); it is excluded only from automatic detection, which reports it without a usable name or version.
+  - **/scripts/*requirements*.txt   # Mbed TLS maintainer and CI Python requirements (basic, ci, driver, maintainer). Removed from the package by setup_package.sh since v1.3.7; kept here in case a future upstream update adds them back.
+  - **/nanopb/src/requirements.txt   # nanopb generator Python requirements (protobuf, grpcio-tools). The generator is run by the developer on a host, not built into the firmware. Removed from the package since v1.3.7.
+  - **/nanopb/src/extra/requirements*.txt   # nanopb packaging and lock files for the Python generator. Removed from the package since v1.3.7.
+  - **/nanopb/src/extra/poetry/**   # nanopb Poetry packaging of the Python generator. Removed from the package since v1.3.7.
+
+-- result --------------------------------------------------------
+components_total    : 44
+components_curated  : 44
+cyclonedx_spec      : 1.6
+spdx_spec           : 2.3
+grype_distro        : not set
+vulnerabilities     : critical=1, high=7, medium=14, low=0, negligible=0
+
+-- warnings ------------------------------------------------------
+  - cyclonedx-cli has no --fail-on-errors flag; a validation failure may not set a non-zero exit code
+  - no SPDX validator installed.  Install with:  pipx install spdx-tools
+  - 8 component(s) have a placeholder version such as 'main': ['bme680-driver', 'espressif-ethernet', 'launch4j-head', 'paho-mqtt-embedded-c', 'ssd1306-driver', 'teledatics-sgp30-sht30', 'waveshare-e-paper', 'websocket-client'].  These cannot be matched against CVE data.

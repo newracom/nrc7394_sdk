@@ -1,0 +1,1357 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "created": "2026-12-30T23:50:41Z",
+    "creators": [
+      "Organization: Anchore, Inc",
+      "Tool: syft-1.23.1"
+    ],
+    "licenseListVersion": "3.25"
+  },
+  "dataLicense": "CC0-1.0",
+  "documentNamespace": "https://anchore.com/syft/unknown-source-type/unknown-8bab16cf-9e92-4728-84a5-fae90dcacbff",
+  "hasExtractedLicensingInfos": [
+    {
+      "extractedText": "Newlib",
+      "licenseId": "LicenseRef-Newlib"
+    },
+    {
+      "extractedText": "NewracomFirmware",
+      "licenseId": "LicenseRef-NewracomFirmware"
+    }
+  ],
+  "name": "unknown",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-aws-iot-device-sdk-embedded-c-4215a13e5d52b5d1",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/aws/aws-iot-device-sdk-embedded-C@202103.00",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "aws-iot-device-sdk-embedded-c",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "202103.00"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-bme680-driver-378e5f9eee690961",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/BoschSensortec/BME680_driver",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "bme680-driver",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-captdns-ab969be511f68da7",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/Spritetm/libesphttpd",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Beerware",
+      "name": "captdns",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "master (2016-01-19 to 2016-02)"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-cjson-e7d28ee986e5917d",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:cjson_project:cjson:1.7.19:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/DaveGamble/cJSON@v1.7.19",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "cjson",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "1.7.19"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-cmsis-core-a81c3159d9515c2e",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/ARM-software/CMSIS_5",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "cmsis-core",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "5.x"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-cmsis-flash-algorithm-template-c666269e8f380827",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/ARM-software/CMSIS_5@5.7.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "cmsis-flash-algorithm-template",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "5.7.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-eclipse-jdt-jarinjarloader-a08189ad834dfc4b",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/eclipse/jdt-jarinjarloader",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "EPL-2.0",
+      "name": "eclipse-jdt-jarinjarloader",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown (Eclipse 2022-12 or later)"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-esp-idf-esp-http-server-websocket-7b4af887df2ad114",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/espressif/esp-idf@v4.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "esp-idf-esp_http_server-websocket",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "4.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-dhcpserver-55bedd8758ce2528",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/espressif/ESP8266_RTOS_SDK",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "esp8266-rtos-sdk-dhcpserver",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "master (2018-04/05, before v3.0-rc1)"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-esp-http-server-88fe999a73d2a8bb",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/espressif/ESP8266_RTOS_SDK@v3.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "esp8266-rtos-sdk-esp_http_server",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "3.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-nvs-flash-22a51489eb081d63",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/espressif/ESP8266_RTOS_SDK@86f399a",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "esp8266-rtos-sdk-nvs_flash",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "3.4-post (86f399a, 2021-08-02 or later)"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-espressif-ethernet-0b63a240c819917d",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/espressif",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "espressif-ethernet",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-java-archive-flatlaf-43ba3e9ae1b9c56a",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:maven/com.formdev/flatlaf",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "flatlaf",
+      "sourceInfo": "acquired package info from installed java archive: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "3.x"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-freertos-kernel-d765bbc411277628",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:amazon:freertos:10.0.0:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "freertos-kernel",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "10.0.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-gcc-runtime-3d001f8fc8b0a65d",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/gnu/gcc-runtime@10.3.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(GPL-3.0-or-later WITH GCC-exception-3.1)",
+      "name": "gcc-runtime",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "10.3.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-gcc-runtime-51b2752a15842b84",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/gnu/gcc-runtime@15.2.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(GPL-3.0-or-later WITH GCC-exception-3.1)",
+      "name": "gcc-runtime",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "15.2.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-hostapd-fcb0fc54d9c3814d",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:w1.fi:hostapd:2.10:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/hostapd@2.10",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "hostapd",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.10"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-http-parser-c8b61ef54c3f7086",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/nodejs/http-parser@v2.9.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "http-parser",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.9.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-iperf-6bb2d9ba4e2aaed1",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:es:iperf3:3.0.11:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/esnet/iperf@3.0.11",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause-LBNL",
+      "name": "iperf",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "3.0.11"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-java-archive-jserialcomm-4fda0ed1411d0523",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:maven/com.fazecast/jSerialComm@2.0.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(Apache-2.0 OR LGPL-3.0-or-later)",
+      "name": "jserialcomm",
+      "sourceInfo": "acquired package info from installed java archive: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.0.2"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-java-archive-jserialcomm-55930088b1999704",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:maven/com.fazecast/jSerialComm@2.11.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(Apache-2.0 OR LGPL-3.0-or-later)",
+      "name": "jserialcomm",
+      "sourceInfo": "acquired package info from installed java archive: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.11.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-launch4j-head-2414871e09ef48e5",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/launch4j",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "launch4j-head",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-libmodem-44fc91c759f7ff85",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/newracom/libmodem@1.3.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "LicenseRef-NewracomFirmware",
+      "name": "libmodem",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "1.3.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-littlefs-17062fb732051c37",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/littlefs-project/littlefs",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "littlefs",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.11"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-lwip-d2259e7b5c7596fe",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:lwip_project:lwip:2.1.3:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/lwip@2.1.3",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "lwip",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.1.3"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-mbedtls-b954f76f27d0b73a",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:arm:mbed_tls:2.16.6:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "mbedtls",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.16.6"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-mbedtls-24655c3f0edc8c03",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:arm:mbed_tls:3.6.6:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/Mbed-TLS/mbedtls@v3.6.6",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(Apache-2.0 OR GPL-2.0-or-later)",
+      "name": "mbedtls",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "3.6.6"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-mbedtls-secure-boot-extract-6b0cd9cb6e40a27e",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:arm:mbed_tls:2.25.0:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/mbedtls-extract@2.25.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "mbedtls-secure-boot-extract",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.25.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-minizip-ng-4a9a3fccb669e2f7",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:zlib-ng:minizip-ng:4.0.7:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/zlib-ng/minizip-ng@4.0.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Zlib",
+      "name": "minizip-ng",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "4.0.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-mxml-ee92ec49781b99db",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:msweet:mini-xml:4.0.4:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/michaelrsweet/mxml@v4.0.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "mxml",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "4.0.4"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-nanopb-7a33490839fd1fcb",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:nanopb_project:nanopb:0.4.9.1:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/nanopb/nanopb@0.4.9.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Zlib",
+      "name": "nanopb",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "0.4.9.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-newlib-fb13ca195000f059",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:newlib_project:newlib:4.1.0:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/newlib@4.1.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "LicenseRef-Newlib",
+      "name": "newlib",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "4.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-newlib-07ec8e99265fb361",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:newlib_project:newlib:4.5.0:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/newlib@4.5.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "LicenseRef-Newlib",
+      "name": "newlib",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "4.5.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-nrc7394-host-tools-5f780b81e36dd677",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/newracom/nrc7394-host-tools@1.3.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "LicenseRef-NewracomFirmware",
+      "name": "nrc7394-host-tools",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "1.3.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-959df76ff3b6e24e",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/newracom/nrc7394-sdk@1.3.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "nrc7394-sdk",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "1.3.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/nrc7394_sdk@1.3.7",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "nrc7394_sdk",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "1.3.7"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-paho-mqtt-embedded-c-50b1574f0baa0009",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/eclipse/paho.mqtt.embedded-c",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(EPL-1.0 OR BSD-3-Clause)",
+      "name": "paho-mqtt-embedded-c",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-sc16is750-driver-08b1c22ffc23a139",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/nopnop2002/SC16IS752@69ab4a08",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "sc16is750-driver",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "69ab4a08"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-ssd1306-driver-4fc1fbe54e808d46",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/bitbank2/ss_oled",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "ssd1306-driver",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-teledatics-sgp30-sht30-ad1cb4e3b89a3a12",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/teledatics/sensor-drivers",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "teledatics-sgp30-sht30",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-waveshare-e-paper-4f2eea5369dac71c",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:github/waveshare/e-Paper",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "waveshare-e-paper",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-websocket-client-33795d69bf273914",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/websocket-client",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "websocket-client",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "unknown"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-UnknownPackage-wpa-supplicant-a93acc84ee8beb75",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "SECURITY",
+          "referenceLocator": "cpe:2.3:a:w1.fi:wpa_supplicant:2.10:*:*:*:*:*:*:*",
+          "referenceType": "cpe23Type"
+        },
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:generic/wpa_supplicant@2.10",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "name": "wpa_supplicant",
+      "sourceInfo": "acquired package info from the following paths: ",
+      "supplier": "NOASSERTION",
+      "versionInfo": "2.10"
+    },
+    {
+      "SPDXID": "SPDXRef-DocumentRoot-Unknown-",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "NOASSERTION",
+      "name": "",
+      "primaryPackagePurpose": "OTHER",
+      "supplier": "NOASSERTION"
+    }
+  ],
+  "relationships": [
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-newlib-07ec8e99265fb361"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-sc16is750-driver-08b1c22ffc23a139"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-espressif-ethernet-0b63a240c819917d"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-littlefs-17062fb732051c37"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-nvs-flash-22a51489eb081d63"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-launch4j-head-2414871e09ef48e5"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-mbedtls-24655c3f0edc8c03"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-websocket-client-33795d69bf273914"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-bme680-driver-378e5f9eee690961"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-gcc-runtime-3d001f8fc8b0a65d"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-aws-iot-device-sdk-embedded-c-4215a13e5d52b5d1"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-java-archive-flatlaf-43ba3e9ae1b9c56a"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-libmodem-44fc91c759f7ff85"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-minizip-ng-4a9a3fccb669e2f7"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-waveshare-e-paper-4f2eea5369dac71c"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-ssd1306-driver-4fc1fbe54e808d46"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-java-archive-jserialcomm-4fda0ed1411d0523"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-paho-mqtt-embedded-c-50b1574f0baa0009"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-gcc-runtime-51b2752a15842b84"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-java-archive-jserialcomm-55930088b1999704"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-dhcpserver-55bedd8758ce2528"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-nrc7394-host-tools-5f780b81e36dd677"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-mbedtls-secure-boot-extract-6b0cd9cb6e40a27e"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-iperf-6bb2d9ba4e2aaed1"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-nanopb-7a33490839fd1fcb"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-esp-idf-esp-http-server-websocket-7b4af887df2ad114"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-esp-http-server-88fe999a73d2a8bb"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-959df76ff3b6e24e"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-eclipse-jdt-jarinjarloader-a08189ad834dfc4b"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-cmsis-core-a81c3159d9515c2e"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-wpa-supplicant-a93acc84ee8beb75"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-captdns-ab969be511f68da7"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-teledatics-sgp30-sht30-ad1cb4e3b89a3a12"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-mbedtls-b954f76f27d0b73a"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-cmsis-flash-algorithm-template-c666269e8f380827"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-http-parser-c8b61ef54c3f7086"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-lwip-d2259e7b5c7596fe"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-freertos-kernel-d765bbc411277628"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-cjson-e7d28ee986e5917d"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-mxml-ee92ec49781b99db"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-newlib-fb13ca195000f059"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-UnknownPackage-hostapd-fcb0fc54d9c3814d"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-aws-iot-device-sdk-embedded-c-4215a13e5d52b5d1",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-bme680-driver-378e5f9eee690961",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-captdns-ab969be511f68da7",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-cjson-e7d28ee986e5917d",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-cmsis-core-a81c3159d9515c2e",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-cmsis-flash-algorithm-template-c666269e8f380827",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-eclipse-jdt-jarinjarloader-a08189ad834dfc4b",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-esp-idf-esp-http-server-websocket-7b4af887df2ad114",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-dhcpserver-55bedd8758ce2528",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-esp-http-server-88fe999a73d2a8bb",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-esp8266-rtos-sdk-nvs-flash-22a51489eb081d63",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-espressif-ethernet-0b63a240c819917d",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-java-archive-flatlaf-43ba3e9ae1b9c56a",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-freertos-kernel-d765bbc411277628",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-gcc-runtime-3d001f8fc8b0a65d",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-gcc-runtime-51b2752a15842b84",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-hostapd-fcb0fc54d9c3814d",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-http-parser-c8b61ef54c3f7086",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-iperf-6bb2d9ba4e2aaed1",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-java-archive-jserialcomm-4fda0ed1411d0523",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-java-archive-jserialcomm-55930088b1999704",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-launch4j-head-2414871e09ef48e5",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-libmodem-44fc91c759f7ff85",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-littlefs-17062fb732051c37",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-lwip-d2259e7b5c7596fe",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-mbedtls-b954f76f27d0b73a",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-mbedtls-24655c3f0edc8c03",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-mbedtls-secure-boot-extract-6b0cd9cb6e40a27e",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-minizip-ng-4a9a3fccb669e2f7",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-mxml-ee92ec49781b99db",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nanopb-7a33490839fd1fcb",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-newlib-fb13ca195000f059",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-newlib-07ec8e99265fb361",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-host-tools-5f780b81e36dd677",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-959df76ff3b6e24e",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-nrc7394-sdk-56a3af0487d3a388",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-paho-mqtt-embedded-c-50b1574f0baa0009",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-sc16is750-driver-08b1c22ffc23a139",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-ssd1306-driver-4fc1fbe54e808d46",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-teledatics-sgp30-sht30-ad1cb4e3b89a3a12",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-waveshare-e-paper-4f2eea5369dac71c",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-websocket-client-33795d69bf273914",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-UnknownPackage-wpa-supplicant-a93acc84ee8beb75",
+      "relationshipType": "CONTAINS",
+      "spdxElementId": "SPDXRef-DocumentRoot-Unknown-"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-DocumentRoot-Unknown-",
+      "relationshipType": "DESCRIBES",
+      "spdxElementId": "SPDXRef-DOCUMENT"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}

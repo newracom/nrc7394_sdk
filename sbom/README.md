@@ -1,0 +1,96 @@
+# SBOM for nrc7394_sdk v1.3.7
+
+This directory contains the Software Bill of Materials, the licence summary and
+the vulnerability report for **nrc7394_sdk v1.3.7**, published by
+Newracom, Inc.
+
+| File | Description |
+| --- | --- |
+| `sbom-cyclonedx-1.6-v1.3.7.json` | CycloneDX 1.6 SBOM (authoritative) |
+| `sbom-spdx-2.3-v1.3.7.json` | SPDX 2.3 SBOM, converted from the CycloneDX document |
+| `vulnerabilities-v1.3.7.json` | Grype vulnerability report (JSON) |
+| `vulnerabilities-v1.3.7.txt` | Grype vulnerability report (human readable) |
+| `vex-v1.3.7.openvex.json` | OpenVEX statements: which reported vulnerabilities affect this product, and what to do about them |
+| `licenses-v1.3.7.json` | Licence summary extracted from the SBOM |
+| `provenance-v1.3.7.txt` | How this SBOM was produced: tool versions, database date, scope |
+| `SHA256SUMS-v1.3.7.txt` | SHA-256 checksums of every file above |
+
+## What is in the SBOM
+
+44 components, of which 44 are curated by hand
+rather than detected by a scanner. Automated detection only sees package-manager
+metadata, and this SDK has almost none of that: the SDK and its third-party
+libraries are shipped as C source, libModem and the boot loaders are prebuilt
+binaries whose third-party contents were established from debug information and
+constant probes, and the Windows host tools bundle runtimes that were identified
+from their embedded jars. The toolchain runtime (newlib, libgcc) is listed because
+it is linked into every firmware image. Every curated component is published with
+a PURL and, where one exists, a CPE, so that it can be matched against CVE data by
+your own tooling.
+
+## Scan scope
+
+The SBOM describes the contents of the released package. The following paths are
+deliberately excluded because they are build-time or upstream-maintainer
+material that is not installed on, nor executed by, the target device:
+
+| Excluded path | Reason |
+| --- | --- |
+| `**/.git/**` | Version control metadata; not distributed as part of the product. |
+| `**/.github/**` | Upstream CI workflow definitions. These are GitHub Actions references, not software that is built into or executed by the product. |
+| `**/.gitlab-ci.yml` | Upstream CI configuration; not shipped. |
+| `**/docs/**` | Upstream documentation build toolchains (Sphinx/Doxygen Python requirements, e.g. Mbed TLS docs/requirements.txt). Not cross-compiled, not linked into the firmware, not executed on the device. |
+| `**/doc/requirements*.txt` | Documentation build dependencies only. |
+| `**/tools/release/**` | Upstream maintainer release scripts (AWS IoT Device SDK tools/release/requirements.txt); not used to build the firmware. |
+| `**/ci/**` | Continuous integration helpers; not shipped. |
+| `**/test/**` | Upstream unit test sources and fixtures (FreeRTOS-core, lwIP); shipped as part of the upstream source tree but not built into any firmware image. |
+| `**/tests/**` | Upstream unit test sources and fixtures (Mbed TLS); shipped as part of the upstream source tree but not built into any firmware image. |
+| `./sbom/**` | This tool's own output. |
+| `**/scripts/ci.requirements.txt` | Mbed TLS maintainer CI requirements (pylint, mypy); not part of any build. |
+| `**/sample_arducam/host/*.jar` | Runnable jar of the ArduCAM sample host viewer. It is shipped and is listed in the curated component list (nrc7394-host-tools, with the bundled Eclipse jar-in-jar loader); it is excluded only from automatic detection, which reports it without a usable name or version. |
+| `**/scripts/*requirements*.txt` | Mbed TLS maintainer and CI Python requirements (basic, ci, driver, maintainer). Removed from the package by setup_package.sh since v1.3.7; kept here in case a future upstream update adds them back. |
+| `**/nanopb/src/requirements.txt` | nanopb generator Python requirements (protobuf, grpcio-tools). The generator is run by the developer on a host, not built into the firmware. Removed from the package since v1.3.7. |
+| `**/nanopb/src/extra/requirements*.txt` | nanopb packaging and lock files for the Python generator. Removed from the package since v1.3.7. |
+| `**/nanopb/src/extra/poetry/**` | nanopb Poetry packaging of the Python generator. Removed from the package since v1.3.7. |
+
+Excluding these keeps the vulnerability report about the product. Findings in a
+documentation toolchain that never ships would otherwise be reported as product
+vulnerabilities.
+
+## Vulnerability report
+
+Scanned with grype 0.116.0 against a vulnerability database
+built 2026-12-30T06:20:26Z.
+
+Result: critical 1, high 7, medium 14, low 0, negligible 0.
+
+Findings that do not affect this product are documented in the accompanying VEX
+statement where one is published. A vulnerability listed here is not necessarily
+exploitable in your deployment; consult the VEX justification and your own
+threat model.
+
+## Verifying these files
+
+```sh
+sha256sum -c SHA256SUMS-v1.3.7.txt
+```
+
+The checksum manifest is not signed for this release.
+
+## How this was generated
+
+Generated by `generate_sbom.py` 1.0.0 using
+syft 1.23.1 and grype 0.116.0.
+See `provenance-v1.3.7.txt` for the full record.
+
+## Notes
+
+- Components that are vendored as C source carry no package-manager metadata and cannot be detected automatically. They are maintained by hand in the curated component list and are marked as such in the SBOM via the newracom:source property.
+- This SBOM describes the SDK package as distributed. Which source libraries end up in a firmware image depends on the application and on CONFIG_FLASH_SIZE; for example Mbed TLS 3.6.6 is linked for 4M flash builds and Mbed TLS 2.16.6 for other flash sizes.
+- Prebuilt Windows host tools are listed together with the third-party runtimes bundled inside them (identified from the embedded jars). No Java runtime is bundled.
+- The absence of a CVE in this report is a statement about the vulnerability database on the scan date recorded in the provenance file, not a guarantee.
+
+## Reporting
+
+Questions about the contents of this SBOM, or a component you expected to see
+and did not, can be raised at Newracom technical support (https://github.com/newracom/nrc7394_sdk).

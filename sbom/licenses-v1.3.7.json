@@ -1,0 +1,410 @@
+{
+  "components": [
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "aws-iot-device-sdk-embedded-c",
+      "purl": "pkg:github/aws/aws-iot-device-sdk-embedded-C@202103.00",
+      "version": "202103.00"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "name": "bme680-driver",
+      "purl": "pkg:github/BoschSensortec/BME680_driver",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Beerware"
+      ],
+      "name": "captdns",
+      "purl": "pkg:github/Spritetm/libesphttpd",
+      "version": "master (2016-01-19 to 2016-02)"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "cjson",
+      "purl": "pkg:github/DaveGamble/cJSON@v1.7.19",
+      "version": "1.7.19"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "cmsis-core",
+      "purl": "pkg:github/ARM-software/CMSIS_5",
+      "version": "5.x"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "cmsis-flash-algorithm-template",
+      "purl": "pkg:github/ARM-software/CMSIS_5@5.7.0",
+      "version": "5.7.0"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "EPL-2.0"
+      ],
+      "name": "eclipse-jdt-jarinjarloader",
+      "purl": "pkg:generic/eclipse/jdt-jarinjarloader",
+      "version": "unknown (Eclipse 2022-12 or later)"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "esp-idf-esp_http_server-websocket",
+      "purl": "pkg:github/espressif/esp-idf@v4.4",
+      "version": "4.4"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "esp8266-rtos-sdk-dhcpserver",
+      "purl": "pkg:github/espressif/ESP8266_RTOS_SDK",
+      "version": "master (2018-04/05, before v3.0-rc1)"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "esp8266-rtos-sdk-esp_http_server",
+      "purl": "pkg:github/espressif/ESP8266_RTOS_SDK@v3.4",
+      "version": "3.4"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "esp8266-rtos-sdk-nvs_flash",
+      "purl": "pkg:github/espressif/ESP8266_RTOS_SDK@86f399a",
+      "version": "3.4-post (86f399a, 2021-08-02 or later)"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "espressif-ethernet",
+      "purl": "pkg:github/espressif",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "flatlaf",
+      "purl": "pkg:maven/com.formdev/flatlaf",
+      "version": "3.x"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "freertos-kernel",
+      "purl": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0",
+      "version": "10.0.0"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "GPL-3.0-or-later WITH GCC-exception-3.1"
+      ],
+      "name": "gcc-runtime",
+      "purl": "pkg:generic/gnu/gcc-runtime@10.3.1",
+      "version": "10.3.1"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "GPL-3.0-or-later WITH GCC-exception-3.1"
+      ],
+      "name": "gcc-runtime",
+      "purl": "pkg:generic/gnu/gcc-runtime@15.2.1",
+      "version": "15.2.1"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "name": "hostapd",
+      "purl": "pkg:generic/hostapd@2.10",
+      "version": "2.10"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "http-parser",
+      "purl": "pkg:github/nodejs/http-parser@v2.9.4",
+      "version": "2.9.4"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "BSD-3-Clause-LBNL"
+      ],
+      "name": "iperf",
+      "purl": "pkg:github/esnet/iperf@3.0.11",
+      "version": "3.0.11"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0 OR LGPL-3.0-or-later"
+      ],
+      "name": "jserialcomm",
+      "purl": "pkg:maven/com.fazecast/jSerialComm@2.0.2",
+      "version": "2.0.2"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0 OR LGPL-3.0-or-later"
+      ],
+      "name": "jserialcomm",
+      "purl": "pkg:maven/com.fazecast/jSerialComm@2.11.4",
+      "version": "2.11.4"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "launch4j-head",
+      "purl": "pkg:generic/launch4j",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "LicenseRef-NewracomFirmware"
+      ],
+      "name": "libmodem",
+      "purl": "pkg:generic/newracom/libmodem@1.3.7",
+      "version": "1.3.7"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "name": "littlefs",
+      "purl": "pkg:github/littlefs-project/littlefs",
+      "version": "2.11"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "name": "lwip",
+      "purl": "pkg:generic/lwip@2.1.3",
+      "version": "2.1.3"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "mbedtls",
+      "purl": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6",
+      "version": "2.16.6"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0 OR GPL-2.0-or-later"
+      ],
+      "name": "mbedtls",
+      "purl": "pkg:github/Mbed-TLS/mbedtls@v3.6.6",
+      "version": "3.6.6"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "mbedtls-secure-boot-extract",
+      "purl": "pkg:generic/mbedtls-extract@2.25.0",
+      "version": "2.25.0"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Zlib"
+      ],
+      "name": "minizip-ng",
+      "purl": "pkg:github/zlib-ng/minizip-ng@4.0.7",
+      "version": "4.0.7"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "mxml",
+      "purl": "pkg:github/michaelrsweet/mxml@v4.0.4",
+      "version": "4.0.4"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Zlib"
+      ],
+      "name": "nanopb",
+      "purl": "pkg:github/nanopb/nanopb@0.4.9.1",
+      "version": "0.4.9.1"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "LicenseRef-Newlib"
+      ],
+      "name": "newlib",
+      "purl": "pkg:generic/newlib@4.1.0",
+      "version": "4.1.0"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "LicenseRef-Newlib"
+      ],
+      "name": "newlib",
+      "purl": "pkg:generic/newlib@4.5.0",
+      "version": "4.5.0"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "LicenseRef-NewracomFirmware"
+      ],
+      "name": "nrc7394-board-data",
+      "purl": "pkg:generic/newracom/nrc7394-board-data@1.3.7",
+      "version": "1.3.7"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "LicenseRef-NewracomFirmware"
+      ],
+      "name": "nrc7394-bootloader",
+      "purl": "pkg:generic/newracom/nrc7394-bootloader@1.3.7",
+      "version": "1.3.7"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "LicenseRef-NewracomFirmware"
+      ],
+      "name": "nrc7394-host-tools",
+      "purl": "pkg:generic/newracom/nrc7394-host-tools@1.3.7",
+      "version": "1.3.7"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "nrc7394-sdk",
+      "purl": "pkg:generic/newracom/nrc7394-sdk@1.3.7",
+      "version": "1.3.7"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "EPL-1.0 OR BSD-3-Clause"
+      ],
+      "name": "paho-mqtt-embedded-c",
+      "purl": "pkg:github/eclipse/paho.mqtt.embedded-c",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "sc16is750-driver",
+      "purl": "pkg:github/nopnop2002/SC16IS752@69ab4a08",
+      "version": "69ab4a08"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "Apache-2.0"
+      ],
+      "name": "ssd1306-driver",
+      "purl": "pkg:github/bitbank2/ss_oled",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "teledatics-sgp30-sht30",
+      "purl": "pkg:generic/teledatics/sensor-drivers",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "waveshare-e-paper",
+      "purl": "pkg:github/waveshare/e-Paper",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "MIT"
+      ],
+      "name": "websocket-client",
+      "purl": "pkg:generic/websocket-client",
+      "version": "unknown"
+    },
+    {
+      "curated": true,
+      "licenses": [
+        "BSD-3-Clause"
+      ],
+      "name": "wpa_supplicant",
+      "purl": "pkg:generic/wpa_supplicant@2.10",
+      "version": "2.10"
+    }
+  ],
+  "components_without_license": 0,
+  "copyleft_licenses_present": [
+    "Apache-2.0 OR GPL-2.0-or-later",
+    "Apache-2.0 OR LGPL-3.0-or-later",
+    "EPL-1.0 OR BSD-3-Clause",
+    "EPL-2.0",
+    "GPL-3.0-or-later WITH GCC-exception-3.1"
+  ],
+  "generated": "2026-12-30T23:50:54Z",
+  "total_components": 44
+}

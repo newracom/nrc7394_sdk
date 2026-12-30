@@ -1,0 +1,2020 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "newracom-curated:aws-iot-device-sdk-embedded-c@202103.00",
+      "description": "AWS IoT Device SDK for Embedded C (coreHTTP 2.0.1, coreMQTT 1.1.1, coreJSON 3.0.1, corePKCS11 3.0.1, backoffAlgorithm 1.0.1)",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "aws-iot-device-sdk-embedded-c",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/FreeRTOS-core"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it. corePKCS11 carries the OASIS PKCS #11 headers (OASIS IPR Policy)."
+        }
+      ],
+      "purl": "pkg:github/aws/aws-iot-device-sdk-embedded-C@202103.00",
+      "supplier": {
+        "name": "Amazon.com, Inc."
+      },
+      "type": "library",
+      "version": "202103.00"
+    },
+    {
+      "bom-ref": "newracom-curated:bme680-driver@unknown",
+      "description": "Bosch Sensortec BME680 driver",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "bme680-driver",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/bme680"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it."
+        }
+      ],
+      "purl": "pkg:github/BoschSensortec/BME680_driver",
+      "supplier": {
+        "name": "Bosch Sensortec GmbH"
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:captdns@master-2016-01-19-to-2016-02",
+      "copyright": "Jeroen Domburg <jeroen@spritesmods.com>",
+      "description": "Captive portal DNS server (libesphttpd util/captdns.c)",
+      "licenses": [
+        {
+          "license": {
+            "name": "Beerware"
+          }
+        }
+      ],
+      "name": "captdns",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/lwip/apps/dhcpserver/captdns.c"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Imported 2018-10-03 (NRC_MACSW 4e5328d27c) from Spritetm/libesphttpd util/captdns.c, master of 2016-01-19 to 2016-02 (the project has no tags). Origin and version from development (2026-10-22)."
+        }
+      ],
+      "purl": "pkg:github/Spritetm/libesphttpd",
+      "supplier": {
+        "name": "Jeroen Domburg"
+      },
+      "type": "library",
+      "version": "master (2016-01-19 to 2016-02)"
+    },
+    {
+      "bom-ref": "newracom-curated:cjson@1.7.19",
+      "copyright": "Copyright (c) 2009-2017 Dave Gamble and cJSON contributors",
+      "cpe": "cpe:2.3:a:cjson_project:cjson:1.7.19:*:*:*:*:*:*:*",
+      "description": "cJSON",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "cjson",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/cJSON"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:github/DaveGamble/cJSON@v1.7.19",
+      "supplier": {
+        "name": "Dave Gamble and cJSON contributors"
+      },
+      "type": "library",
+      "version": "1.7.19"
+    },
+    {
+      "bom-ref": "newracom-curated:cmsis-core@5.x",
+      "copyright": "Copyright (c) 2009-2020 Arm Limited",
+      "description": "Arm CMSIS Core(M) (core_cm3.h V5.1.1)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "cmsis-core",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/modem/fdk/soc/CMSIS"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Inlined into libModem (core_cm3.h, cmsis_gcc.h line-table entries) and shipped as headers."
+        }
+      ],
+      "purl": "pkg:github/ARM-software/CMSIS_5",
+      "supplier": {
+        "name": "Arm Limited"
+      },
+      "type": "library",
+      "version": "5.x"
+    },
+    {
+      "bom-ref": "newracom-curated:cmsis-flash-algorithm-template@5.7.0",
+      "copyright": "Copyright (c) 2010-2018 Arm Limited",
+      "description": "Arm CMSIS flash programming algorithm template (Device/_Template_Flash FlashPrg.c, FlashDev.c)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "cmsis-flash-algorithm-template",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/J-Link_Materials/jlink/FlashNRCXXXX.elf"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Binary only. The J-Link flash loader was built from FlashPrg.c / FlashDev.c in a CMSIS_5 5.7.0 tree (DWARF comp_dir .../NRC_CSP_CMSIS_5-5.7.0/Projects/flashloader, GCC 7.3.1). The flash routines are Newracom code filled into the Arm template; the template structure is Apache-2.0. Not part of any firmware image."
+        }
+      ],
+      "purl": "pkg:github/ARM-software/CMSIS_5@5.7.0",
+      "supplier": {
+        "name": "Arm Limited"
+      },
+      "type": "library",
+      "version": "5.7.0"
+    },
+    {
+      "bom-ref": "newracom-curated:eclipse-jdt-jarinjarloader@unknown-eclipse-2022-12-or-later",
+      "description": "Eclipse JDT jar-in-jar loader (org.eclipse.jdt.internal.jarinjarloader), added by the Eclipse runnable-JAR export",
+      "licenses": [
+        {
+          "license": {
+            "id": "EPL-2.0"
+          }
+        }
+      ],
+      "name": "eclipse-jdt-jarinjarloader",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/AT_CMD_Test_Tool/AT-CMD_Test_Tool.exe"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/sdk/apps/sample_arducam/host/JPEGStreamDecoder_v1_4_0.jar"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Six classes in each jar; entries dated 2023-01-25 (AT tool) and 2023-03-20 (JPEGStreamDecoder), i.e. exported with an Eclipse release licensed under EPL-2.0. Class files only; the corresponding source is in the Eclipse JDT UI project."
+        }
+      ],
+      "purl": "pkg:generic/eclipse/jdt-jarinjarloader",
+      "supplier": {
+        "name": "Eclipse Foundation"
+      },
+      "type": "library",
+      "version": "unknown (Eclipse 2022-12 or later)"
+    },
+    {
+      "bom-ref": "newracom-curated:esp-idf-esp_http_server-websocket@4.4",
+      "copyright": "Copyright 2020-2021 Espressif Systems (Shanghai) CO LTD",
+      "description": "ESP-IDF esp_http_server WebSocket support (components/esp_http_server/src/httpd_ws.c)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "esp-idf-esp_http_server-websocket",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/http_server/src/httpd_ws.c"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Added 2023-03-15 (NRC_MACSW db1962911) from ESP-IDF v4.4 to v4.4.1. No CPE: an ESP-IDF CPE would match vulnerabilities of unrelated ESP-IDF components (Bluetooth, Wi-Fi) that are not present. Origin and version from development (2026-10-22)."
+        }
+      ],
+      "purl": "pkg:github/espressif/esp-idf@v4.4",
+      "supplier": {
+        "name": "Espressif Systems (Shanghai) Co., Ltd."
+      },
+      "type": "library",
+      "version": "4.4"
+    },
+    {
+      "bom-ref": "newracom-curated:esp8266-rtos-sdk-dhcpserver@master-2018-04-05-before-v3.0-rc1",
+      "copyright": "Copyright 2018 Espressif Systems (Shanghai) PTE LTD",
+      "description": "DHCP server of ESP8266_RTOS_SDK (components/lwip/apps/dhcpserver/dhcpserver.c)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "esp8266-rtos-sdk-dhcpserver",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/lwip/apps/dhcpserver/dhcpserver.c"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Imported 2018-09-27 (NRC_MACSW 692299752c) from ESP8266_RTOS_SDK master of around April-May 2018, before v3.0-rc1. Origin and version from development (2026-10-22)."
+        }
+      ],
+      "purl": "pkg:github/espressif/ESP8266_RTOS_SDK",
+      "supplier": {
+        "name": "Espressif Systems (Shanghai) Co., Ltd."
+      },
+      "type": "library",
+      "version": "master (2018-04/05, before v3.0-rc1)"
+    },
+    {
+      "bom-ref": "newracom-curated:esp8266-rtos-sdk-esp_http_server@3.4",
+      "copyright": "Copyright 2018-2021 Espressif Systems (Shanghai) CO LTD",
+      "description": "esp_http_server component of ESP8266_RTOS_SDK (components/esp_http_server)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "esp8266-rtos-sdk-esp_http_server",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/http_server"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Imported 2021-06-17 (NRC_MACSW 8ecb95db6b) from ESP8266_RTOS_SDK v3.4 (identical to master at the time); the commit message says \"ESP32 SDK\". src/httpd_ws.c is from ESP-IDF and is listed separately. Origin and version from development (2026-10-22)."
+        }
+      ],
+      "purl": "pkg:github/espressif/ESP8266_RTOS_SDK@v3.4",
+      "supplier": {
+        "name": "Espressif Systems (Shanghai) Co., Ltd."
+      },
+      "type": "library",
+      "version": "3.4"
+    },
+    {
+      "bom-ref": "newracom-curated:esp8266-rtos-sdk-nvs_flash@3.4-post-86f399a-2021-08-02-or-later",
+      "copyright": "Copyright 2015-2016 Espressif Systems (Shanghai) PTE LTD",
+      "description": "nvs_flash component of ESP8266_RTOS_SDK (components/nvs_flash)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "esp8266-rtos-sdk-nvs_flash",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/nvs_flash"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Imported 2021-09-15 (NRC_MACSW 3a5ab390d3) from ESP8266_RTOS_SDK release/v3.4 or master at or after commit 86f399a (2021-08-02), later than the v3.4 tag. NVS encryption was added by Newracom (d49d90e33e, 2025-03-27). Origin and version from development (2026-10-22)."
+        }
+      ],
+      "purl": "pkg:github/espressif/ESP8266_RTOS_SDK@86f399a",
+      "supplier": {
+        "name": "Espressif Systems (Shanghai) Co., Ltd."
+      },
+      "type": "library",
+      "version": "3.4-post (86f399a, 2021-08-02 or later)"
+    },
+    {
+      "bom-ref": "newracom-curated:espressif-ethernet@unknown",
+      "description": "Espressif Ethernet driver and W5500 MAC/PHY",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "espressif-ethernet",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/ethernet"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/eth_w5500"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it. Upstream project (ESP-IDF or ESP8266_RTOS_SDK) and version not confirmed."
+        }
+      ],
+      "purl": "pkg:github/espressif",
+      "supplier": {
+        "name": "Espressif Systems (Shanghai) Co., Ltd."
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:flatlaf@3.x",
+      "description": "FlatLaf Swing look and feel (with native flatlaf-windows DLLs)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "flatlaf",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/UnifiedFirmwareFlashTool.exe"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Bundled in the four Launch4j Java tools. Exact version not recorded in the jar (FlatMac themes, copyright 2022, indicate 3.x)."
+        }
+      ],
+      "purl": "pkg:maven/com.formdev/flatlaf",
+      "supplier": {
+        "name": "FormDev Software GmbH"
+      },
+      "type": "library",
+      "version": "3.x"
+    },
+    {
+      "bom-ref": "newracom-curated:freertos-kernel@10.0.0",
+      "copyright": "Copyright (C) 2017 Amazon.com, Inc. or its affiliates",
+      "cpe": "cpe:2.3:a:amazon:freertos:10.0.0:*:*:*:*:*:*:*",
+      "description": "FreeRTOS Kernel",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "freertos-kernel",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/FreeRTOS"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Modified by Newracom (port and configuration). The FreeRTOSConfig.h banners and the task.h version macro read V10.0.0 / MIT from this release."
+        }
+      ],
+      "purl": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0",
+      "supplier": {
+        "name": "Amazon.com, Inc."
+      },
+      "type": "library",
+      "version": "10.0.0"
+    },
+    {
+      "bom-ref": "newracom-curated:gcc-runtime@10.3.1",
+      "description": "GCC runtime library (libgcc) from GNU Arm Embedded Toolchain 10.3-2021.10, in the prebuilt boot loaders and hello_world sample images",
+      "licenses": [
+        {
+          "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"
+        }
+      ],
+      "name": "gcc-runtime",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/firmware"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/sdk/apps/sample_fota/example_server_contents/nrc7394_standalone_xip_hello_world.bin"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "The images in the first folder are built with GNU Arm Embedded Toolchain 10.3-2021.10 (NRC_MACSW Gerrit 37826 for the boot loaders); the second file is the example FOTA payload of sample_fota, a hello_world image built on 2023-02-22 with the same toolchain. Which libgcc members each image links was not established from a map; the entry is listed so that the toolchain of these binaries is declared. The GCC Runtime Library Exception applies; no GPL obligation on the images."
+        }
+      ],
+      "purl": "pkg:generic/gnu/gcc-runtime@10.3.1",
+      "supplier": {
+        "name": "Free Software Foundation"
+      },
+      "type": "library",
+      "version": "10.3.1"
+    },
+    {
+      "bom-ref": "newracom-curated:gcc-runtime@15.2.1",
+      "description": "GCC runtime libraries (libgcc, libstdc++) from Arm GNU Toolchain 15.2.Rel1",
+      "licenses": [
+        {
+          "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"
+        }
+      ],
+      "name": "gcc-runtime",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "toolchain: libgcc.a, libstdc++.a"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Statically linked into the firmware image (hello_world map, Arm GNU Toolchain 15.2.Rel1: libgcc 5,148 B; libstdc++ when nvs_flash C++ is used). The GCC Runtime Library Exception applies; no GPL obligation on the image."
+        }
+      ],
+      "purl": "pkg:generic/gnu/gcc-runtime@15.2.1",
+      "supplier": {
+        "name": "Free Software Foundation"
+      },
+      "type": "library",
+      "version": "15.2.1"
+    },
+    {
+      "bom-ref": "newracom-curated:hostapd@2.10",
+      "copyright": "Copyright (c) 2002-2022, Jouni Malinen <j@w1.fi> and contributors",
+      "cpe": "cpe:2.3:a:w1.fi:hostapd:2.10:*:*:*:*:*:*:*",
+      "description": "hostap hostapd (SoftAP role)",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://w1.fi/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "hostapd",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/hostap"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Same source tree as wpa_supplicant. DPP (Wi-Fi Easy Connect) sources are compiled when CONFIG_FLASH_SIZE=4M (CONFIG_DPP=y in make/Makefile.nrc7394.sdk.release)."
+        }
+      ],
+      "purl": "pkg:generic/hostapd@2.10",
+      "supplier": {
+        "name": "Jouni Malinen and contributors"
+      },
+      "type": "library",
+      "version": "2.10"
+    },
+    {
+      "bom-ref": "newracom-curated:http-parser@2.9.4",
+      "copyright": "Copyright Joyent, Inc. and other Node contributors",
+      "description": "Node.js http-parser",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "http-parser",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/http_parser"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        }
+      ],
+      "purl": "pkg:github/nodejs/http-parser@v2.9.4",
+      "supplier": {
+        "name": "Joyent, Inc. and other Node contributors"
+      },
+      "type": "library",
+      "version": "2.9.4"
+    },
+    {
+      "bom-ref": "newracom-curated:iperf@3.0.11",
+      "copyright": "Copyright (c) 2014, The Regents of the University of California, through Lawrence Berkeley National Laboratory",
+      "cpe": "cpe:2.3:a:es:iperf3:3.0.11:*:*:*:*:*:*:*",
+      "description": "iperf3 network throughput tool (FreeRTOS/lwIP port)",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://software.es.net/iperf/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause-LBNL"
+          }
+        }
+      ],
+      "name": "iperf",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/iperf3"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source; version from IPERF_VERSION in inc/version.h. Ported by Newracom."
+        }
+      ],
+      "purl": "pkg:github/esnet/iperf@3.0.11",
+      "supplier": {
+        "name": "ESnet / Lawrence Berkeley National Laboratory"
+      },
+      "type": "library",
+      "version": "3.0.11"
+    },
+    {
+      "bom-ref": "newracom-curated:jserialcomm@2.0.2",
+      "copyright": "Copyright (C) 2012-2018 Fazecast, Inc.",
+      "description": "jSerialComm serial port library (AT command test tool)",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR LGPL-3.0-or-later"
+        }
+      ],
+      "name": "jserialcomm",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/AT_CMD_Test_Tool/AT-CMD_Test_Tool.exe"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Bundled in AT-CMD_Test_Tool.exe; used under Apache-2.0 (tools/AT_CMD_Test_Tool/THIRD_PARTY_NOTICES.txt)."
+        }
+      ],
+      "purl": "pkg:maven/com.fazecast/jSerialComm@2.0.2",
+      "supplier": {
+        "name": "Fazecast, Inc."
+      },
+      "type": "library",
+      "version": "2.0.2"
+    },
+    {
+      "bom-ref": "newracom-curated:jserialcomm@2.11.4",
+      "description": "jSerialComm (with native jSerialComm.dll)",
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR LGPL-3.0-or-later"
+        }
+      ],
+      "name": "jserialcomm",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/UnifiedFirmwareFlashTool.exe"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Bundled in the four Launch4j Java tools (com/fazecast/jSerialComm, Windows/*/jSerialComm.dll). Apache-2.0 elected. Bundled in UnifiedFirmwareFlashTool.exe."
+        }
+      ],
+      "purl": "pkg:maven/com.fazecast/jSerialComm@2.11.4",
+      "supplier": {
+        "name": "Fazecast, Inc."
+      },
+      "type": "library",
+      "version": "2.11.4"
+    },
+    {
+      "bom-ref": "newracom-curated:launch4j-head@unknown",
+      "description": "Launch4j executable wrapper (head)",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "launch4j-head",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/UnifiedFirmwareFlashTool.exe"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/AT_CMD_Test_Tool/AT-CMD_Test_Tool.exe"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Native launcher of the Java host tools. No Java runtime is bundled."
+        }
+      ],
+      "purl": "pkg:generic/launch4j",
+      "supplier": {
+        "name": "Grzegorz Kowal"
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:libmodem@1.3.7",
+      "description": "Prebuilt NRC7394 system library (WLAN MAC, drivers, RTOS port)",
+      "licenses": [
+        {
+          "license": {
+            "name": "LicenseRef-NewracomFirmware"
+          }
+        }
+      ],
+      "name": "libmodem",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/modem/libModem.a"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/modem/libModemExtRAM.a"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "All 154 compile units are Newracom sources (DWARF). Third-party code is present only as inlined header code: Arm CMSIS Core, FreeRTOS port macros, lwIP and hostap headers - listed as their own components."
+        }
+      ],
+      "purl": "pkg:generic/newracom/libmodem@1.3.7",
+      "supplier": {
+        "name": "Newracom, Inc.",
+        "url": [
+          "https://www.newracom.com"
+        ]
+      },
+      "type": "library",
+      "version": "1.3.7"
+    },
+    {
+      "bom-ref": "newracom-curated:littlefs@2.11",
+      "copyright": "Copyright (c) 2022, The littlefs authors; Copyright (c) 2017, Arm Limited",
+      "description": "littlefs fail-safe filesystem",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "littlefs",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/littlefs"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Version from LFS_VERSION 0x0002000b (minor only)."
+        }
+      ],
+      "purl": "pkg:github/littlefs-project/littlefs",
+      "supplier": {
+        "name": "littlefs project"
+      },
+      "type": "library",
+      "version": "2.11"
+    },
+    {
+      "bom-ref": "newracom-curated:lwip@2.1.3",
+      "copyright": "Copyright (c) 2001-2004 Swedish Institute of Computer Science",
+      "cpe": "cpe:2.3:a:lwip_project:lwip:2.1.3:*:*:*:*:*:*:*",
+      "description": "lwIP TCP/IP stack",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "lwip",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/lwip"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Includes lwIP contrib ping and sys_arch port, and the lwip-nat add-on (Russ Dill, BSD-3-Clause, not linked)."
+        }
+      ],
+      "purl": "pkg:generic/lwip@2.1.3",
+      "supplier": {
+        "name": "lwIP project"
+      },
+      "type": "library",
+      "version": "2.1.3"
+    },
+    {
+      "bom-ref": "newracom-curated:mbedtls@2.16.6",
+      "copyright": "Copyright The Mbed TLS Contributors",
+      "cpe": "cpe:2.3:a:arm:mbed_tls:2.16.6:*:*:*:*:*:*:*",
+      "description": "Mbed TLS 2.16 LTS (builds with CONFIG_FLASH_SIZE other than 4M)",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "mbedtls",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/mbedtls/v2"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source; linked instead of 3.6.6 when CONFIG_FLASH_SIZE is not 4M (make/Makefile.feature.lib). The 2.16 LTS branch is end of life. The hardware port sources (port/sha/*_hw.c, port/bignum_hw.c) carry the Mbed TLS Apache-2.0 header and a Newracom modification notice from this release."
+        }
+      ],
+      "purl": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6",
+      "supplier": {
+        "name": "Arm Limited"
+      },
+      "type": "library",
+      "version": "2.16.6"
+    },
+    {
+      "bom-ref": "newracom-curated:mbedtls@3.6.6",
+      "copyright": "Copyright The Mbed TLS Contributors",
+      "cpe": "cpe:2.3:a:arm:mbed_tls:3.6.6:*:*:*:*:*:*:*",
+      "description": "Mbed TLS (4M flash builds)",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.trustedfirmware.org/projects/mbed-tls/"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "Apache-2.0 OR GPL-2.0-or-later"
+        }
+      ],
+      "name": "mbedtls",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/mbedtls/v3"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Linked when CONFIG_FLASH_SIZE=4M (make/Makefile.feature.lib). The hardware port sources (port/sha/*_hw.c, port/bignum_hw.c) carry the Mbed TLS Apache-2.0 header and a Newracom modification notice from this release."
+        }
+      ],
+      "purl": "pkg:github/Mbed-TLS/mbedtls@v3.6.6",
+      "supplier": {
+        "name": "Trusted Firmware / Arm"
+      },
+      "type": "library",
+      "version": "3.6.6"
+    },
+    {
+      "bom-ref": "newracom-curated:mbedtls-secure-boot-extract@2.25.0",
+      "copyright": "Copyright The Mbed TLS Contributors",
+      "cpe": "cpe:2.3:a:arm:mbed_tls:2.25.0:*:*:*:*:*:*:*",
+      "description": "ECDSA, ECP, bignum, ASN.1 and SHA-256 code extracted from Mbed TLS and modified, compiled into the secure boot loaders",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "mbedtls-secure-boot-extract",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/firmware/nrc7394_boot_xip_secure.bin"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Binary only (source NRC_MACSW system/nrc7394/rom_rev/ecdsa/). ECDSA P-256 signature verification, ECP, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware) based on Mbed TLS 2.25.0, with the 3.4.0 bignum core. Present only in nrc7394_boot_xip_secure.bin; nrc7394_boot.bin, nrc7394_boot_xip.bin and nrc7394_boot_xip_5s_wait.bin contain no Mbed TLS code (string probe of this package). Verification only: no TLS, no X.509, no RSA and no private-key operation. The CPE is set on purpose so that scanners report the Mbed TLS 2.25.0 CVEs; each one is triaged in the VEX file."
+        }
+      ],
+      "purl": "pkg:generic/mbedtls-extract@2.25.0",
+      "supplier": {
+        "name": "Arm Limited"
+      },
+      "type": "library",
+      "version": "2.25.0"
+    },
+    {
+      "bom-ref": "newracom-curated:minizip-ng@4.0.7",
+      "cpe": "cpe:2.3:a:zlib-ng:minizip-ng:4.0.7:*:*:*:*:*:*:*",
+      "description": "ZIP reader/writer (WinZip AES and ZipCrypto)",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/zlib-ng/minizip-ng"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "name": "minizip-ng",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/minizip-ng"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Needs CONFIG_ZLIB=y, but the zlib sources (lib/zlib) are not part of this package, so it cannot be enabled from the package as shipped."
+        }
+      ],
+      "purl": "pkg:github/zlib-ng/minizip-ng@4.0.7",
+      "supplier": {
+        "name": "Nathan Moinvaziri"
+      },
+      "type": "library",
+      "version": "4.0.7"
+    },
+    {
+      "bom-ref": "newracom-curated:mxml@4.0.4",
+      "copyright": "Copyright (c) 2003-2025 by Michael R Sweet",
+      "cpe": "cpe:2.3:a:msweet:mini-xml:4.0.4:*:*:*:*:*:*:*",
+      "description": "Mini-XML",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "mxml",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/mxml"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it."
+        }
+      ],
+      "purl": "pkg:github/michaelrsweet/mxml@v4.0.4",
+      "supplier": {
+        "name": "Michael R Sweet"
+      },
+      "type": "library",
+      "version": "4.0.4"
+    },
+    {
+      "bom-ref": "newracom-curated:nanopb@0.4.9.1",
+      "copyright": "Copyright (c) 2011 Petteri Aimonen <jpa at nanopb.mail.kapsi.fi>",
+      "cpe": "cpe:2.3:a:nanopb_project:nanopb:0.4.9.1:*:*:*:*:*:*:*",
+      "description": "Protocol Buffers for embedded systems",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://jpa.kapsi.fi/nanopb/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "name": "nanopb",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/nanopb"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source; version from NANOPB_VERSION in src/pb.h."
+        }
+      ],
+      "purl": "pkg:github/nanopb/nanopb@0.4.9.1",
+      "supplier": {
+        "name": "Petteri Aimonen"
+      },
+      "type": "library",
+      "version": "0.4.9.1"
+    },
+    {
+      "bom-ref": "newracom-curated:newlib@4.1.0",
+      "cpe": "cpe:2.3:a:newlib_project:newlib:4.1.0:*:*:*:*:*:*:*",
+      "description": "newlib C library from GNU Arm Embedded Toolchain 10.3-2021.10, in the prebuilt hello_world sample images",
+      "licenses": [
+        {
+          "license": {
+            "name": "LicenseRef-Newlib"
+          }
+        }
+      ],
+      "name": "newlib",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/firmware/nrc7394_standalone_xip_hello_world_4M.bin"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/sdk/apps/sample_fota/example_server_contents/nrc7394_standalone_xip_hello_world.bin"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Statically linked into the prebuilt sample image only (build of 2026-10-02, see tool_fw_info.txt; the image carries the 10.3-2021.10 newlib build paths), and into the example FOTA payload of sample_fota (sdk/apps/sample_fota/example_server_contents, a hello_world image built on 2023-02-22 with the same toolchain, unchanged since v1.3.6 and not built from the v1.3.7 sources; its other third-party content was not established). Remove this entry if both images are rebuilt with Arm GNU Toolchain 15.2.Rel1."
+        }
+      ],
+      "purl": "pkg:generic/newlib@4.1.0",
+      "supplier": {
+        "name": "Red Hat, Inc. and newlib contributors"
+      },
+      "type": "library",
+      "version": "4.1.0"
+    },
+    {
+      "bom-ref": "newracom-curated:newlib@4.5.0",
+      "cpe": "cpe:2.3:a:newlib_project:newlib:4.5.0:*:*:*:*:*:*:*",
+      "description": "newlib C library from Arm GNU Toolchain 15.2.Rel1",
+      "licenses": [
+        {
+          "license": {
+            "name": "LicenseRef-Newlib"
+          }
+        }
+      ],
+      "name": "newlib",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "toolchain: arm-none-eabi/lib/thumb/v7-m/nofp (libc, libg, libm, libnosys)"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Statically linked into every firmware image built with the documented toolchain (hello_world map, Arm GNU Toolchain 15.2.Rel1: libg 88,891 B, libm 4,560 B). Not distributed in this repository; listed because it is part of the built images (atcmd/*.bin) and of any image the customer builds. The SDK also builds with GNU Arm Embedded Toolchain 10.3-2021.10 (newlib 4.1.0) and Arm GNU Toolchain 13.3.Rel1 / 14.3.Rel1; an image contains the newlib of the toolchain it was built with."
+        }
+      ],
+      "purl": "pkg:generic/newlib@4.5.0",
+      "supplier": {
+        "name": "Red Hat, Inc. and newlib contributors"
+      },
+      "type": "library",
+      "version": "4.5.0"
+    },
+    {
+      "bom-ref": "newracom-curated:nrc7394-board-data@1.3.7",
+      "description": "NRC7394 EVK board data (RF calibration and regulatory tables)",
+      "licenses": [
+        {
+          "license": {
+            "name": "LicenseRef-NewracomFirmware"
+          }
+        }
+      ],
+      "name": "nrc7394-board-data",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/bdf/nrc7394/nrc7394_bd.dat"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Binary only. Newracom-generated, no third-party content."
+        }
+      ],
+      "purl": "pkg:generic/newracom/nrc7394-board-data@1.3.7",
+      "supplier": {
+        "name": "Newracom, Inc.",
+        "url": [
+          "https://www.newracom.com"
+        ]
+      },
+      "type": "data",
+      "version": "1.3.7"
+    },
+    {
+      "bom-ref": "newracom-curated:nrc7394-bootloader@1.3.7",
+      "description": "NRC7394 boot loaders and sample firmware images",
+      "licenses": [
+        {
+          "license": {
+            "name": "LicenseRef-NewracomFirmware"
+          }
+        }
+      ],
+      "name": "nrc7394-bootloader",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/firmware"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Binary only. tool_fw_info.txt in the same folder records the build. The boot loaders are not built from the SDK release branch: they are built from NRC_MACSW master with GNU Arm Embedded Toolchain 10.3-2021.10 (NRC_MACSW Gerrit 37826), and they link no newlib (string probe of this package). The secure boot loader (nrc7394_boot_xip_secure.bin) contains ECDSA/SHA-256 code extracted from Mbed TLS - listed as mbedtls-secure-boot-extract. nrc7394_standalone_xip_hello_world_4M.bin in this folder is a sample application image built on 2026-10-02 with the same 10.3-2021.10 toolchain (newlib 4.1.0), not from the v1.3.7 sources."
+        }
+      ],
+      "purl": "pkg:generic/newracom/nrc7394-bootloader@1.3.7",
+      "supplier": {
+        "name": "Newracom, Inc.",
+        "url": [
+          "https://www.newracom.com"
+        ]
+      },
+      "type": "firmware",
+      "version": "1.3.7"
+    },
+    {
+      "bom-ref": "newracom-curated:nrc7394-host-tools@1.3.7",
+      "description": "Host tools for flashing, AT command testing, J-Link/Ozone debugging and the ArduCAM sample",
+      "licenses": [
+        {
+          "license": {
+            "name": "LicenseRef-NewracomFirmware"
+          }
+        }
+      ],
+      "name": "nrc7394-host-tools",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/FirmwareUploader/UnifiedFirmwareFlashTool.exe"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/AT_CMD_Test_Tool/AT-CMD_Test_Tool.exe"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/sdk/apps/sample_arducam/host/JPEGStreamDecoder_v1_4_0.jar"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/tools/J-Link_Materials"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Not part of any firmware image. UnifiedFirmwareFlashTool (8.2.2) and AT-CMD_Test_Tool (1.4.0) are Java applications wrapped by Launch4j (no JRE bundled); the flash tool bundles jSerialComm and FlatLaf, the AT tool jSerialComm 2.0.2 and the Eclipse jar-in-jar loader. JPEGStreamDecoder is a runnable jar with the Eclipse jar-in-jar loader. J-Link_Materials (1.2.0) holds Python scripts, J-Link/Ozone configuration and the flash loader FlashNRCXXXX.elf (see cmsis-flash-algorithm-template); nrc7394_boot_config.exe is no longer shipped. Bundled third-party runtimes are listed as their own components. Third-party notices with full license texts sit next to the tools: tools/AT_CMD_Test_Tool/THIRD_PARTY_NOTICES.txt and sdk/apps/sample_arducam/host/THIRD_PARTY_NOTICES.txt."
+        }
+      ],
+      "purl": "pkg:generic/newracom/nrc7394-host-tools@1.3.7",
+      "supplier": {
+        "name": "Newracom, Inc.",
+        "url": [
+          "https://www.newracom.com"
+        ]
+      },
+      "type": "application",
+      "version": "1.3.7"
+    },
+    {
+      "bom-ref": "newracom-curated:nrc7394-sdk@1.3.7",
+      "description": "NRC7394 standalone SDK sources: applications, SDK API, build system, libModem API headers",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "nrc7394-sdk",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/sdk"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/make"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/bdf/bdf_api.c"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/modem/inc"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/modem/fdk"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/modem/src"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/http_client"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/tcp_cli"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/storage"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/atcmd"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Newracom SDK sources, samples, AT command firmware sources and host examples, and build system. lib/storage (flash storage layout, MIT) is Newracom code."
+        }
+      ],
+      "purl": "pkg:generic/newracom/nrc7394-sdk@1.3.7",
+      "supplier": {
+        "name": "Newracom, Inc.",
+        "url": [
+          "https://www.newracom.com"
+        ]
+      },
+      "type": "framework",
+      "version": "1.3.7"
+    },
+    {
+      "bom-ref": "newracom-curated:paho-mqtt-embedded-c@unknown",
+      "copyright": "Copyright (c) 2009, 2017 IBM Corp.",
+      "description": "Eclipse Paho MQTT Embedded C",
+      "licenses": [
+        {
+          "expression": "EPL-1.0 OR BSD-3-Clause"
+        }
+      ],
+      "name": "paho-mqtt-embedded-c",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/paho.mqtt"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it. Upstream version not recorded."
+        }
+      ],
+      "purl": "pkg:github/eclipse/paho.mqtt.embedded-c",
+      "supplier": {
+        "name": "Eclipse Foundation / IBM Corp."
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:sc16is750-driver@69ab4a08",
+      "copyright": "Copyright (c) 2021 nopnop2002",
+      "description": "SC16IS750/752 UART bridge driver",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "sc16is750-driver",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/sc16is750"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source; not linked into hello_world. Enters a firmware image only if an application enables it. (CONFIG_SC16IS750=y; sample_sc16is750). From the RaspberryPi driver nopnop2002/SC16IS752 at 69ab4a08, modified by Newracom for the NRC SDK I2C/SPI API (NRC_MACSW Gerrit 33971)."
+        }
+      ],
+      "purl": "pkg:github/nopnop2002/SC16IS752@69ab4a08",
+      "supplier": {
+        "name": "nopnop2002"
+      },
+      "type": "library",
+      "version": "69ab4a08"
+    },
+    {
+      "bom-ref": "newracom-curated:ssd1306-driver@unknown",
+      "description": "BitBank SSD1306 OLED driver",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "name": "ssd1306-driver",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/ssd1306"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it."
+        }
+      ],
+      "purl": "pkg:github/bitbank2/ss_oled",
+      "supplier": {
+        "name": "BitBank Software, Inc."
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:teledatics-sgp30-sht30@unknown",
+      "description": "SGP30 and SHT30 sensor drivers",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "teledatics-sgp30-sht30",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/sgp30"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/sht30"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it."
+        }
+      ],
+      "purl": "pkg:generic/teledatics/sensor-drivers",
+      "supplier": {
+        "name": "Teledatics, Inc."
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:waveshare-e-paper@unknown",
+      "description": "Waveshare e-Paper driver (fonts: STMicroelectronics, BSD-3-Clause)",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "waveshare-e-paper",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/e_paper"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it. Modified by Newracom (SPI burst write)."
+        }
+      ],
+      "purl": "pkg:github/waveshare/e-Paper",
+      "supplier": {
+        "name": "Waveshare"
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:websocket-client@unknown",
+      "description": "WebSocket client (Cameron Harper)",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "websocket-client",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/websocket_client"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Shipped as source. Enters a firmware image only if an application enables it."
+        }
+      ],
+      "purl": "pkg:generic/websocket-client",
+      "supplier": {
+        "name": "Cameron Harper"
+      },
+      "type": "library",
+      "version": "unknown"
+    },
+    {
+      "bom-ref": "newracom-curated:wpa_supplicant@2.10",
+      "copyright": "Copyright (c) 2002-2022, Jouni Malinen <j@w1.fi> and contributors",
+      "cpe": "cpe:2.3:a:w1.fi:wpa_supplicant:2.10:*:*:*:*:*:*:*",
+      "description": "hostap wpa_supplicant",
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://w1.fi/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "wpa_supplicant",
+      "properties": [
+        {
+          "name": "newracom:source",
+          "value": "curated"
+        },
+        {
+          "name": "newracom:location",
+          "value": "package/lib/hostap"
+        },
+        {
+          "name": "newracom:shipped",
+          "value": "true"
+        },
+        {
+          "name": "newracom:notes",
+          "value": "Modified by Newracom (FreeRTOS port, driver_nrc interface). DPP (Wi-Fi Easy Connect) sources are compiled when CONFIG_FLASH_SIZE=4M (CONFIG_DPP=y in make/Makefile.nrc7394.sdk.release)."
+        }
+      ],
+      "purl": "pkg:generic/wpa_supplicant@2.10",
+      "supplier": {
+        "name": "Jouni Malinen and contributors"
+      },
+      "type": "library",
+      "version": "2.10"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "newracom-curated:aws-iot-device-sdk-embedded-c@202103.00",
+        "newracom-curated:bme680-driver@unknown",
+        "newracom-curated:captdns@master-2016-01-19-to-2016-02",
+        "newracom-curated:cjson@1.7.19",
+        "newracom-curated:cmsis-core@5.x",
+        "newracom-curated:cmsis-flash-algorithm-template@5.7.0",
+        "newracom-curated:eclipse-jdt-jarinjarloader@unknown-eclipse-2022-12-or-later",
+        "newracom-curated:esp-idf-esp_http_server-websocket@4.4",
+        "newracom-curated:esp8266-rtos-sdk-dhcpserver@master-2018-04-05-before-v3.0-rc1",
+        "newracom-curated:esp8266-rtos-sdk-esp_http_server@3.4",
+        "newracom-curated:esp8266-rtos-sdk-nvs_flash@3.4-post-86f399a-2021-08-02-or-later",
+        "newracom-curated:espressif-ethernet@unknown",
+        "newracom-curated:flatlaf@3.x",
+        "newracom-curated:freertos-kernel@10.0.0",
+        "newracom-curated:gcc-runtime@10.3.1",
+        "newracom-curated:gcc-runtime@15.2.1",
+        "newracom-curated:hostapd@2.10",
+        "newracom-curated:http-parser@2.9.4",
+        "newracom-curated:iperf@3.0.11",
+        "newracom-curated:jserialcomm@2.0.2",
+        "newracom-curated:jserialcomm@2.11.4",
+        "newracom-curated:launch4j-head@unknown",
+        "newracom-curated:libmodem@1.3.7",
+        "newracom-curated:littlefs@2.11",
+        "newracom-curated:lwip@2.1.3",
+        "newracom-curated:mbedtls-secure-boot-extract@2.25.0",
+        "newracom-curated:mbedtls@2.16.6",
+        "newracom-curated:mbedtls@3.6.6",
+        "newracom-curated:minizip-ng@4.0.7",
+        "newracom-curated:mxml@4.0.4",
+        "newracom-curated:nanopb@0.4.9.1",
+        "newracom-curated:newlib@4.1.0",
+        "newracom-curated:newlib@4.5.0",
+        "newracom-curated:nrc7394-board-data@1.3.7",
+        "newracom-curated:nrc7394-bootloader@1.3.7",
+        "newracom-curated:nrc7394-host-tools@1.3.7",
+        "newracom-curated:nrc7394-sdk@1.3.7",
+        "newracom-curated:paho-mqtt-embedded-c@unknown",
+        "newracom-curated:sc16is750-driver@69ab4a08",
+        "newracom-curated:ssd1306-driver@unknown",
+        "newracom-curated:teledatics-sgp30-sht30@unknown",
+        "newracom-curated:waveshare-e-paper@unknown",
+        "newracom-curated:websocket-client@unknown",
+        "newracom-curated:wpa_supplicant@2.10"
+      ],
+      "ref": "pkg:generic/nrc7394_sdk@1.3.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:aws-iot-device-sdk-embedded-c@202103.00"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:bme680-driver@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:captdns@master-2016-01-19-to-2016-02"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:cjson@1.7.19"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:cmsis-core@5.x"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:cmsis-flash-algorithm-template@5.7.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:eclipse-jdt-jarinjarloader@unknown-eclipse-2022-12-or-later"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:esp-idf-esp_http_server-websocket@4.4"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:esp8266-rtos-sdk-dhcpserver@master-2018-04-05-before-v3.0-rc1"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:esp8266-rtos-sdk-esp_http_server@3.4"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:esp8266-rtos-sdk-nvs_flash@3.4-post-86f399a-2021-08-02-or-later"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:espressif-ethernet@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:flatlaf@3.x"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:freertos-kernel@10.0.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:gcc-runtime@10.3.1"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:gcc-runtime@15.2.1"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:hostapd@2.10"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:http-parser@2.9.4"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:iperf@3.0.11"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:jserialcomm@2.0.2"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:jserialcomm@2.11.4"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:launch4j-head@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:libmodem@1.3.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:littlefs@2.11"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:lwip@2.1.3"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:mbedtls-secure-boot-extract@2.25.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:mbedtls@2.16.6"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:mbedtls@3.6.6"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:minizip-ng@4.0.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:mxml@4.0.4"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:nanopb@0.4.9.1"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:newlib@4.1.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:newlib@4.5.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:nrc7394-board-data@1.3.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:nrc7394-bootloader@1.3.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:nrc7394-host-tools@1.3.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:nrc7394-sdk@1.3.7"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:paho-mqtt-embedded-c@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:sc16is750-driver@69ab4a08"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:ssd1306-driver@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:teledatics-sgp30-sht30@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:waveshare-e-paper@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:websocket-client@unknown"
+    },
+    {
+      "dependsOn": [],
+      "ref": "newracom-curated:wpa_supplicant@2.10"
+    }
+  ],
+  "metadata": {
+    "authors": [
+      {
+        "name": "Newracom SW Quality Verification"
+      }
+    ],
+    "component": {
+      "bom-ref": "pkg:generic/nrc7394_sdk@1.3.7",
+      "description": "NRC7394 Standalone SDK Package (FreeRTOS, source and prebuilt libraries)",
+      "name": "nrc7394_sdk",
+      "publisher": "Newracom, Inc.",
+      "purl": "pkg:generic/nrc7394_sdk@1.3.7",
+      "supplier": {
+        "name": "Newracom, Inc.",
+        "url": [
+          "https://www.newracom.com"
+        ]
+      },
+      "type": "framework",
+      "version": "1.3.7"
+    },
+    "lifecycles": [
+      {
+        "phase": "build"
+      }
+    ],
+    "manufacturer": {
+      "name": "Newracom, Inc.",
+      "url": [
+        "https://www.newracom.com"
+      ]
+    },
+    "supplier": {
+      "name": "Newracom, Inc.",
+      "url": [
+        "https://www.newracom.com"
+      ]
+    },
+    "timestamp": "2026-12-30T23:50:40Z",
+    "tools": {
+      "components": [
+        {
+          "author": "anchore",
+          "name": "syft",
+          "type": "application",
+          "version": "1.23.1"
+        },
+        {
+          "author": "Newracom, Inc.",
+          "name": "generate_sbom.py",
+          "type": "application",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:404b2c62-e78c-4c2d-a96d-56a2dc660313",
+  "specVersion": "1.6",
+  "version": 1
+}

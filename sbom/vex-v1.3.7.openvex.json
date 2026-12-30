@@ -1,0 +1,1089 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://newracom.com/vex/nrc7394_sdk-1.3.7-001",
+  "author": "Newracom, Inc.",
+  "role": "Software Vendor",
+  "timestamp": "2026-12-29T00:00:00Z",
+  "version": 1,
+  "$comment": [
+    "VEX statements for nrc7394_sdk 1.3.7, prepared 2026-12-09.",
+    "",
+    "not_affected is used only where the vulnerable code is absent from the distributed source or binary, or is not",
+    "compiled by the SDK build configuration. Where it depends on the build configuration, the impact statement says",
+    "which setting makes an application affected. Everything else is affected, with the remedy in the action statement.",
+    "Nothing is suppressed.",
+    "",
+    "Each statement names the affected component purl as its product: grype 0.116 ignores statements whose product is",
+    "the SDK purl with the component as a subcomponent.",
+    "",
+    "MAINTENANCE: regenerate the grype report each release and reconcile. A finding without a statement stops the gate."
+  ],
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2022-37660"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/hostapd@2.10"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "The vulnerability is in the DPP PKEX code (src/common/dpp_pkex.c). The SDK compiles DPP for CONFIG_FLASH_SIZE=4M builds (CONFIG_DPP=y in make/Makefile.nrc7394.sdk.release), so the PKEX code is part of those firmware images; builds for other flash sizes set CONFIG_DPP=n and do not contain it. Do not use PKEX bootstrapping with a reused or low-entropy code; products that do not need Wi-Fi Easy Connect should build with CONFIG_DPP=n.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-24912"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/hostapd@2.10"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The vulnerability is in hostapd RADIUS authentication. The SDK SoftAP uses WPA2/WPA3-Personal; no RADIUS source is compiled in the SDK build. An application that adds RADIUS-based authentication is affected."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-58374"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/hostapd@2.10"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in Wi-Fi 7 (IEEE 802.11be) Multi-Link Operation association handling. hostap 2.10 as distributed in this SDK contains no 802.11be/MLO code (no CONFIG_IEEE80211BE or AP MLD sources)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-22283"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/lwip@2.1.3"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The vulnerability is in ICMPv6 (icmp6_send_response_with_addrs_and_netif). IPv6 is disabled by default (LWIP_IPV6 is 0 unless the build alias contains \"ipv6\", which sets CONFIG_IPV6). A build with IPv6 enabled is affected."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-52160"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/wpa_supplicant@2.10"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The vulnerability is in the EAP-PEAP peer. EAP-PEAP is not compiled by the SDK build (no eap_peap object is produced), although lib/hostap/wpa_supplicant/FreeRTOS.config lists CONFIG_EAP_PEAP. An application that builds EAP-PEAP and does not verify the server certificate is affected."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-5290"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/wpa_supplicant@2.10"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is specific to the Ubuntu packaging of wpa_supplicant (D-Bus interface loading arbitrary shared objects). The FreeRTOS port in this SDK has no D-Bus interface and no dynamic loading."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16523"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16524"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16525"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16526"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16527"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16598"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16599"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16600"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16601"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16602"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2018-16603"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V10.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the FreeRTOS+TCP TCP/IP stack. FreeRTOS+TCP is not distributed in this SDK and is not linked into any firmware built with it; the SDK uses lwIP. Only the FreeRTOS kernel (tasks, queues, timers, port) is present."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-16150"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36421"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is a side channel in modular exponentiation (bignum, mbedtls_mpi_exp_mod), which is linked into non-4M builds; the reported impact is the disclosure of an RSA private key, and the 2M AT command firmware of this package links no RSA code. An application that uses RSA private keys on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36422"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in ECC private-key operations (ECP), which is linked into non-4M builds. It is a side channel that needs precise timing or memory-access measurements on the device. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36423"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in TLS CBC record decryption (Lucky 13 countermeasure), which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36424"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36425"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36426"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36475"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36476"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36477"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in X.509 certificate name verification, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2020-36478"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-24119"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in base64/PEM decoding, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-36647"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in mbedtls_mpi_exp_mod (bignum), which is linked into non-4M builds. It is a side channel that needs precise timing or memory-access measurements on the device. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-43666"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in PKCS#12 key derivation, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-44732"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-45451"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the PSA Crypto API (psa_aead_generate_nonce). Mbed TLS 2.16.6 as distributed in this SDK contains no PSA Crypto implementation."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2022-35409"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2022-46392"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in modular exponentiation (bignum), which is linked into non-4M builds. It is a side channel that needs precise timing or memory-access measurements on the device. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2022-46393"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-43615"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in the TLS record layer, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-52353"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in the TLS layer (mbedtls_ssl_session_reset), which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-23170"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in RSA private-key operations, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-23775"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in X.509 certificate writing, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-27809"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in TLS client hostname verification, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-27810"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in the TLS Finished message, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-47917"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in X.509 name parsing (mbedtls_x509_string_to_names), which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-48965"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in ASN.1 named-data storage used by X.509 writing, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-52496"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in AES-NI detection, which exists only on x86. The SDK targets an Arm Cortex-M3; aesni.c compiles to no code."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-52497"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in PEM parsing, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-54764"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in RSA operations and mbedtls_mpi_inv_mod / mbedtls_mpi_gcd (bignum), which is linked into non-4M builds. It is a side channel that needs precise timing or memory-access measurements on the device. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-59438"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release. The vulnerability is in cipher padding handling, which the 2M AT command firmware of this package does not link; an application that uses that code on a non-4M flash build is affected. Linker map of the AT command firmware built from this package for 2M flash (ATCMD_UART): from Mbed TLS 2.16.6 only hash (SHA-1, SHA-2, MD4, MD5), HMAC, CMAC, AES, DES/3DES, ChaCha20-Poly1305, the generic cipher layer without its padding code, CTR_DRBG, HMAC_DRBG, entropy, ECP, ECDH and bignum code is linked (used by WPA2/WPA3); no TLS, X.509, PEM, base64, PKCS#12, PK or RSA code is linked.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-66442"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The timing side channel is introduced only by LLVM's select-optimize transformation. The SDK and its firmware are built with GCC (Arm GNU Toolchain 15.2.Rel1; the prebuilt boot loaders with GNU Arm Embedded Toolchain 10.3-2021.10), which does not perform it."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34871"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34872"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@mbedtls-2.16.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Mbed TLS 2.16 is end of life and this release (2.16.6) is affected. The SDK links Mbed TLS 3.6.6 for CONFIG_FLASH_SIZE=4M builds and 2.16.6 only for other flash sizes (make/Makefile.feature.lib). Build with CONFIG_FLASH_SIZE=4M so that 3.6.6 is used; products that must use another flash size need a migration to a supported Mbed TLS release.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-66442"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/Mbed-TLS/mbedtls@v3.6.6"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The timing side channel is introduced only by LLVM's select-optimize transformation. The SDK and its firmware are built with GCC (Arm GNU Toolchain 15.2.Rel1; the prebuilt boot loaders with GNU Arm Embedded Toolchain 10.3-2021.10), which does not perform it."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-24119"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in base64/PEM decoding, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-43666"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in PKCS#12 key derivation (mbedtls_pkcs12_derivation), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-44732"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the TLS layer (double free in SSL out-of-memory handling), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-45451"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in PSA Crypto AEAD (psa_aead_generate_nonce), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2022-35409"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the DTLS server (unauthenticated ClientHello handling), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2022-46392"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in RSA private-key operations, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2022-46393"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in DTLS connection ID handling, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-43615"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the TLS record layer, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-52353"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the TLS layer (mbedtls_ssl_session_reset), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-23170"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in RSA private-key operations, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-23775"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in X.509 certificate writing (mbedtls_x509_set_extension), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-28960"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the PSA Crypto API, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-27809"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in TLS client hostname verification, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-27810"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the TLS Finished message, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-47917"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in X.509 name parsing (mbedtls_x509_string_to_names), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-48965"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in ASN.1 named-data storage used by X.509 writing (mbedtls_asn1_store_named_data), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-52496"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in AES-NI detection (x86 only; the target is an Arm Cortex-M3), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-52497"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in PEM parsing (mbedtls_pem_read_buffer), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-54764"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in RSA operations, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-59438"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in cipher-mode error reporting (timing discrepancy), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2025-66442"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in RSA and CBC/ECB decryption, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34872"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in finite-field Diffie-Hellman (and the affected range starts at 3.5.x), which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34877"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in serialized SSL context/session handling, which is not part of the extract. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2021-36647"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "mbedtls_mpi_exp_mod is compiled into the extract, but the vulnerability is recovery of an RSA private exponent through timing and memory-access observation. The boot loader performs only ECDSA signature verification with a public key; there is no RSA and no secret operand. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-25835"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The vulnerability concerns PRNG seeding. In the extract the DRBG (HMAC_DRBG) is used only for the internal coordinate randomization of mbedtls_ecp_mul() during ECDSA verification, and its seed is not a TRNG output but the multiplication scalar (u1/u2, computed from public values). Verification handles only the public key, the signature and the image hash, so a predictable DRBG output exposes no secret. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-34871"
+      },
+      "products": [
+        {
+          "@id": "pkg:generic/mbedtls-extract@2.25.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The vulnerability concerns PRNG seeding. In the extract the DRBG (HMAC_DRBG) is used only for the internal coordinate randomization of mbedtls_ecp_mul() during ECDSA verification, and its seed is not a TRNG output but the multiplication scalar (u1/u2, computed from public values). Verification handles only the public key, the signature and the image hash, so a predictable DRBG output exposes no secret. The component is the ECDSA P-256 signature-verification extract in nrc7394_boot_xip_secure.bin (sources: NRC_MACSW system/nrc7394/rom_rev/ecdsa): bignum, ECP P-256, ECDSA verify, ASN.1 signature parsing, MD/HMAC, HMAC_DRBG and SHA-256 (hardware). It contains no TLS/DTLS, X.509, PEM, base64, PKCS#12, PSA Crypto, RSA, AES/cipher modes, CTR_DRBG or FFDH code and holds no private key."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2016-4303"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/esnet/iperf@3.0.11"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is in the cJSON copy bundled with iperf3 (parse_string in cjson.c). The port in this SDK does not contain that file; it uses the SDK cJSON library (lib/cJSON, 1.7.19)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2024-26306"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/esnet/iperf@3.0.11"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The vulnerability is a timing side channel in the RSA decryption of the iperf3 authentication feature (iperf_auth.c, OpenSSL). The port in this SDK does not contain the authentication feature."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-38403"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/esnet/iperf@3.0.11"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "JSON_read() in lib/iperf3/src/iperf3_api.c allocates the length received on the control connection plus one without a limit, as in upstream releases before 3.14. The iperf3 library is compiled only when an application sets CONFIG_IPERF3=y; no sample or AT command firmware in this package enables it. Use the iperf3 library for testing on a trusted network only and do not enable it in production firmware.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2023-7250"
+      },
+      "products": [
+        {
+          "@id": "pkg:github/esnet/iperf@3.0.11"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "A peer that sends less data than announced on the control connection can make the iperf3 server wait indefinitely (denial of service of the test), as in upstream releases before 3.15. The iperf3 library is compiled only when an application sets CONFIG_IPERF3=y; no sample or AT command firmware in this package enables it. Use the iperf3 library for testing on a trusted network only and do not enable it in production firmware.",
+      "action_statement_timestamp": "2026-12-09T00:00:00Z"
+    }
+  ]
+}
