@@ -39,6 +39,10 @@ Devices may be built using NRC7394 chipsets directly or by integrating pre-calib
 ### Release package contents
 - NRC7394 standalone SDK package for global regulatory domains
 
+### Security
+- To report a security vulnerability, please follow the [NEWRATEK Vulnerability Disclosure Policy](https://github.com/newracom/newracom/blob/master/Security.md) and send your report to security@newratek.com. Please do not report vulnerabilities through public issues.
+- The SBOM and vulnerability information (VEX) of the latest release are in the [sbom](https://github.com/newracom/nrc7394_sdk/tree/master/sbom) folder.
+
 ## NRC7394 Standalone SDK User Guide
 ### Get NRC7394 Standalone SDK Package
 NRC7394 Standalone SDK package is provided in this repository. Please use the following git command to get it.
